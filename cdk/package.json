@@ -27,11 +27,11 @@
     "watch": "tsc -w"
   },
   "devDependencies": {
-    "@aws-sdk/client-secrets-manager": "3.1170.0",
+    "@aws-sdk/client-secrets-manager": "3.1175.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.2",
     "@vitest/coverage-v8": "5.1.1",
-    "aws-cdk": "2.1148.1",
+    "aws-cdk": "2.1149.0",
     "esbuild": "0.28.2",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
