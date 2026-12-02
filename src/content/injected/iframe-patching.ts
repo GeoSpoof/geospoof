@@ -143,7 +143,7 @@ export function patchIframeWindow(iframeWindow: Window): void {
 
     // Use method shorthand so the patched toString has no prototype/[[Construct]]
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: method shorthand destructuring for anti-fingerprint
-    iframeFnProto.toString = {
+    const iframeToString = {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       toString(this: any): string {
         const nativeName = overrideRegistry.get(this as AnyFunction);
@@ -164,6 +164,11 @@ export function patchIframeWindow(iframeWindow: Window): void {
         }
       },
     }.toString;
+    // The mask must also cover itself: without this,
+    // `iframe.contentWindow.Function.prototype.toString.toString()` returned
+    // this function's source (found by the real-browser suite, tests/e2e).
+    registerOverride(iframeToString, "toString");
+    iframeFnProto.toString = iframeToString;
     logger.debug("[patchIframeWindow] section 1 (toString) complete");
   } catch (err) {
     logger.debug(

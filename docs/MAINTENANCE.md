@@ -13,7 +13,7 @@ Principles:
 
 **What we depend on:** four runtime packages in the extension (`browser-geo-tz`, `tr46`, `urlpattern-polyfill`, `webextension-polyfill`). Everything else is build, lint, and test tooling. `cdk/` is a separate project with its own lockfile. It also bundles the APNs relay Lambda, whose one runtime dependency is `@apple/app-store-server-library` (exact pin); `esbuild` is exact-pinned for bundling, and `@aws-sdk/client-secrets-manager` is dev-only because the Lambda runtime provides it.
 
-**Version pinning:** exact pins for anything whose output we ship or test against (`vite`, `vitest`, `esbuild`, `jsdom`, runtime packages, `geo-tz`); caret ranges for low-risk tooling. Lockfiles are always committed, and CI installs with `npm ci`.
+**Version pinning:** exact pins for anything whose output we ship or test against (`vite`, `vitest`, `esbuild`, `jsdom`, `@playwright/test`, runtime packages, `geo-tz`). `@playwright/test` is pinned because it brings the Chromium build the E2E findings checks compare against; caret ranges for low-risk tooling. Lockfiles are always committed, and CI installs with `npm ci`.
 
 **Integrity:** CI runs `npm audit signatures` to verify registry signatures and provenance for every installed package. `overrides` in `package.json` force patched transitive versions when upstream hasn't caught up; each one should go once its parent package ships the fix.
 
@@ -31,11 +31,11 @@ Three blocks, so a failure in one project never blocks another: `github-actions`
 | `eslint`                | `eslint`, `@eslint/*`, `eslint-*`, `typescript-eslint` | all, incl. majors | Lockstep                                                                |
 | `aws-cdk` (cdk)         | `aws-cdk`, `aws-cdk-lib`, `constructs`                 | minor, patch      | The CLI must understand what the library emits; majors are migrations   |
 | `runtime` (root)        | production deps                                        | minor, patch      | Ships to users, so it's always its own reviewed PR                      |
-| `dev-patch` (root)      | dev deps                                               | patch             | The only group that auto-merges                                         |
+| `dev-patch` (root)      | dev deps, except `@playwright/test`                    | patch             | The only group that auto-merges                                         |
 | `dev-minor` (root)      | dev deps, except `esbuild` and `prettier`              | minor             | Reviewed by hand                                                        |
 | `dev-minor-patch` (cdk) | dev deps, except `prettier`                            | minor, patch      | Not auto-merged (CDK CI isn't a required check)                         |
 
-Anything unmatched (a major outside a lockstep family, `esbuild` minors, `prettier` minors) gets its own PR. `esbuild` is 0.x, so its minors are breaking. `prettier` minors reformat code and need a `npm run format` commit.
+Anything unmatched (a major outside a lockstep family, `esbuild` minors, `prettier` minors, `@playwright/test` patches) gets its own PR. A Playwright patch can ship a new Chromium build that changes a native shape the E2E findings compare against, and E2E (Chromium) isn't a required check, so those patches are reviewed rather than auto-merged. `esbuild` is 0.x, so its minors are breaking. `prettier` minors reformat code and need a `npm run format` commit.
 
 **Ignores, and when to lift them:**
 
@@ -59,9 +59,27 @@ The merge is turned on with a token from the **GeoSpoof Auto-merge** GitHub App,
 
 ## Quality gates
 
-Required on every PR into `main`: `Build & Test` (type-check, ESLint, Prettier check, production build, `web-ext lint`, the full Vitest suite, `npm audit signatures`) and `Dependency review`, plus the CodeQL code-scanning gate. `CDK lint, test, synth` runs whenever `cdk/` changes. Run the same gate locally with `npm run validate`.
+Required on every PR into `main`: `Build & Test` (type-check, ESLint, Prettier check, production build, `web-ext lint`, the full Vitest suite, `npm audit signatures`) and `Dependency review`, plus the CodeQL code-scanning gate. `CDK lint, test, synth` runs whenever `cdk/` changes. Run the same gate locally with `npm run validate`. `E2E (Chromium)` runs the real-browser suite ([below](#real-browser-tests)); it isn't a required check yet.
 
 **Tests:** around 2,000 unit and property tests. Coverage thresholds live in `vitest.config.ts`. Behavior changes and bug fixes come with a test that fails without the fix; the Math.random isolation test is the model.
+
+### Real-browser tests
+
+The Vitest suite runs in jsdom, which isn't a browser engine: brand checks, `Function.prototype.toString`, iframes, workers, `Intl`/`Date`/Temporal and `getTimezoneOffset` behave differently in V8. `tests/e2e` covers those in a real browser with [Playwright](https://playwright.dev/docs/chrome-extensions):
+
+```bash
+npx playwright install chromium   # once per machine, or after a @playwright/test bump
+npm run test:e2e                  # builds dist/ for Chromium, then runs the suite
+```
+
+It leaves the Chromium build in `dist/`, which `npm run lint:ext` (part of `validate`) rejects as a Firefox package, so run `npm run build:prod` before `validate`.
+
+- **What it runs.** The built Chromium extension in Playwright's Chromium, in a persistent context (the only way Playwright loads extensions), with the browser's real zone pinned to `America/Los_Angeles` by `TZ`. The setup stores a Tokyo location the way the popup does once a search resolves, then turns on Location Protection and WebRTC Protection by clicking the popup's toggles. The pages come from two servers on `127.0.0.1` with different ports, so one can embed a genuinely cross-origin iframe; any other request from a page is aborted. The extension's own service worker isn't routed; storing the location instead of searching for one keeps it off the geocoder and the geo-tz CDN.
+- **`spoof.spec.ts`** checks that geolocation, Permissions, `Date`, `Intl.DateTimeFormat`, `getTimezoneOffset`, Temporal and WebRTC agree with the spoof in the top window, same- and cross-origin iframes and inline workers, and that turning protection off restores the real zone.
+- **`detection.spec.ts`** runs the reads a fingerprinting script does (`probes.ts`) with the extension and in a plain Chromium of the same build, and requires the results to match. Comparing against the engine rather than hand-written expectations keeps a Chromium update from causing false failures.
+- **Expected failures.** A check that fails because of a documented [Known Limitation](API.md#known-limitations) is marked `test.fail()` with an annotation naming it, so it stays in the suite and turns red when the limitation goes away. Differences that aren't documented limitations are findings, listed in `tests/e2e/findings.ts`; their checks assert the difference is still there, so a fix fails the suite until its entry is removed.
+- **CI.** The `E2E (Chromium)` job in `ci.yml` runs it on `ubuntu-24.04` and uploads the HTML report and traces as the `playwright-report` artifact. To read a failure locally, `npx playwright show-trace test-results/<test>/trace.zip`.
+- **Firefox isn't covered.** Playwright can't load Firefox extensions. The route would be `web-ext run` or Selenium with geckodriver, which can install a temporary add-on; that hasn't been built.
 
 **Pre-commit:** husky + lint-staged run ESLint and Prettier on staged files. Commits must be signed (see [REPO_SECURITY](REPO_SECURITY.md#commit-signing)).
 

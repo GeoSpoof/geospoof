@@ -15,6 +15,9 @@ node_modules
 
 # Test coverage
 coverage
+# Playwright output (npm run test:e2e)
+test-results
+playwright-report
 
 # Build output
 dist
