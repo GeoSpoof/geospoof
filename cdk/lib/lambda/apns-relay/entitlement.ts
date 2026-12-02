@@ -165,8 +165,9 @@ const defaultFactory: VerifierFactory = (roots, online, env, bundleId, appAppleI
   new SignedDataVerifier(roots, online, env, bundleId, appAppleId);
 
 /**
- * Offline (design.md: "Verified offline"). The cost: no OCSP, so a replayed,
- * old but unrevoked lifetime JWS keeps working - the same as in the agent.
+ * Offline (design.md: "Verified offline"). The cost: no OCSP, so a replayed
+ * JWS minted before a refund, or any founder AppTransaction, keeps working -
+ * the same as in the agent.
  */
 const ENABLE_ONLINE_CHECKS = false;
 

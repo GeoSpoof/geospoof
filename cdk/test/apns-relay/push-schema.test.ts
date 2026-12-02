@@ -16,7 +16,6 @@ import {
 } from "../../lib/lambda/apns-relay/env-contract";
 
 const TOKEN = "80" + "ab".repeat(39); // 80 hex chars, lowercase
-const UUID = "6F1C2A4E-3B5D-4C7E-9A8B-0D1E2F3A4B5C";
 const NOW = 1_800_000_000;
 /** Seconds between the Unix epoch (1970) and Apple's reference date (2001). */
 const APPLE_REFERENCE_OFFSET = 978_307_200;
@@ -184,7 +183,6 @@ describe("route schema rejection", () => {
     expectError(withContent({ travelled_m: -0.5 }), "schema");
     expectError(withContent({ total_m: -1 }), "schema");
     expectError(withContent({ finishes_in_secs: -1 }), "schema");
-    expectError(baseBody({ event: "end", dismiss_in_secs: -1 }), "schema");
   });
 
   it("rejects out-of-bounds values", () => {
@@ -192,8 +190,6 @@ describe("route schema rejection", () => {
     expectError(baseBody({ stale_in_secs: 28801 }), "schema");
     expectError(baseBody({ stale_in_secs: 120.5 }), "schema");
     expectError(baseBody({ confirmed_age_secs: 28801 }), "schema");
-    expectError(baseBody({ event: "end", dismiss_in_secs: 14401 }), "schema");
-    expectError(baseBody({ event: "end", dismiss_in_secs: 1.5 }), "schema");
     expectError(withContent({ travelled_m: 1e9 }), "schema");
     expectError(withContent({ finishes_in_secs: 31_536_001 }), "schema");
   });
@@ -212,27 +208,30 @@ describe("route schema rejection", () => {
     expectError(JSON.parse(JSON.stringify(baseBody()).replace("{", '{"__proto__":{},')), "schema");
   });
 
-  it("enforces attributes on start only", () => {
-    expectError(baseBody({ event: "update", attributes: { savedRouteId: UUID } }), "schema");
-    expectError(baseBody({ event: "end", attributes: {} }), "schema");
-    expectError(baseBody({ event: "start" }), "schema");
-    expectError(baseBody({ event: "start", attributes: null }), "schema");
-    expectError(
-      baseBody({ event: "start", attributes: { savedRouteId: UUID, routeName: "Home" } }),
-      "schema"
-    );
-    expectError(baseBody({ event: "start", attributes: { routeName: null } }), "schema");
-    expectError(baseBody({ event: "start", attributes: { savedRouteId: "not-a-uuid" } }), "schema");
-    expectError(baseBody({ event: "start", attributes: { savedRouteId: 42 } }), "schema");
+  // Security review F4 (2026-12-01): a session is bound to a push token, not to
+  // its owner, so start and end would let any Pro holder start or end a card
+  // whose token they read. The agent only ever sends update.
+  it("accepts event update", () => {
+    const r = validatePushRequest(baseBody({ event: "update" }));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.event).toBe("update");
   });
 
-  it("allows dismiss_in_secs on end only", () => {
-    expectError(baseBody({ event: "update", dismiss_in_secs: 0 }), "schema");
-    expectError(
-      baseBody({ event: "start", attributes: { savedRouteId: null }, dismiss_in_secs: 0 }),
-      "schema"
-    );
-    expect(validatePushRequest(baseBody({ event: "end", dismiss_in_secs: 0 })).ok).toBe(true);
+  it.each(["start", "end"])("refuses event %s with 400 schema", (event) => {
+    const r = validatePushRequest(baseBody({ event }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.status).toBe(400);
+      expect(r.error).toBe("schema");
+      expect(r.reason).toBe("event must be 'update'");
+    }
+  });
+
+  it("refuses the fields start and end used to carry", () => {
+    for (const event of ["start", "update", "end"]) {
+      expectError(baseBody({ event, attributes: { savedRouteId: null } }), "schema");
+      expectError(baseBody({ event, dismiss_in_secs: 0 }), "schema");
+    }
   });
 
   it.each([
@@ -431,66 +430,16 @@ describe("buildAps: closed key sets", () => {
     });
   });
 
-  it("orders aps keys exactly per event", () => {
+  it("orders aps keys exactly", () => {
     const upd = buildAps(valid(baseBody()), NOW);
     expect(Object.keys(upd)).toEqual(["timestamp", "event", "stale-date", "content-state"]);
-    const end = buildAps(valid(baseBody({ event: "end", dismiss_in_secs: 10 })), NOW);
-    expect(Object.keys(end)).toEqual([
-      "timestamp",
-      "event",
-      "stale-date",
-      "content-state",
-      "dismissal-date",
-    ]);
-    const start = buildAps(
-      valid(baseBody({ event: "start", attributes: { savedRouteId: UUID } })),
-      NOW
-    );
-    expect(Object.keys(start)).toEqual([
-      "timestamp",
-      "event",
-      "stale-date",
-      "content-state",
-      "attributes-type",
-      "attributes",
-      "input-push-token",
-    ]);
-  });
-});
-
-describe("buildAps: end", () => {
-  it("dismiss_in_secs 0 dismisses at now", () => {
-    const aps = buildAps(valid(baseBody({ event: "end", dismiss_in_secs: 0 })), NOW);
-    expect(aps.event).toBe("end");
-    expect(aps["dismissal-date"]).toBe(NOW);
   });
 
-  it("omits dismissal-date when dismiss_in_secs is absent", () => {
-    const aps = buildAps(valid(baseBody({ event: "end" })), NOW);
-    expect("dismissal-date" in aps).toBe(false);
-  });
-});
-
-describe("buildAps: start", () => {
-  const start = (attributes: Body): ApsPayload =>
-    buildAps(valid(baseBody({ event: "start", attributes })), NOW);
-
-  it("names the attributes type and asks for a push token", () => {
-    const aps = start({ savedRouteId: UUID });
-    expect(aps["attributes-type"]).toBe("RouteActivityAttributes");
-    expect(aps["input-push-token"]).toBe(1);
-  });
-
-  it("carries only savedRouteId in attributes", () => {
-    expect(start({ savedRouteId: UUID }).attributes).toEqual({ savedRouteId: UUID });
-    expect(start({ savedRouteId: null }).attributes).toEqual({ savedRouteId: null });
-    expect(start({}).attributes).toEqual({ savedRouteId: null });
-  });
-
-  it("never carries an alert or a route name", () => {
-    const payload = serializeApsPayload(start({ savedRouteId: UUID }));
-    expect(payload).not.toContain("alert");
-    expect(payload).not.toContain("routeName");
+  it("never carries an alert, attributes or a dismissal date", () => {
+    const payload = serializeApsPayload(buildAps(valid(baseBody()), NOW));
+    for (const key of ["alert", "attributes", "input-push-token", "dismissal-date"]) {
+      expect(payload).not.toContain(key);
+    }
   });
 });
 
