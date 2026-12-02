@@ -64,6 +64,7 @@ For Chromium development, use `npm run start:chrome` or `npm run start:brave` in
 | `npm run build:firefox`      | Production build targeting Firefox                                                                         |
 | `npm run build:chromium`     | Production build targeting Chrome/Brave/Edge                                                               |
 | `npm test`                   | Run all tests                                                                                              |
+| `npm run test:e2e`           | Build for Chromium and run the real-browser suite (`tests/e2e`, Playwright); see `docs/MAINTENANCE.md`     |
 | `npm run lint:ext`           | Lint the extension manifest and files                                                                      |
 | `npm run validate`           | Type-check + lint + format check + tests (run before PRs)                                                  |
 | `npm run package`            | Firefox production build + zip for AMO submission                                                          |
@@ -112,6 +113,7 @@ src/
 ├── popup/               # Extension popup UI
 └── shared/              # Shared types and utilities
 tests/
+├── e2e/                 # Real-browser tests (Playwright + Chromium)
 ├── unit/                # Unit tests
 ├── integration/         # Integration tests
 └── property/            # Property-based tests (fast-check)

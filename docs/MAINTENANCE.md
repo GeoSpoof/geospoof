@@ -59,9 +59,27 @@ The merge is turned on with a token from the **GeoSpoof Auto-merge** GitHub App,
 
 ## Quality gates
 
-Required on every PR into `main`: `Build & Test` (type-check, ESLint, Prettier check, production build, `web-ext lint`, the full Vitest suite, `npm audit signatures`) and `Dependency review`, plus the CodeQL code-scanning gate. `CDK lint, test, synth` runs whenever `cdk/` changes. Run the same gate locally with `npm run validate`.
+Required on every PR into `main`: `Build & Test` (type-check, ESLint, Prettier check, production build, `web-ext lint`, the full Vitest suite, `npm audit signatures`) and `Dependency review`, plus the CodeQL code-scanning gate. `CDK lint, test, synth` runs whenever `cdk/` changes. Run the same gate locally with `npm run validate`. `E2E (Chromium)` runs the real-browser suite ([below](#real-browser-tests)); it isn't a required check yet.
 
 **Tests:** around 2,000 unit and property tests. Coverage thresholds live in `vitest.config.ts`. Behavior changes and bug fixes come with a test that fails without the fix; the Math.random isolation test is the model.
+
+### Real-browser tests
+
+The Vitest suite runs in jsdom, which isn't a browser engine: brand checks, `Function.prototype.toString`, iframes, workers, `Intl`/`Date`/Temporal and `getTimezoneOffset` behave differently in V8. `tests/e2e` covers those in a real browser with [Playwright](https://playwright.dev/docs/chrome-extensions):
+
+```bash
+npx playwright install chromium   # once per machine, or after a @playwright/test bump
+npm run test:e2e                  # builds dist/ for Chromium, then runs the suite
+```
+
+It leaves the Chromium build in `dist/`, which `npm run lint:ext` (part of `validate`) rejects as a Firefox package, so run `npm run build:prod` before `validate`.
+
+- **What it runs.** The built Chromium extension in Playwright's Chromium, in a persistent context (the only way Playwright loads extensions), with the browser's real zone pinned to `America/Los_Angeles` by `TZ`. The setup stores a Tokyo location the way the popup does once a search resolves, then turns on Location Protection and WebRTC Protection by clicking the popup's toggles. The pages come from two servers on `127.0.0.1` with different ports, so one can embed a genuinely cross-origin iframe; any other request from a page is aborted. The extension's own service worker isn't routed; storing the location instead of searching for one keeps it off the geocoder and the geo-tz CDN.
+- **`spoof.spec.ts`** checks that geolocation, Permissions, `Date`, `Intl.DateTimeFormat`, `getTimezoneOffset`, Temporal and WebRTC agree with the spoof in the top window, same- and cross-origin iframes and inline workers, and that turning protection off restores the real zone.
+- **`detection.spec.ts`** runs the reads a fingerprinting script does (`probes.ts`) with the extension and in a plain Chromium of the same build, and requires the results to match. Comparing against the engine rather than hand-written expectations keeps a Chromium update from causing false failures.
+- **Expected failures.** A check that fails because of a documented [Known Limitation](API.md#known-limitations) is marked `test.fail()` with an annotation naming it, so it stays in the suite and turns red when the limitation goes away. Differences that aren't documented limitations are findings, listed in `tests/e2e/findings.ts`; their checks assert the difference is still there, so a fix fails the suite until its entry is removed.
+- **CI.** The `E2E (Chromium)` job in `ci.yml` runs it on `ubuntu-24.04` and uploads the HTML report and traces as the `playwright-report` artifact. To read a failure locally, `npx playwright show-trace test-results/<test>/trace.zip`.
+- **Firefox isn't covered.** Playwright can't load Firefox extensions. The route would be `web-ext run` or Selenium with geckodriver, which can install a temporary add-on; that hasn't been built.
 
 **Pre-commit:** husky + lint-staged run ESLint and Prettier on staged files. Commits must be signed (see [REPO_SECURITY](REPO_SECURITY.md#commit-signing)).
 

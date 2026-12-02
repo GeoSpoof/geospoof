@@ -13,6 +13,8 @@ export default [
       "node_modules/**",
       "dist/**",
       "coverage/**",
+      "test-results/**",
+      "playwright-report/**",
       "build/**",
       "*.zip",
       "background/**",
