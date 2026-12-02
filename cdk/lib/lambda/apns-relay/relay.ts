@@ -6,8 +6,8 @@
  *   POST /v1/session  Apple-signed entitlement -> session token (design.md "POST /v1/session")
  *   POST /v1/push     session token + push request -> one APNs push (design.md "POST /v1/push")
  *
- * A 200 from APNs is ACCEPTANCE, not delivery (a start push whose attributes
- * fail to decode is discarded silently after it), so it is reported as
+ * A 200 from APNs is ACCEPTANCE, not delivery (a push whose content-state
+ * fails to decode is discarded silently after it), so it is reported as
  * `202 {"apns_id"}` and never in words that imply the card changed.
  *
  * Logging is failures only, through `logFailure`'s whitelist. The entitlement

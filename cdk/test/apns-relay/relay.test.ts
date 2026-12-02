@@ -468,6 +468,8 @@ describe("POST /v1/push: refusals that are never forwarded", () => {
     ["a schema error", pushBody({ priority: "urgent" }), "schema"],
     ["a client absolute time", pushBody({ timestamp: NOW }), "schema"],
     ["a client push type", pushBody({ push_type: "alert" }), "schema"],
+    ["event start", pushBody({ event: "start" }), "schema"],
+    ["event end", pushBody({ event: "end" }), "schema"],
   ])("refuses %s with 400 and sends nothing", async (_label, body, error) => {
     const h = harness();
     const res = await h.invoke(pushEvent(body));

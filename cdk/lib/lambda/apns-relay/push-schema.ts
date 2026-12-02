@@ -49,14 +49,13 @@ export const MAX_APS_PAYLOAD_BYTES = 4096;
 export const PUSH_TOKEN_RE = /^(?:[0-9a-f]{2}){16,256}$/;
 
 /**
- * The ONLY source of push type, topic suffix and attributes type. The client
- * names a kind; it never names a push type or topic.
+ * The ONLY source of push type and topic suffix. The client names a kind; it
+ * never names a push type or topic.
  */
 export const KINDS = {
   route: {
     pushType: "liveactivity",
     topicSuffix: ".push-type.liveactivity",
-    attributesType: "RouteActivityAttributes",
   },
 } as const;
 
@@ -65,7 +64,15 @@ export type Kind = keyof typeof KINDS;
 /** Reserved by design.md "Kinds" (Requirement 8.1) and not implemented. */
 const RESERVED_KINDS: readonly string[] = ["steering"];
 
-export type PushEvent = "start" | "update" | "end";
+/**
+ * `update` only. The agent never sends anything else (geospoof-gps
+ * APP_CONTRACT.md, "What the agent sends the relay"), and a session is bound
+ * to a push token, not to that token's owner: anyone holding a Pro proof and
+ * a token read from a customer's Documents/live-activity.json could otherwise
+ * start or end that customer's card. `start` and `end` are refused until a
+ * client needs them (security review F4, 2026-12-01; design.md "POST /v1/push").
+ */
+export type PushEvent = "update";
 export type PushPriority = "low" | "high";
 export type PendingAction = "pause" | "resume";
 
@@ -89,8 +96,6 @@ export interface ValidatedPush {
     readonly pendingAction?: PendingAction;
     readonly locationInEffect: boolean;
   };
-  readonly attributes?: { readonly savedRouteId: string | null };
-  readonly dismissInSecs?: number;
 }
 
 /**
@@ -115,10 +120,6 @@ export interface ApsPayload {
   event: PushEvent;
   "stale-date": number;
   "content-state": RouteContentState;
-  "dismissal-date"?: number;
-  "attributes-type"?: string;
-  attributes?: { savedRouteId: string | null };
-  "input-push-token"?: 1;
 }
 
 const ROUTE_TOP_KEYS: ReadonlySet<string> = new Set([
@@ -130,8 +131,6 @@ const ROUTE_TOP_KEYS: ReadonlySet<string> = new Set([
   "stale_in_secs",
   "confirmed_age_secs",
   "content_state",
-  "attributes",
-  "dismiss_in_secs",
 ]);
 
 const ROUTE_CONTENT_KEYS: ReadonlySet<string> = new Set([
@@ -146,13 +145,8 @@ const ROUTE_CONTENT_KEYS: ReadonlySet<string> = new Set([
   "location_in_effect",
 ]);
 
-const ROUTE_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set(["savedRouteId"]);
-
-const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-
 const MAX_DISTANCE_M = 1e8;
 const MAX_FINISHES_IN_SECS = 31_536_000;
-const MAX_DISMISS_IN_SECS = 14_400;
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
@@ -204,9 +198,7 @@ function validateRoute(body: Record<string, unknown>): Result<ValidatedPush> {
   if (typeof push_token !== "string" || !PUSH_TOKEN_RE.test(push_token)) {
     return schemaError("push_token must be lowercase hex, even length, 32-512 characters");
   }
-  if (event !== "start" && event !== "update" && event !== "end") {
-    return schemaError("event must be 'start', 'update' or 'end'");
-  }
+  if (event !== "update") return schemaError("event must be 'update'");
   if (priority !== "low" && priority !== "high") {
     return schemaError("priority must be 'low' or 'high'");
   }
@@ -254,31 +246,6 @@ function validateRoute(body: Record<string, unknown>): Result<ValidatedPush> {
     pendingAction = cs.pending_action;
   }
 
-  let attributes: { savedRouteId: string | null } | undefined;
-  if (event === "start") {
-    const attrs = body.attributes;
-    if (!isPlainObject(attrs)) return schemaError("attributes is required for event 'start'");
-    if (!onlyKeys(attrs, ROUTE_ATTRIBUTE_KEYS)) {
-      return schemaError("attributes may only contain savedRouteId (never a route name)");
-    }
-    const id = attrs.savedRouteId;
-    if (id !== undefined && id !== null && (typeof id !== "string" || !UUID_RE.test(id))) {
-      return schemaError("attributes.savedRouteId must be a UUID or null");
-    }
-    attributes = { savedRouteId: typeof id === "string" ? id : null };
-  } else if (has(body, "attributes")) {
-    return schemaError("attributes is only allowed for event 'start'");
-  }
-
-  let dismissInSecs: number | undefined;
-  if (has(body, "dismiss_in_secs")) {
-    if (event !== "end") return schemaError("dismiss_in_secs is only allowed for event 'end'");
-    if (!integerIn(body.dismiss_in_secs, 0, MAX_DISMISS_IN_SECS)) {
-      return schemaError("dismiss_in_secs must be an integer from 0 to 14400");
-    }
-    dismissInSecs = body.dismiss_in_secs;
-  }
-
   return ok({
     environment,
     kind: "route",
@@ -298,8 +265,6 @@ function validateRoute(body: Record<string, unknown>): Result<ValidatedPush> {
       pendingAction,
       locationInEffect: cs.location_in_effect as boolean,
     },
-    attributes,
-    dismissInSecs,
   });
 }
 
@@ -334,15 +299,6 @@ export function buildAps(v: ValidatedPush, nowSecs: number): ApsPayload {
     "stale-date": nowSecs + v.staleInSecs,
     "content-state": contentState,
   };
-  if (v.event === "end" && v.dismissInSecs !== undefined) {
-    aps["dismissal-date"] = nowSecs + v.dismissInSecs;
-  }
-  if (v.event === "start") {
-    aps["attributes-type"] = KINDS[v.kind].attributesType;
-    // Never a route name (Requirement 3.3): nothing a customer typed goes over the wire.
-    aps.attributes = { savedRouteId: v.attributes?.savedRouteId ?? null };
-    aps["input-push-token"] = 1;
-  }
   // Never an `alert` (Requirement 8.4).
   return aps;
 }

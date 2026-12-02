@@ -4,8 +4,8 @@
  * with exactly the script's headers, then read `:status`, `apns-id` and the
  * `{"reason": ...}` error body.
  *
- * A 200 here is APNs ACCEPTING the push, not delivering it. A start push whose
- * attributes fail to decode is discarded silently after the 200.
+ * A 200 here is APNs ACCEPTING the push, not delivering it. A push whose
+ * content-state fails to decode is discarded silently after the 200.
  *
  * Session lifecycle (Lambda freezes between invokes, so a socket can be dead
  * without anyone having noticed):
