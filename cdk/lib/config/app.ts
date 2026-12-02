@@ -318,7 +318,7 @@ export const environments: Record<EnvName, GeoTzCdnEnv> = {
       // Scoped to the refs that actually publish, not `:*`. With `:*`, a workflow
       // pushed to ANY branch (e.g. with a stolen token) could overwrite latest.dmg,
       // latest-Setup.exe and the update feeds. Publishing happens only from:
-      //   - a `gps-v*` tag push (the normal release; tags are ruleset-protected), and
+      //   - a `gps-v*` tag push (the normal release; rulesets restrict tag creation to admins, require signed commits on every branch, and stop a tag moving), and
       //   - a `publish_release` workflow_dispatch from `main` (signed, ruleset-protected).
       // The publish jobs deliberately have no `environment:`, so their `sub` is
       // `...:ref:<ref>`. If a publish job ever gains an environment, add
@@ -341,7 +341,7 @@ export const environments: Record<EnvName, GeoTzCdnEnv> = {
     //     --jq '{immutable:.use_immutable_subject,prefix:.sub_claim_prefix}'
     //
     // Scoped to the refs that use the role, not `:*`: the release job runs on `v*`
-    // tag pushes (ruleset-protected), and the CDN publish preflight is dispatched
+    // tag pushes (rulesets restrict creation to admins and require signed commits on every branch), and the CDN publish preflight is dispatched
     // from `main`. Any other branch can no longer write the update manifest.
     extensionUpdates: {
       githubSubjectPatterns: [
