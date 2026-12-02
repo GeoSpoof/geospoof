@@ -13,7 +13,7 @@ Principles:
 
 **What we depend on:** four runtime packages in the extension (`browser-geo-tz`, `tr46`, `urlpattern-polyfill`, `webextension-polyfill`). Everything else is build, lint, and test tooling. `cdk/` is a separate project with its own lockfile. It also bundles the APNs relay Lambda, whose one runtime dependency is `@apple/app-store-server-library` (exact pin); `esbuild` is exact-pinned for bundling, and `@aws-sdk/client-secrets-manager` is dev-only because the Lambda runtime provides it.
 
-**Version pinning:** exact pins for anything whose output we ship or test against (`vite`, `vitest`, `esbuild`, `jsdom`, runtime packages, `geo-tz`); caret ranges for low-risk tooling. Lockfiles are always committed, and CI installs with `npm ci`.
+**Version pinning:** exact pins for anything whose output we ship or test against (`vite`, `vitest`, `esbuild`, `jsdom`, `@playwright/test`, runtime packages, `geo-tz`). `@playwright/test` is pinned because it brings the Chromium build the E2E findings checks compare against; caret ranges for low-risk tooling. Lockfiles are always committed, and CI installs with `npm ci`.
 
 **Integrity:** CI runs `npm audit signatures` to verify registry signatures and provenance for every installed package. `overrides` in `package.json` force patched transitive versions when upstream hasn't caught up; each one should go once its parent package ships the fix.
 
@@ -31,11 +31,11 @@ Three blocks, so a failure in one project never blocks another: `github-actions`
 | `eslint`                | `eslint`, `@eslint/*`, `eslint-*`, `typescript-eslint` | all, incl. majors | Lockstep                                                                |
 | `aws-cdk` (cdk)         | `aws-cdk`, `aws-cdk-lib`, `constructs`                 | minor, patch      | The CLI must understand what the library emits; majors are migrations   |
 | `runtime` (root)        | production deps                                        | minor, patch      | Ships to users, so it's always its own reviewed PR                      |
-| `dev-patch` (root)      | dev deps                                               | patch             | The only group that auto-merges                                         |
+| `dev-patch` (root)      | dev deps, except `@playwright/test`                    | patch             | The only group that auto-merges                                         |
 | `dev-minor` (root)      | dev deps, except `esbuild` and `prettier`              | minor             | Reviewed by hand                                                        |
 | `dev-minor-patch` (cdk) | dev deps, except `prettier`                            | minor, patch      | Not auto-merged (CDK CI isn't a required check)                         |
 
-Anything unmatched (a major outside a lockstep family, `esbuild` minors, `prettier` minors) gets its own PR. `esbuild` is 0.x, so its minors are breaking. `prettier` minors reformat code and need a `npm run format` commit.
+Anything unmatched (a major outside a lockstep family, `esbuild` minors, `prettier` minors, `@playwright/test` patches) gets its own PR. A Playwright patch can ship a new Chromium build that changes a native shape the E2E findings compare against, and E2E (Chromium) isn't a required check, so those patches are reviewed rather than auto-merged. `esbuild` is 0.x, so its minors are breaking. `prettier` minors reformat code and need a `npm run format` commit.
 
 **Ignores, and when to lift them:**
 

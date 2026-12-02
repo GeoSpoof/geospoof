@@ -58,10 +58,15 @@ updates:
           - "patch"
       # Dev patches. This is the only group dependabot-auto-merge.yml merges on
       # green, so keep it patch-only and development-only.
+      # @playwright/test is left out: a patch can ship a new Chromium build that
+      # changes a native shape the E2E findings compare against, and E2E
+      # (Chromium) isn't a required check, so it gets its own reviewed PR.
       dev-patch:
         dependency-type: development
         update-types:
           - "patch"
+        exclude-patterns:
+          - "@playwright/test"
       # Dev minors, reviewed by hand. Two packages are left out on purpose so a
       # breaking change in one can't hold the rest of the group hostage:
       #   esbuild:  still 0.x, where a minor is the breaking-change channel.

@@ -110,7 +110,7 @@ export const FINDINGS: Record<string, Finding> = {
   },
   F8: {
     summary:
-      "Same-origin iframe: `iframe.contentWindow.Worker` isn't wrapped, so an inline (blob: or data:) worker started from the iframe's realm reports the real time zone. Not listed in docs/API.md (Iframe patching, Known Limitations #1).",
+      "Same-origin iframe: `iframe.contentWindow.Worker` isn't wrapped, so an inline (blob: or data:) worker started from the iframe's realm reports the real time zone: the iframe patcher doesn't wrap `iframe.contentWindow.Worker`. Recorded as a finding in docs/API.md (Known Limitations #1).",
     shapeKeys: {},
   },
 };
