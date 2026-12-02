@@ -2,7 +2,7 @@
   "_comment": [
     "Cross-language parity fixture for the Advanced Filtering Pattern_Parser.",
     "Single source of truth shared by the TypeScript parser (src/shared/utils/scope.ts",
-    "parsePattern) and the native Swift parser (geospoof-ios:app/Shared (App)/SpoofModel.swift",
+    "parsePattern) and the native Swift parser (geospoof-ios:app/Shared (App)/SpoofController.swift",
     "normalizePatternInput). Both MUST produce byte-identical canonical output for every",
     "vector so that scope lists round-trip losslessly across the App Group bridge.",
     "",

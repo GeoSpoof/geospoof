@@ -59,7 +59,8 @@ export interface Favorite {
  *
  * Enforced in two places: the SAVE_FAVORITE handler (rejects with AT_CAPACITY)
  * and the load-time validator (defensive slice against hand-edited storage).
- * The Swift app mirrors this value as `favoritesCapacity` in SpoofModel.swift —
+ * The Swift app mirrors this value as `favoritesCapacity` in
+ * geospoof-ios:app/Shared (App)/SpoofController.swift —
  * keep the two in sync.
  */
 export const MAX_FAVORITES = 50;
