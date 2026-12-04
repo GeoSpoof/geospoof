@@ -53,6 +53,13 @@ const RAW_GLOBAL_INSTALL_SIGNALS: ReadonlyArray<{ label: string; re: RegExp }> =
     label: "class ... extends NativeCtor (RTCPeerConnection wrapper)",
     re: /class\s+\w+\s+extends\s+NativeCtor\b/,
   },
+  {
+    // Every raw constructor override takes the native's shape through this
+    // helper (RTCPeerConnection, Worker, SharedWorker, Date, the Intl
+    // constructors), whatever it uses to install the global.
+    label: "mirrorConstructorShape(<override>, <native>) (raw constructor override)",
+    re: /mirrorConstructorShape\(\s*\w/,
+  },
 ];
 
 describe("stack-leak scrub guard — raw global installs must scrub", () => {

@@ -3,7 +3,6 @@
  * Chromium with the built extension loaded?
  */
 import { test, expect, REAL_TZ, SPOOF } from "./fixtures";
-import { FINDINGS } from "./findings";
 import {
   geolocationProbe,
   permissionsProbe,
@@ -103,10 +102,6 @@ test("timezone: a cross-origin iframe agrees", async ({ context, server }) => {
 for (const kind of ["blob", "data"] as const) {
   for (const realm of ["top", "sameOriginIframe"] satisfies Realm[]) {
     test(`timezone: an inline ${kind}: worker agrees (${realm})`, async ({ context, server }) => {
-      if (realm === "sameOriginIframe") {
-        test.info().annotations.push({ type: "finding F8", description: FINDINGS.F8.summary });
-        test.fail();
-      }
       const page = await context.newPage();
       await page.goto(`${server.origin}/blank`);
       await waitForSpoof(page);

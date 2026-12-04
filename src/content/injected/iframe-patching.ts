@@ -41,9 +41,12 @@
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
 import {
+  adoptOverridesInto,
   installOverride,
+  installScrubbedAccessor,
   stripConstruct,
   registerOverride,
+  accessorMaskName,
   disguiseAsNative,
   stripExtensionFramesFromStack,
 } from "./function-masking";
@@ -60,7 +63,11 @@ import { installLastModifiedOverride } from "./document-overrides";
 import { installXsltOverridesOn } from "./xslt-overrides";
 import { installLocaleOverridesOn } from "./locale-overrides";
 import { seedFromBootstrap } from "./bootstrap";
-import { buildRTCPeerConnectionWrapper, installRTCGetStatsOverride } from "./webrtc";
+import {
+  buildRTCPeerConnectionWrapper,
+  installRTCGetStatsOverride,
+  installRTCPeerConnectionGlobal,
+} from "./webrtc";
 import { installDateGetterOverridesOn, type DateGetterOriginals } from "./date-getters";
 import { installDateSetterOverridesOn, type DateSetterOriginals } from "./date-setters";
 import { installDateFormattingOverridesOn, type DateFormattingOriginals } from "./date-formatting";
@@ -70,6 +77,7 @@ import {
 } from "./timezone-overrides";
 import { installDateConstructorOn } from "./date-constructor";
 import { installTemporalOverridesOn } from "./temporal";
+import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -93,6 +101,30 @@ export function patchIframeWindow(iframeWindow: Window): void {
   // consumed yet — covers a page that reaches into an iframe's Date/Intl
   // realm before touching the top-level ones.
   seedFromBootstrap();
+
+  // Every override installed below is a function from THIS (the injected
+  // script's) realm, so it inherits our Function.prototype rather than the
+  // iframe's: `Object.getPrototypeOf(f) !== iframe.contentWindow.Function.prototype`
+  // and `f.toString !== iframe.contentWindow.Function.prototype.toString`
+  // (finding F7 of the real-browser suite). adoptOverridesInto moves each one
+  // onto the iframe's Function.prototype once it's installed. A cross-origin
+  // window throws on `.Function`; it gets no overrides worth adopting.
+  let realmFunctionProto: object | null = null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
+    realmFunctionProto = ((iframeWindow as any).Function?.prototype as object | undefined) ?? null;
+  } catch {
+    realmFunctionProto = null;
+  }
+  if (realmFunctionProto) {
+    adoptOverridesInto(realmFunctionProto, () => installIframeOverrides(iframeWindow));
+  } else {
+    installIframeOverrides(iframeWindow);
+  }
+}
+
+/** The sections of {@link patchIframeWindow}, run once per iframe window. */
+function installIframeOverrides(iframeWindow: Window): void {
   logger.debug("[patchIframeWindow] entering", {
     hasDocument: (() => {
       try {
@@ -686,54 +718,7 @@ export function patchIframeWindow(iframeWindow: Window): void {
     // triggers patchIframeWindow on the nested window before the caller
     // sees it.
     if (iframeHTMLIFrameElementCtor?.prototype) {
-      const proto = iframeHTMLIFrameElementCtor.prototype;
-
-      const cwDesc = Object.getOwnPropertyDescriptor(proto, "contentWindow");
-      if (cwDesc?.get) {
-        // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
-        const origCWGet = cwDesc.get;
-        const cwGetter = stripConstruct(function (this: HTMLIFrameElement): WindowProxy | null {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          const win = origCWGet.call(this);
-          if (win) {
-            try {
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-              patchIframeWindow(win);
-            } catch {
-              // cross-origin
-            }
-          }
-          return win;
-        });
-        registerOverride(cwGetter, "contentWindow");
-        disguiseAsNative(cwGetter, "contentWindow", 0);
-        Object.defineProperty(proto, "contentWindow", {
-          get: cwGetter,
-          configurable: cwDesc.configurable,
-          enumerable: cwDesc.enumerable,
-        });
-      }
-
-      const cdDesc = Object.getOwnPropertyDescriptor(proto, "contentDocument");
-      if (cdDesc?.get) {
-        // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
-        const origCDGet = cdDesc.get;
-        const cdGetter = stripConstruct(function (this: HTMLIFrameElement): Document | null {
-          // Access contentWindow via our patched getter to cascade
-          // patching, then return the original contentDocument.
-          const win = this.contentWindow;
-          void win;
-
-          return origCDGet.call(this) as Document | null;
-        });
-        registerOverride(cdGetter, "contentDocument");
-        disguiseAsNative(cdGetter, "contentDocument", 0);
-        Object.defineProperty(proto, "contentDocument", {
-          get: cdGetter,
-          configurable: cdDesc.configurable,
-          enumerable: cdDesc.enumerable,
-        });
-      }
+      installFrameAccessors(iframeHTMLIFrameElementCtor.prototype, patchIframeWindow);
     }
 
     // ── 7b. Node.prototype / Element.prototype insertion wrappers ──────
@@ -885,8 +870,10 @@ export function patchIframeWindow(iframeWindow: Window): void {
           origInnerHTMLSet.call(this, value);
           scanAndPatchIframesHere(this);
         });
-        registerOverride(innerHTMLSetter, "innerHTML");
-        disguiseAsNative(innerHTMLSetter, "innerHTML", 1);
+        // Native accessor shape: `name` "set innerHTML", and the engine's own
+        // accessor toString (see accessorMaskName), as for the iframe getters.
+        registerOverride(innerHTMLSetter, accessorMaskName("set", "innerHTML"));
+        disguiseAsNative(innerHTMLSetter, "set innerHTML", 1);
         Object.defineProperty(elProto, "innerHTML", {
           // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: passing original getter descriptor to Object.defineProperty
           get: innerHTMLDesc.get,
@@ -1056,7 +1043,7 @@ export function patchIframeWindow(iframeWindow: Window): void {
   // IP via srflx candidates / getStats local-candidate addresses.
   //
   // We install the same wrapper pattern as the top-level webrtc.ts:
-  // subclass the iframe realm's native constructor, sanitize the
+  // wrap the iframe realm's native constructor, sanitize the
   // config (`iceServers: []`, `iceTransportPolicy: "relay"`) when
   // protection is active, and scrub `local-candidate` addresses
   // from the iframe realm's `RTCPeerConnection.prototype.getStats`.
@@ -1085,20 +1072,7 @@ export function patchIframeWindow(iframeWindow: Window): void {
     }
 
     const Wrapped = buildRTCPeerConnectionWrapper(iframeRTC);
-
-    try {
-      Object.defineProperty(iframeWindow, "RTCPeerConnection", {
-        value: Wrapped,
-        configurable: true,
-        enumerable: false,
-        writable: true,
-      });
-    } catch (err) {
-      logger.debug(
-        "[patchIframeWindow] section 10 (webrtc) failed to swap iframe RTCPeerConnection:",
-        err instanceof Error ? err.message : String(err)
-      );
-    }
+    installRTCPeerConnectionGlobal(iframeWindow, iframeRTC, Wrapped);
 
     logger.debug("[patchIframeWindow] section 10 (webrtc) complete");
   } catch (err) {
@@ -1107,6 +1081,23 @@ export function patchIframeWindow(iframeWindow: Window): void {
       err instanceof Error ? err.message : String(err)
     );
     // Cross-origin or missing RTCPeerConnection — silently ignore.
+  }
+
+  // ── 11. Worker / SharedWorker ────────────────────────────────────────
+  // The iframe realm has its own `Worker`, so `new iframe.contentWindow.Worker(
+  // blobUrl)` bypassed the top-level wrapper and an inline worker started that
+  // way reported the real zone (finding F8 of the real-browser suite). Same
+  // wrappers as the top window, bound to this realm's natives; see
+  // installWorkerPatchingOn for what differs.
+  try {
+    installWorkerPatchingOn(iframeWindow as Window & typeof globalThis);
+    logger.debug("[patchIframeWindow] section 11 (workers) complete");
+  } catch (err) {
+    logger.debug(
+      "[patchIframeWindow] section 11 (workers) threw:",
+      err instanceof Error ? err.message : String(err)
+    );
+    // Cross-origin or missing Worker — silently ignore.
   }
 }
 
@@ -1143,61 +1134,52 @@ export function scanAndPatchIframes(node: Node): void {
 export function installIframePatching(): void {
   // Override HTMLIFrameElement.prototype.contentWindow getter to patch
   // the iframe's toString synchronously on first access.
-  const iframeContentWindowDesc = Object.getOwnPropertyDescriptor(
-    HTMLIFrameElement.prototype,
-    "contentWindow"
-  );
-  if (iframeContentWindowDesc?.get) {
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
-    const originalContentWindowGet = iframeContentWindowDesc.get;
-    // Wrap via stripConstruct so the getter has no prototype/[[Construct]]
+  installFrameAccessors(HTMLIFrameElement.prototype, patchIframeWindow);
+}
 
-    const contentWindowGetter = stripConstruct(function (
-      this: HTMLIFrameElement
-    ): WindowProxy | null {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const win = originalContentWindowGet.call(this);
-      if (win) {
-        try {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-          patchIframeWindow(win);
-        } catch {
-          // Ignore cross-origin errors
+/**
+ * Wrap `contentWindow` and `contentDocument` on one realm's
+ * `HTMLIFrameElement.prototype` so reading either patches the frame's window
+ * before the caller sees it. `contentDocument` reads `contentWindow` through
+ * the patched getter first, so a script that only touches the document (to
+ * borrow its `Function.prototype.toString`) is covered too.
+ *
+ * Installed through `installScrubbedAccessor`, which gives each getter the
+ * native accessor shape: `name` "get contentWindow" and the engine's own
+ * accessor toString (`function get contentWindow() { [native code] }` on V8,
+ * no prefix on SpiderMonkey). Registering them by the bare property name made
+ * them differ from native on V8 (finding F6 of the real-browser suite).
+ */
+function installFrameAccessors(proto: object, patch: (win: Window) => void): void {
+  const cwDesc = Object.getOwnPropertyDescriptor(proto, "contentWindow");
+  if (cwDesc?.get) {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
+    const origCWGet = cwDesc.get;
+    installScrubbedAccessor(proto, "contentWindow", {
+      get: function (this: HTMLIFrameElement): WindowProxy | null {
+        const win = origCWGet.call(this) as WindowProxy | null;
+        if (win) {
+          try {
+            patch(win);
+          } catch {
+            // Ignore cross-origin errors
+          }
         }
-      }
-      return win;
-    });
-    registerOverride(contentWindowGetter, "contentWindow");
-    disguiseAsNative(contentWindowGetter, "contentWindow", 0);
-    Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-      get: contentWindowGetter,
-      configurable: iframeContentWindowDesc.configurable,
-      enumerable: iframeContentWindowDesc.enumerable,
+        return win;
+      },
     });
   }
 
-  // Also intercept contentDocument for completeness — some tests access
-  // the iframe's document to get Function.prototype.toString from there.
-  const iframeContentDocDesc = Object.getOwnPropertyDescriptor(
-    HTMLIFrameElement.prototype,
-    "contentDocument"
-  );
-  if (iframeContentDocDesc?.get) {
+  const cdDesc = Object.getOwnPropertyDescriptor(proto, "contentDocument");
+  if (cdDesc?.get) {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
-    const originalContentDocGet = iframeContentDocDesc.get;
-
-    const contentDocGetter = stripConstruct(function (this: HTMLIFrameElement): Document | null {
-      // Trigger contentWindow patching first
-      const win = this.contentWindow; // uses our patched getter above
-      void win; // ensure side-effect
-      return originalContentDocGet.call(this);
-    });
-    registerOverride(contentDocGetter, "contentDocument");
-    disguiseAsNative(contentDocGetter, "contentDocument", 0);
-    Object.defineProperty(HTMLIFrameElement.prototype, "contentDocument", {
-      get: contentDocGetter,
-      configurable: iframeContentDocDesc.configurable,
-      enumerable: iframeContentDocDesc.enumerable,
+    const origCDGet = cdDesc.get;
+    installScrubbedAccessor(proto, "contentDocument", {
+      get: function (this: HTMLIFrameElement): Document | null {
+        // Trigger contentWindow patching first, through the patched getter.
+        void this.contentWindow;
+        return origCDGet.call(this) as Document | null;
+      },
     });
   }
 }

@@ -31,6 +31,7 @@ import {
   registerOverride,
   disguiseAsNative,
   installOverride,
+  mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { deriveOffsetFromParts, getIntlBasedOffset } from "./timezone-helpers";
@@ -275,16 +276,11 @@ export function installDateTimeFormatOverridesOn(
 
     registerOverride(DateTimeFormatOverride, "DateTimeFormat");
     disguiseAsNative(DateTimeFormatOverride, "DateTimeFormat", 0);
+    // The native prototype, `supportedLocalesOf` with its native (non-enumerable)
+    // descriptor, the native [[Prototype]], and
+    // `Intl.DateTimeFormat.prototype.constructor === Intl.DateTimeFormat`.
+    mirrorConstructorShape(DateTimeFormatOverride, NativeDateTimeFormat);
     intl.DateTimeFormat = DateTimeFormatOverride;
-
-    // Copy static properties
-    Object.defineProperty(intl.DateTimeFormat, "prototype", {
-      value: NativeDateTimeFormat.prototype,
-      writable: false,
-      configurable: false,
-    });
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    intl.DateTimeFormat.supportedLocalesOf = NativeDateTimeFormat.supportedLocalesOf;
   } catch (error) {
     logger.error("Failed to override Intl.DateTimeFormat constructor:", error);
   }

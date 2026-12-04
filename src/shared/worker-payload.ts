@@ -245,8 +245,22 @@ function SpoofedDTF() {
   var newOpts = Object.assign({}, opts || {}, { timeZone: __tz_id });
   return __noteLocale(Reflect.construct(OrigDTF, [loc, newOpts], nt), args[0]);
 }
-SpoofedDTF.prototype = OrigDTF.prototype;
-SpoofedDTF.supportedLocalesOf = OrigDTF.supportedLocalesOf;
+// Native prototype and supportedLocalesOf descriptors (a plain assignment made
+// the static enumerable), and prototype.constructor === Intl.DateTimeFormat.
+Object.defineProperty(SpoofedDTF, "prototype", {
+  value: OrigDTF.prototype,
+  writable: false,
+  enumerable: false,
+  configurable: false,
+});
+var __dtfSlo = Object.getOwnPropertyDescriptor(OrigDTF, "supportedLocalesOf");
+if (__dtfSlo) Object.defineProperty(SpoofedDTF, "supportedLocalesOf", __dtfSlo);
+Object.defineProperty(OrigDTF.prototype, "constructor", {
+  value: SpoofedDTF,
+  configurable: true,
+  enumerable: false,
+  writable: true,
+});
 __register(SpoofedDTF, "DateTimeFormat");
 Object.defineProperty(Intl, "DateTimeFormat", {
   value: SpoofedDTF,
@@ -652,7 +666,13 @@ function SpoofedDate() {
   }
 }
 
-SpoofedDate.prototype = OrigDate.prototype;
+// Native prototype descriptor: non-writable, non-enumerable, non-configurable.
+Object.defineProperty(SpoofedDate, "prototype", {
+  value: OrigDate.prototype,
+  writable: false,
+  enumerable: false,
+  configurable: false,
+});
 Object.defineProperty(SpoofedDate, "name", {
   value: "Date",
   configurable: true,
@@ -665,20 +685,20 @@ Object.defineProperty(SpoofedDate, "length", {
   enumerable: false,
   writable: false,
 });
-var __dateSkip = { prototype: 1, name: 1, length: 1, parse: 1 };
+// Copy the statics in the native own-key order, with the native descriptors,
+// putting the parse override at parse's native position: appending it after
+// the copied ones put "parse" after "UTC", which no native Date has.
+var __dateSkip = { prototype: 1, name: 1, length: 1 };
+var __dateParse = __nativeMethod(__spoofedDateParse, "parse", 1);
 var __dateStatics = Object.getOwnPropertyNames(OrigDate);
 for (var __dsi = 0; __dsi < __dateStatics.length; __dsi++) {
   var __sp = __dateStatics[__dsi];
   if (__dateSkip[__sp]) continue;
   var __spd = Object.getOwnPropertyDescriptor(OrigDate, __sp);
-  if (__spd) Object.defineProperty(SpoofedDate, __sp, __spd);
+  if (!__spd) continue;
+  if (__sp === "parse") __spd.value = __dateParse;
+  Object.defineProperty(SpoofedDate, __sp, __spd);
 }
-Object.defineProperty(SpoofedDate, "parse", {
-  value: __nativeMethod(__spoofedDateParse, "parse", 1),
-  configurable: true,
-  enumerable: false,
-  writable: true,
-});
 try {
   Object.setPrototypeOf(SpoofedDate, Function.prototype);
 } catch (e) {
@@ -1068,9 +1088,25 @@ if (__locale && __locale.tag) {
             // best effort
           }
           // Keep prototype identity so instanceof and brand checks still pass.
-          SpoofedIntlCtor.prototype = nativeProto;
-          if (typeof Native.supportedLocalesOf === "function") {
-            SpoofedIntlCtor.supportedLocalesOf = Native.supportedLocalesOf;
+          // Native descriptors for prototype and supportedLocalesOf (a plain
+          // assignment made the static enumerable), and
+          // prototype.constructor pointing at the override, as natively.
+          Object.defineProperty(SpoofedIntlCtor, "prototype", {
+            value: nativeProto,
+            writable: false,
+            enumerable: false,
+            configurable: false
+          });
+          var sloDesc = Object.getOwnPropertyDescriptor(Native, "supportedLocalesOf");
+          if (sloDesc) Object.defineProperty(SpoofedIntlCtor, "supportedLocalesOf", sloDesc);
+          try {
+            var ctorDesc = Object.getOwnPropertyDescriptor(nativeProto, "constructor");
+            if (ctorDesc && ctorDesc.value === Native) {
+              ctorDesc.value = SpoofedIntlCtor;
+              Object.defineProperty(nativeProto, "constructor", ctorDesc);
+            }
+          } catch (e) {
+            // best effort
           }
           Intl[name] = SpoofedIntlCtor;
           // Report the injected tag rather than the engine's per-service

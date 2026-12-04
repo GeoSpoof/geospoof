@@ -84,9 +84,11 @@ import {
 import {
   registerOverride,
   disguiseAsNative,
+  mirrorConstructorShape,
   stripConstruct,
   stripExtensionFramesFromStack,
 } from "./function-masking";
+import type { AnyFunction } from "./types";
 import { seedFromBootstrap } from "./bootstrap";
 import {
   createRelayedWorker,
@@ -134,11 +136,11 @@ function announceWorkerFetch(url: string): void {
  * (which never hits the network and therefore can't be announced to the
  * webRequest filter).
  */
-function resolveAnnounceableUrl(scriptURL: string | URL): string | null {
+function resolveAnnounceableUrl(scriptURL: string | URL, baseUrl: string): string | null {
   const raw = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
   if (raw.startsWith("blob:") || raw.startsWith("data:")) return null;
   try {
-    return new URL(raw, window.location.href).href;
+    return new URL(raw, baseUrl).href;
   } catch {
     return null;
   }
@@ -194,11 +196,16 @@ const trackedBlobs = new Map<string, BlobTrackingEntry>();
  * Called at `document_start` before any page script runs. Safe to call
  * more than once (idempotent) but there's no reason to.
  */
-function installBlobUrlTracking(): void {
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis as never): void {
+  const RealmURL = realm.URL;
+  if (typeof RealmURL === "undefined" || typeof RealmURL.createObjectURL !== "function") return;
+  // This realm's Blob, for the instanceof check: a Blob from a same-origin
+  // iframe isn't an instance of ours. The top realm's is checked as well, for a
+  // page that hands one realm's Blob to another realm's URL.
+  const RealmBlob = realm.Blob;
 
-  const OriginalCreateObjectURL = URL.createObjectURL.bind(URL);
-  const OriginalRevokeObjectURL = URL.revokeObjectURL.bind(URL);
+  const OriginalCreateObjectURL = RealmURL.createObjectURL.bind(RealmURL);
+  const OriginalRevokeObjectURL = RealmURL.revokeObjectURL.bind(RealmURL);
 
   const spoofedCreateObjectURL = function createObjectURL(obj: Blob | MediaSource): string {
     const url = OriginalCreateObjectURL(obj);
@@ -206,8 +213,11 @@ function installBlobUrlTracking(): void {
       // Only track Blobs — MediaSource URLs aren't worker-eligible and
       // hoarding their references would leak memory for `<video>`
       // pages that churn through streams.
-      if (typeof Blob !== "undefined" && obj instanceof Blob) {
-        trackedBlobs.set(url, { ref: new WeakRef(obj) });
+      if (
+        (typeof RealmBlob === "function" && obj instanceof RealmBlob) ||
+        (typeof Blob !== "undefined" && obj instanceof Blob)
+      ) {
+        trackedBlobs.set(url, { ref: new WeakRef(obj as Blob) });
       }
     } catch {
       /* instanceof can throw in pathological cross-realm cases */
@@ -235,13 +245,13 @@ function installBlobUrlTracking(): void {
   disguiseAsNative(finalRevokeObjectURL, "revokeObjectURL", 1);
 
   try {
-    Object.defineProperty(URL, "createObjectURL", {
+    Object.defineProperty(RealmURL, "createObjectURL", {
       value: finalCreateObjectURL,
       writable: true,
       configurable: true,
       enumerable: true,
     });
-    Object.defineProperty(URL, "revokeObjectURL", {
+    Object.defineProperty(RealmURL, "revokeObjectURL", {
       value: finalRevokeObjectURL,
       writable: true,
       configurable: true,
@@ -694,7 +704,7 @@ function installServiceWorkerAnnouncer(): void {
       options?: RegistrationOptions
     ): Promise<ServiceWorkerRegistration> {
       try {
-        const announceUrl = resolveAnnounceableUrl(scriptURL);
+        const announceUrl = resolveAnnounceableUrl(scriptURL, window.location.href);
         if (announceUrl) announceWorkerFetch(announceUrl);
       } catch (err) {
         logger.debug("[worker-patching] SW announce failed:", err);
@@ -721,9 +731,69 @@ function installServiceWorkerAnnouncer(): void {
   }
 }
 
-function installWorkerOverride(): void {
-  if (!OriginalWorker) return;
-  const RealWorker = OriginalWorker;
+type NativeWorkerCtor = typeof Worker;
+type NativeSharedWorkerCtor = typeof SharedWorker;
+
+/**
+ * The realm a `Worker` / `SharedWorker` wrapper is installed in: the top
+ * window, or a same-origin iframe's window (`installWorkerPatchingOn`).
+ */
+interface WorkerRealm {
+  /** The global whose `Worker` / `SharedWorker` are replaced. */
+  target: Window & typeof globalThis;
+  /** That realm's native constructors, captured before the swap. */
+  Worker: NativeWorkerCtor | undefined;
+  SharedWorker: NativeSharedWorkerCtor | undefined;
+  /**
+   * The URL a patched inline worker resolves relative `importScripts` against,
+   * and that a URL worker is resolved against before it's announced.
+   */
+  baseUrl: () => string;
+  /**
+   * Whether a dedicated inline worker created before settings arrive may be
+   * held in the relay (`worker-relay.ts`). Top realm only: see
+   * `installWorkerPatchingOn`.
+   */
+  useRelay: boolean;
+}
+
+/** The top window, as a {@link WorkerRealm}. */
+const topWorkerRealm = (): WorkerRealm => ({
+  target: window,
+  Worker: OriginalWorker,
+  SharedWorker: OriginalSharedWorker,
+  baseUrl: () => window.location.href,
+  useRelay: true,
+});
+
+/**
+ * Give a Worker / SharedWorker wrapper the native constructor's shape and
+ * install it on the realm's global. `mirrorConstructorShape` supplies the
+ * native `prototype` (non-writable), the native [[Prototype]] (`EventTarget`;
+ * it was `Function.prototype`, finding F5 of the real-browser suite) and
+ * `prototype.constructor === Worker`.
+ */
+function installWorkerConstructor(
+  target: Window & typeof globalThis,
+  name: "Worker" | "SharedWorker",
+  wrapper: AnyFunction,
+  native: AnyFunction
+): void {
+  registerOverride(wrapper, name);
+  disguiseAsNative(wrapper, name, 1);
+  mirrorConstructorShape(wrapper, native);
+  const desc = Object.getOwnPropertyDescriptor(target, name);
+  Object.defineProperty(target, name, {
+    value: wrapper,
+    writable: desc?.writable ?? true,
+    configurable: desc?.configurable ?? true,
+    enumerable: desc?.enumerable ?? false,
+  });
+}
+
+function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
+  const RealWorker = realm.Worker;
+  if (!RealWorker) return;
 
   const SpoofedWorker = function Worker(
     this: unknown,
@@ -743,7 +813,7 @@ function installWorkerOverride(): void {
       // NOT rewrite to a blob — that would break `self.location` drift,
       // hit CSP worker-src restrictions, and make module imports fail.
       if (!isInline) {
-        const announceUrl = resolveAnnounceableUrl(scriptURL);
+        const announceUrl = resolveAnnounceableUrl(scriptURL, realm.baseUrl());
         if (announceUrl) announceWorkerFetch(announceUrl);
         return new RealWorker(scriptURL, options);
       }
@@ -760,7 +830,7 @@ function installWorkerOverride(): void {
       // in a relay (worker-relay.ts) that starts the page's code with the
       // payload once settings arrive. Any null or throw falls through to
       // today's path below.
-      if (relayApplies()) {
+      if (realm.useRelay && relayApplies()) {
         try {
           const source = resolveRelaySource(urlStr);
           if (source) {
@@ -776,7 +846,7 @@ function installWorkerOverride(): void {
       // blob:, so a CSP that allowed the page's worker allows it. A data:
       // worker becomes blob:, which a CSP that allows data: workers but not
       // blob: ones refuses (a known gap, not fixed here).
-      const payload = generateInlineWorkerPayload(window.location.href);
+      const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (!payload) return new RealWorker(scriptURL, options);
 
       try {
@@ -789,7 +859,6 @@ function installWorkerOverride(): void {
           // under strict `script-src` CSPs.
           return new RealWorker(scriptURL, options);
         }
-
         // data: URL — decode inline, prepend payload, create fresh blob.
         const source = decodeDataUrl(urlStr);
         if (source !== null) {
@@ -808,28 +877,17 @@ function installWorkerOverride(): void {
     }
   } as unknown as typeof Worker;
 
-  SpoofedWorker.prototype = RealWorker.prototype;
-  Object.defineProperty(SpoofedWorker, "prototype", {
-    value: RealWorker.prototype,
-    writable: false,
-    configurable: false,
-    enumerable: false,
-  });
-
-  registerOverride(SpoofedWorker as unknown as (...args: unknown[]) => unknown, "Worker");
-  disguiseAsNative(SpoofedWorker as unknown as (...args: unknown[]) => unknown, "Worker", 1);
-
-  Object.defineProperty(window, "Worker", {
-    value: SpoofedWorker,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
+  installWorkerConstructor(
+    realm.target,
+    "Worker",
+    SpoofedWorker as unknown as AnyFunction,
+    RealWorker as unknown as AnyFunction
+  );
 }
 
-function installSharedWorkerOverride(): void {
-  if (!OriginalSharedWorker) return;
-  const RealSharedWorker = OriginalSharedWorker;
+function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
+  const RealSharedWorker = realm.SharedWorker;
+  if (!RealSharedWorker) return;
 
   const SpoofedSharedWorker = function SharedWorker(
     this: unknown,
@@ -841,13 +899,12 @@ function installSharedWorkerOverride(): void {
       seedFromBootstrap();
       const opts: WorkerOptions | undefined =
         typeof options === "string" ? { name: options } : options;
-
       const urlStr = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
       const isInline = urlStr.startsWith("blob:") || urlStr.startsWith("data:");
 
       // URL-based: announce + pass through. Same rationale as Worker.
       if (!isInline) {
-        const announceUrl = resolveAnnounceableUrl(scriptURL);
+        const announceUrl = resolveAnnounceableUrl(scriptURL, realm.baseUrl());
         if (announceUrl) announceWorkerFetch(announceUrl);
         return new RealSharedWorker(scriptURL, options);
       }
@@ -856,7 +913,7 @@ function installSharedWorkerOverride(): void {
         return new RealSharedWorker(scriptURL, options);
       }
 
-      const payload = generateInlineWorkerPayload(window.location.href);
+      const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (!payload) return new RealSharedWorker(scriptURL, options);
 
       try {
@@ -881,28 +938,49 @@ function installSharedWorkerOverride(): void {
     }
   } as unknown as typeof SharedWorker;
 
-  SpoofedSharedWorker.prototype = RealSharedWorker.prototype;
-  Object.defineProperty(SpoofedSharedWorker, "prototype", {
-    value: RealSharedWorker.prototype,
-    writable: false,
-    configurable: false,
-    enumerable: false,
-  });
-
-  registerOverride(
-    SpoofedSharedWorker as unknown as (...args: unknown[]) => unknown,
-    "SharedWorker"
-  );
-  disguiseAsNative(
-    SpoofedSharedWorker as unknown as (...args: unknown[]) => unknown,
+  installWorkerConstructor(
+    realm.target,
     "SharedWorker",
-    1
+    SpoofedSharedWorker as unknown as AnyFunction,
+    RealSharedWorker as unknown as AnyFunction
   );
+}
 
-  Object.defineProperty(window, "SharedWorker", {
-    value: SpoofedSharedWorker,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
+/**
+ * Wrap a same-origin iframe's own `Worker` and `SharedWorker`, and track its
+ * `URL.createObjectURL`, so an inline worker a page starts through
+ * `iframe.contentWindow.Worker` gets the payload like one started from the top
+ * window (finding F8 of the real-browser suite). Called by the iframe patcher.
+ *
+ * The patched worker's Blob is composed and its `blob:` URL minted in the top
+ * window, by the same helpers as for a top-window worker. A same-origin iframe
+ * shares the top window's origin, so the iframe's native constructor accepts
+ * that URL.
+ *
+ * Relative `importScripts` resolve against the iframe document's base URL,
+ * which for an `about:blank` iframe is the parent's.
+ *
+ * Not held in the relay: a dedicated inline worker this realm starts before
+ * settings reach the page starts without the payload (Known Limitations #1).
+ * `navigator.serviceWorker.register` isn't wrapped here either; it only
+ * announces URLs for Firefox's response filter, and a frame's service worker
+ * registers for the same origin as the top window's.
+ */
+export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
+  const realm: WorkerRealm = {
+    target: win,
+    Worker: typeof win.Worker === "function" ? win.Worker : undefined,
+    SharedWorker: typeof win.SharedWorker === "function" ? win.SharedWorker : undefined,
+    baseUrl: () => {
+      try {
+        return win.document.baseURI;
+      } catch {
+        return window.location.href;
+      }
+    },
+    useRelay: false,
+  };
+  installBlobUrlTracking(win);
+  installWorkerOverride(realm);
+  installSharedWorkerOverride(realm);
 }
