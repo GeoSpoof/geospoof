@@ -21,6 +21,7 @@ import { isAmbiguousDateString, computeEpochAdjustment } from "./timezone-helper
 import {
   registerOverride,
   disguiseAsNative,
+  mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { seedFromBootstrap } from "./bootstrap";
@@ -260,10 +261,6 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   };
 
   // ── Install Date constructor override and preserve static methods/prototype ──
-
-  // Set prototype for instanceof preservation
-  DateOverride.prototype = OriginalDate.prototype;
-
   // Fix name property: "DateOverride" → "Date"
   Object.defineProperty(DateOverride, "name", {
     value: "Date",
@@ -271,7 +268,6 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
     enumerable: false,
     writable: false,
   });
-
   // Fix length property to match native Date.length (7)
   Object.defineProperty(DateOverride, "length", {
     value: 7,
@@ -279,43 +275,21 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
     enumerable: false,
     writable: false,
   });
-
-  // Copy ALL own properties from OriginalDate (UTC, now, etc.)
-  const skipProps = new Set(["prototype", "name", "length", "parse"]);
-  for (const prop of Object.getOwnPropertyNames(OriginalDate)) {
-    if (skipProps.has(prop)) continue;
-    const desc = Object.getOwnPropertyDescriptor(OriginalDate, prop);
-    if (desc) {
-      Object.defineProperty(DateOverride, prop, desc);
-    }
-  }
-
   // Disguise dateParseOverride BEFORE installing it on DateOverride
   registerOverride(dateParseOverride, "parse");
   disguiseAsNative(dateParseOverride, "parse", 1);
-
-  // Install Date.parse override
-  Object.defineProperty(DateOverride, "parse", {
-    value: dateParseOverride,
-    configurable: true,
-    enumerable: false,
-    writable: true,
+  // Native `prototype` (non-writable, so `instanceof` holds and the descriptor
+  // matches), every static in native order with `parse` replaced in place,
+  // [[Prototype]] = this realm's Function.prototype, and
+  // `Date.prototype.constructor === Date`.
+  mirrorConstructorShape(DateOverride as AnyFunction, OriginalDate, {
+    parse: dateParseOverride,
   });
-
-  // Ensure prototype chain: Object.getPrototypeOf(Date) === Function.prototype
+  // `functionProto` is what mirrorConstructorShape just set (the native Date's
+  // [[Prototype]]); kept explicit for callers that pass it.
   Object.setPrototypeOf(DateOverride, functionProto);
-
   // Replace the realm's Date constructor
   (target as unknown as Record<string, unknown>).Date = DateOverride as unknown;
-
-  // Fix constructor reference: Date.prototype.constructor === Date
-  Object.defineProperty(OriginalDate.prototype, "constructor", {
-    value: DateOverride,
-    configurable: true,
-    enumerable: false,
-    writable: true,
-  });
-
   // Register overrides for toString masking
   registerOverride(DateOverride as AnyFunction, "Date");
   // Register static methods — fingerprinters check Date.now.toString() after the constructor swap

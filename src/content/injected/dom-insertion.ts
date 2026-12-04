@@ -22,6 +22,7 @@ import {
 import {
   installOverride,
   registerOverride,
+  accessorMaskName,
   disguiseAsNative,
   stripConstruct,
 } from "./function-masking";
@@ -160,8 +161,10 @@ export function installDomInsertionWrapping(): void {
       logger.trace("DOM insertion (innerHTML): scanning for iframes");
       scanAndPatchIframes(this);
     });
-    registerOverride(innerHTMLSetter, "innerHTML");
-    disguiseAsNative(innerHTMLSetter, "innerHTML", 1);
+    // Native accessor shape: `name` "set innerHTML", and the engine's own
+    // accessor toString (see accessorMaskName), as for the iframe getters.
+    registerOverride(innerHTMLSetter, accessorMaskName("set", "innerHTML"));
+    disguiseAsNative(innerHTMLSetter, "set innerHTML", 1);
     Object.defineProperty(Element.prototype, "innerHTML", {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: passing original getter descriptor to Object.defineProperty
       get: innerHTMLDesc.get,

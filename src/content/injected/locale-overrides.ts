@@ -45,6 +45,7 @@ import {
   installConstructorOverride,
   installOverride,
   installScrubbedAccessor,
+  mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { seedFromBootstrap } from "./bootstrap";
@@ -356,16 +357,13 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
     // function expressions through stripConstruct, which removes [[Construct]] and
     // makes `new Intl.PluralRules()` throw while still looking native to every
     // other probe. That regression shipped in 2.1.0 (GitHub #67, #68).
+    // The native prototype and `supportedLocalesOf` keep their native
+    // descriptors (a plain assignment made the static enumerable), and
+    // `prototype.constructor` points at the override, as it does natively.
+    // installConstructorOverride runs disguiseAsNative first, which
+    // mirrorConstructorShape expects to have happened.
     installConstructorOverride(intl, name, Override as unknown as never, Native.length);
-    Object.defineProperty(container[name] as object, "prototype", {
-      value: nativeProto,
-      writable: false,
-      configurable: false,
-    });
-    const supportedLocalesOf = (Native as unknown as Record<string, unknown>).supportedLocalesOf;
-    if (typeof supportedLocalesOf === "function") {
-      (container[name] as Record<string, unknown>).supportedLocalesOf = supportedLocalesOf;
-    }
+    mirrorConstructorShape(Override as unknown as (...args: unknown[]) => unknown, Native);
     // Report the injected tag, not the engine's per-service truncation of it.
     // Without this, Collator and PluralRules answer `ja` while the rest answer
     // `ja-JP` — a disagreement no real browser produces.
