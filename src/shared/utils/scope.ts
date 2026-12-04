@@ -18,7 +18,7 @@ const MAX_LABEL_LENGTH = 63;
  * every URLPattern/regex metacharacter rejected (they are all ASCII and not in
  * that set), while any code point above U+007F is admitted structurally. This is
  * a coarse, IDNA-library-free rule shared byte-for-byte with the Swift parser
- * (`isPatternLabelSequence` in SpoofModel.swift), whose check is
+ * (`isPatternLabelSequence` in geospoof-ios:app/Shared (App)/SpoofController.swift), whose check is
  * `scalar.value > 0x7F`; authoritative IDNA validity is deferred to the
  * compile-time `toASCII` conversion (see `idn.ts` / Pattern_Compiler). The host
  * reaching this check is already NFC-normalized and lowercased, so only
