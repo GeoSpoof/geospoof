@@ -50,8 +50,8 @@
  *
  * Pages commonly check `pc instanceof RTCPeerConnection` or
  * `Object.prototype.toString.call(pc) === "[object RTCPeerConnection]"`.
- * Our wrapper's prototype is the real `RTCPeerConnection.prototype`
- * (via `Object.setPrototypeOf`), and the wrapped instance is still
+ * Our wrapper's `prototype` is the real `RTCPeerConnection.prototype`
+ * object (see `mirrorConstructorShape`), and the wrapped instance is still
  * a true RTCPeerConnection underneath — we just pre-process the
  * config before forwarding to the native constructor and post-
  * process the stats on the way out. All brand checks continue to
@@ -71,6 +71,8 @@ import { OriginalRTCPeerConnection, webrtcProtectionEnabled, overrideRegistry } 
 import {
   registerOverride,
   disguiseAsNative,
+  installOverride,
+  mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -148,8 +150,8 @@ function scrubLocalCandidateAddresses(report: RTCStatsReport): RTCStatsReport {
  *      Protection off → behaves identically to native.
  *   2. Passes through `setLocalDescription` / `createOffer` /
  *      `createAnswer` / `addIceCandidate` etc. — the native
- *      methods are inherited from the original prototype via
- *      subclassing, so we don't need to re-declare them.
+ *      methods live on the native prototype the wrapper shares,
+ *      so we don't need to re-declare them.
  *   3. Wraps `getStats` on the prototype so the scrubbing applies
  *      to every protected instance without needing to shim each
  *      instance at construction time.
@@ -161,57 +163,66 @@ function scrubLocalCandidateAddresses(report: RTCStatsReport): RTCStatsReport {
 export function buildRTCPeerConnectionWrapper(
   NativeCtor: typeof RTCPeerConnection
 ): typeof RTCPeerConnection {
-  // `class X extends NativeCtor` is the cleanest way to preserve
-  // every descriptor/brand/instance relationship. The wrapper
-  // forwards to the native constructor with a sanitized config
-  // when protection is active.
-  class WrappedRTCPeerConnection extends NativeCtor {
-    constructor(configuration?: RTCConfiguration) {
-      try {
-        if (webrtcProtectionEnabled) {
-          const blocked = buildBlockingConfig(configuration);
-          logger.debug(
-            "[webrtc] RTCPeerConnection constructed with protection active — ICE gathering will produce zero candidates",
-            {
-              originalConfig: configuration,
-              blockedConfig: blocked,
-            }
-          );
-          super(blocked);
-        } else {
-          super(configuration);
-        }
-      } catch (err) {
-        // A config the native constructor rejects (e.g. a non-object argument)
-        // throws from super() through this subclass frame — which lives in the
-        // injected script. Scrub our frames before the error reaches the page.
-        // (No `this` access before/after — we only rethrow — so wrapping super()
-        // is legal in a derived constructor.)
-        stripExtensionFramesFromStack(err);
-        throw err;
+  // A plain `function` constructor rather than `class X extends NativeCtor`.
+  // A subclass has none of the native statics (`generateCertificate`, …), a
+  // `prototype` object of its own holding only `constructor`, and the native
+  // class as its [[Prototype]]; a class also can't be called without `new`
+  // the way the native throws for it. Finding F3 of the real-browser suite.
+  // This function instead shares the native's `prototype` object, statics and
+  // [[Prototype]] (mirrorConstructorShape below) and constructs through
+  // `Reflect.construct(NativeCtor, …, new.target)`, so instances (and
+  // instances of a page's own subclass) are true RTCPeerConnections.
+  const NativeFn = NativeCtor as unknown as new (...a: unknown[]) => RTCPeerConnection;
+  const WrappedRTCPeerConnection = function RTCPeerConnection(
+    this: unknown,
+    ...args: unknown[]
+  ): RTCPeerConnection {
+    try {
+      if (new.target === undefined) {
+        // Called without `new`: let the native throw its own TypeError.
+        return Reflect.apply(
+          NativeCtor as unknown as (...a: unknown[]) => RTCPeerConnection,
+          this,
+          args
+        );
       }
+      let ctorArgs = args;
+      if (webrtcProtectionEnabled) {
+        const configuration = args[0] as RTCConfiguration | undefined;
+        const blocked = buildBlockingConfig(configuration);
+        logger.debug(
+          "[webrtc] RTCPeerConnection constructed with protection active — ICE gathering will produce zero candidates",
+          {
+            originalConfig: configuration,
+            blockedConfig: blocked,
+          }
+        );
+        ctorArgs = [blocked, ...args.slice(1)];
+      }
+      return Reflect.construct(NativeFn, ctorArgs, new.target as unknown as typeof NativeFn);
+    } catch (err) {
+      // A config the native constructor rejects (e.g. a non-object argument)
+      // throws through this frame, which lives in the injected script. Scrub
+      // our frames before the error reaches the page.
+      stripExtensionFramesFromStack(err);
+      throw err;
     }
-  }
+  } as unknown as typeof RTCPeerConnection;
 
-  // Disguise the class as `function RTCPeerConnection() { [native code] }`.
-  // We register the wrapper in the toString registry so any page
-  // reading `Function.prototype.toString.call(RTCPeerConnection)`
-  // gets the native-looking string.
+  // Disguise the wrapper as `function RTCPeerConnection() { [native code] }`.
   registerOverride(
     WrappedRTCPeerConnection as unknown as (...args: unknown[]) => unknown,
     "RTCPeerConnection"
   );
-  try {
-    disguiseAsNative(
-      WrappedRTCPeerConnection as unknown as (...args: unknown[]) => unknown,
-      "RTCPeerConnection",
-      0
-    );
-  } catch {
-    // Some engines disallow `name`/`length` redefinition on a class
-    // constructor. That's OK — the registerOverride covers the
-    // toString path, which is the most sensitive fingerprint surface.
-  }
+  disguiseAsNative(
+    WrappedRTCPeerConnection as unknown as (...args: unknown[]) => unknown,
+    "RTCPeerConnection",
+    NativeCtor.length
+  );
+  mirrorConstructorShape(
+    WrappedRTCPeerConnection as unknown as (...args: unknown[]) => unknown,
+    NativeCtor as unknown as (...args: unknown[]) => unknown
+  );
 
   return WrappedRTCPeerConnection;
 }
@@ -230,51 +241,59 @@ export function buildRTCPeerConnectionWrapper(
  * realm's prototype.
  */
 export function installRTCGetStatsOverride(proto: RTCPeerConnection): void {
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: we re-bind via .call(this) inside the wrapper
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-applied with the caller's `this` inside the wrapper
   const originalGetStats = proto.getStats;
   if (typeof originalGetStats !== "function") return;
 
-  async function wrappedGetStats(
-    this: RTCPeerConnection,
-    selector?: MediaStreamTrack | null
-  ): Promise<RTCStatsReport> {
+  // A plain function returning the native promise, not an `async function`:
+  // an async function's [[Prototype]] is AsyncFunction.prototype, which no
+  // native method has (finding F4 of the real-browser suite). installOverride
+  // routes it through stripConstruct, whose wrapper scrubs our frames from a
+  // rejection (a foreign `this` rejects rather than throws), mirrors the
+  // native descriptor flags and registers it for toString masking.
+  installOverride(
+    proto,
+    "getStats",
+    function (this: RTCPeerConnection, ...args: unknown[]): Promise<RTCStatsReport> {
+      const pending = Reflect.apply(originalGetStats, this, args) as Promise<RTCStatsReport>;
+      return pending.then((report) =>
+        webrtcProtectionEnabled ? scrubLocalCandidateAddresses(report) : report
+      );
+    }
+  );
+}
+
+/**
+ * Swap a realm's `RTCPeerConnection` global for the wrapper, and its
+ * `webkitRTCPeerConnection` alias too when that is the same native function
+ * (Chromium: `webkitRTCPeerConnection === RTCPeerConnection`). Leaving the alias
+ * native would let `new webkitRTCPeerConnection()` gather candidates with
+ * protection on, and would make the two names differ. Each global keeps its
+ * own descriptor flags. Defensive try/catch in case a page has already frozen
+ * `window`: if we can't install, behaviour is identical to not being installed.
+ *
+ * Exported so `iframe-patching.ts` installs it the same way in each realm.
+ */
+export function installRTCPeerConnectionGlobal(
+  target: object,
+  NativeCtor: typeof RTCPeerConnection,
+  Wrapped: typeof RTCPeerConnection
+): void {
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
     try {
-      const report = await originalGetStats.call(this, selector);
-      if (!webrtcProtectionEnabled) return report;
-      return scrubLocalCandidateAddresses(report);
+      const desc = Object.getOwnPropertyDescriptor(target, name);
+      if (name !== "RTCPeerConnection" && desc?.value !== NativeCtor) continue;
+      Object.defineProperty(target, name, {
+        value: Wrapped,
+        configurable: desc?.configurable ?? true,
+        enumerable: desc?.enumerable ?? false,
+        writable: desc?.writable ?? true,
+      });
+      logger.debug(`[webrtc] ${name} wrapper installed`);
     } catch (err) {
-      // `getStats` is a Promise-returning WebIDL op: a foreign `this` rejects
-      // (rather than throwing synchronously), and the rejection's Error carries
-      // our injected frame. Scrub it so the extension id can't be read off the
-      // rejection stack, then re-reject with the genuine native error.
-      stripExtensionFramesFromStack(err);
-      throw err;
+      logger.warn(`[webrtc] failed to swap ${name}, leaving native in place:`, err);
     }
   }
-
-  registerOverride(wrappedGetStats, "getStats");
-  try {
-    disguiseAsNative(wrappedGetStats, "getStats", 0);
-  } catch {
-    // As above — don't fail the install if name/length redefinition
-    // is blocked on this engine.
-  }
-
-  // Mirror the native descriptor flags so
-  // `Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, "getStats")`
-  // returns the same shape before and after our install.
-  const existingDesc = Object.getOwnPropertyDescriptor(proto, "getStats");
-  const cfg = existingDesc
-    ? {
-        configurable: existingDesc.configurable,
-        enumerable: existingDesc.enumerable,
-        writable: existingDesc.writable !== false,
-      }
-    : { configurable: true, enumerable: true, writable: true };
-  Object.defineProperty(proto, "getStats", {
-    value: wrappedGetStats,
-    ...cfg,
-  });
 }
 
 /**
@@ -297,20 +316,7 @@ export function installWebRTCOverride(): void {
 
   const Wrapped = buildRTCPeerConnectionWrapper(OriginalRTCPeerConnection);
 
-  // Swap the global. Defensive try/catch in case some page has
-  // already frozen `window` — if we can't install, pass-through
-  // behaviour (identical to not being installed at all).
-  try {
-    Object.defineProperty(globalThis, "RTCPeerConnection", {
-      value: Wrapped,
-      configurable: true,
-      enumerable: false,
-      writable: true,
-    });
-    logger.debug("[webrtc] RTCPeerConnection wrapper installed on window");
-  } catch (err) {
-    logger.warn("[webrtc] failed to swap global RTCPeerConnection, leaving native in place:", err);
-  }
+  installRTCPeerConnectionGlobal(globalThis, OriginalRTCPeerConnection, Wrapped);
 
   // Register the original class so toString on the original (if a
   // page cached a reference pre-install) still reports native-

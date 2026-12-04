@@ -72,9 +72,62 @@ export function getSelfScriptUrl(): string | null {
   return SELF_SCRIPT_URL;
 }
 
+/**
+ * Functions registered while {@link adoptOverridesInto} runs, or `null` outside
+ * it. Each call keeps its own list, so a nested iframe patched in the middle of
+ * its parent's patch collects into its own.
+ */
+let overrideCollector: AnyFunction[] | null = null;
+
 /** Register a function in the override registry for toString masking. */
 export function registerOverride(fn: AnyFunction, nativeName: string): void {
   overrideRegistry.set(fn, nativeName);
+  overrideCollector?.push(fn);
+}
+
+/**
+ * Run `install`, then give every function it registered that still inherits
+ * this realm's `Function.prototype` the target realm's `Function.prototype`
+ * instead.
+ *
+ * The iframe patcher installs overrides built in this (the injected script's)
+ * realm into a same-origin iframe's realm. Natively, every function an iframe
+ * global exposes inherits that iframe's `Function.prototype`, so
+ * `Object.getPrototypeOf(f) === iframe.contentWindow.Function.prototype` and
+ * `f.toString === iframe.contentWindow.Function.prototype.toString`. Without
+ * this, both were false for every override (finding F7 of the real-browser
+ * suite).
+ *
+ * Only functions whose [[Prototype]] is exactly our `Function.prototype` move:
+ * constructors that already took the native's [[Prototype]]
+ * ({@link mirrorConstructorShape}: `EventTarget` for `RTCPeerConnection`, the
+ * iframe's own `Function.prototype` for `Date`) and the iframe's own natives
+ * registered here (`Date.now`, `Date.UTC`) are left alone. Nothing registered
+ * during an iframe patch is a top-realm native, so no top-realm built-in moves.
+ *
+ * What this can't change is the function's realm itself: an error our own code
+ * creates (rather than one the iframe's native throws and we pass on) is still
+ * one of this realm's error types. Overrides delegate to the realm's natives for
+ * their errors, which keeps that rare.
+ */
+export function adoptOverridesInto(realmFunctionProto: object, install: () => void): void {
+  const outer = overrideCollector;
+  const collected: AnyFunction[] = [];
+  overrideCollector = collected;
+  try {
+    install();
+  } finally {
+    overrideCollector = outer;
+    for (const fn of collected) {
+      try {
+        if (Object.getPrototypeOf(fn) === Function.prototype) {
+          Object.setPrototypeOf(fn, realmFunctionProto);
+        }
+      } catch {
+        // Leave a function we can't re-parent as it is.
+      }
+    }
+  }
 }
 
 /**
@@ -380,6 +433,84 @@ export function installConstructorOverride(
     enumerable: originalDescriptor?.enumerable ?? false,
     writable: originalDescriptor?.writable ?? true,
   });
+}
+
+/**
+ * Give a constructor override the static shape of the native it replaces:
+ *
+ *  - `prototype` is the native's prototype object, with the native's descriptor
+ *    flags (non-writable, non-enumerable, non-configurable on every builtin and
+ *    WebIDL interface). A `function` expression's own `prototype` is writable,
+ *    so assigning it (as `DateOverride.prototype = …` did) left `Date.prototype`
+ *    writable — finding F1 of the real-browser suite.
+ *  - Every other own key of the native (statics such as `Date.now`,
+ *    `supportedLocalesOf`, `RTCPeerConnection.generateCertificate`) is copied in
+ *    the native's own-key order with the native's descriptor flags. `replace`
+ *    swaps in an override's value at that key's native position; appending a
+ *    replaced static after the copied ones is what moved `Date.parse` (F1). A
+ *    plain assignment made the copied static enumerable (F2).
+ *  - `[[Prototype]]` is the native's: `Function.prototype` of the native's realm
+ *    for builtins, `EventTarget` for `Worker` and `RTCPeerConnection` (F3, F5).
+ *  - `native.prototype.constructor` points at the override, as
+ *    `X.prototype.constructor === X` holds natively (F2).
+ *
+ * Call after {@link disguiseAsNative} (or another `length`/`name` fix). The
+ * override must be a strict-mode `function` expression or declaration, whose own
+ * keys start as `length`, `name`, `prototype`. V8's native constructors start
+ * with the same three keys, so copying the rest in order reproduces V8's list.
+ * SpiderMonkey's don't: Firefox lists the statics first and `prototype`,
+ * `length`, `name` last (native `Date` is `UTC, parse, now, prototype, length,
+ * name`), so the override's own-key order differs from Firefox's native order.
+ * That is a known gap, not yet compared in the real-browser suite, which runs
+ * Chromium only. Each step is best-effort: a step that throws leaves the rest in
+ * place.
+ */
+export function mirrorConstructorShape(
+  override: AnyFunction,
+  native: AnyFunction,
+  replace: Record<string, unknown> = {}
+): void {
+  const nativeProto = (native as unknown as { prototype?: object }).prototype;
+  try {
+    const protoDesc = Object.getOwnPropertyDescriptor(native, "prototype");
+    Object.defineProperty(override, "prototype", {
+      value: nativeProto,
+      writable: protoDesc?.writable ?? false,
+      enumerable: protoDesc?.enumerable ?? false,
+      configurable: protoDesc?.configurable ?? false,
+    });
+  } catch {
+    // Only reachable if `prototype` was already made non-writable — leave it.
+  }
+  for (const key of Reflect.ownKeys(native)) {
+    if (key === "length" || key === "name" || key === "prototype") continue;
+    const desc = Object.getOwnPropertyDescriptor(native, key);
+    if (!desc) continue;
+    try {
+      if (typeof key === "string" && Object.prototype.hasOwnProperty.call(replace, key)) {
+        Object.defineProperty(override, key, { ...desc, value: replace[key] });
+      } else {
+        Object.defineProperty(override, key, desc);
+      }
+    } catch {
+      // A non-configurable own key on the override already — leave it.
+    }
+  }
+  try {
+    Object.setPrototypeOf(override, Object.getPrototypeOf(native) as object | null);
+  } catch {
+    // Non-extensible override — not expected for a fresh function.
+  }
+  if (nativeProto) {
+    try {
+      const ctorDesc = Object.getOwnPropertyDescriptor(nativeProto, "constructor");
+      if (ctorDesc && "value" in ctorDesc && ctorDesc.value === native) {
+        Object.defineProperty(nativeProto, "constructor", { ...ctorDesc, value: override });
+      }
+    } catch {
+      // Frozen prototype — leave the native constructor in place.
+    }
+  }
 }
 
 /**

@@ -148,9 +148,34 @@ export async function shapeProbe(realm: string): Promise<Record<string, unknown>
     "Temporal.Now",
   ];
 
+  const setter = (p: string): unknown => {
+    const i = p.lastIndexOf(".");
+    const owner = resolve(p.slice(0, i));
+    return owner == null ? undefined : Object.getOwnPropertyDescriptor(owner, p.slice(i + 1))?.set;
+  };
+  const setterPaths = ["Element.prototype.innerHTML"];
   const out: Record<string, unknown> = {};
   for (const p of fnPaths) out[`fn ${p}`] = describe(resolve(p));
   for (const p of getterPaths) out[`get ${p}`] = describe(getter(p));
+  for (const p of setterPaths) out[`set ${p}`] = describe(setter(p));
+  if (realm === "sameOriginIframe") {
+    // Patching the iframe must not move the TOP realm's functions onto the
+    // iframe's Function.prototype: the [[Prototype]] of each, by name.
+    const topProto = (p: string): string => {
+      const f = p
+        .split(".")
+        .reduce<unknown>(
+          (o, k) => (o == null ? undefined : (o as Record<string, unknown>)[k]),
+          window
+        );
+      if (typeof f !== "function") return typeof f;
+      const proto: unknown = Object.getPrototypeOf(f);
+      if (proto === Function.prototype) return "Function.prototype";
+      if (proto === w.Function.prototype) return "iframe Function.prototype";
+      return "other";
+    };
+    out["top realm after iframe patch"] = fnPaths.map((p) => `${p}=${topProto(p)}`);
+  }
   for (const p of ownerPaths) {
     const owner = resolve(p);
     out[`own ${p}`] =
@@ -191,6 +216,16 @@ export async function shapeProbe(realm: string): Promise<Record<string, unknown>
       new SubDate() instanceof SubDate &&
       Object.getPrototypeOf(new SubDate()) === SubDate.prototype,
     subDTF: new SubDTF() instanceof SubDTF,
+    rtcCtor:
+      (w.RTCPeerConnection.prototype as object).constructor === (w.RTCPeerConnection as unknown),
+    webkitRtcAlias:
+      (w as unknown as { webkitRTCPeerConnection?: unknown }).webkitRTCPeerConnection ===
+      w.RTCPeerConnection,
+    workerCtor: (w.Worker.prototype as object).constructor === (w.Worker as unknown),
+    sharedWorkerCtor:
+      typeof w.SharedWorker === "function"
+        ? (w.SharedWorker.prototype as object).constructor === (w.SharedWorker as unknown)
+        : "absent",
     dateCalledAsFunction: typeof (D as unknown as () => unknown)(),
     dtfCalledAsFunction: Object.prototype.toString.call((DTF as unknown as () => unknown)()),
   };
