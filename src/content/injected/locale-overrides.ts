@@ -360,8 +360,10 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
     // The native prototype and `supportedLocalesOf` keep their native
     // descriptors (a plain assignment made the static enumerable), and
     // `prototype.constructor` points at the override, as it does natively.
-    mirrorConstructorShape(Override as unknown as (...args: unknown[]) => unknown, Native);
+    // installConstructorOverride runs disguiseAsNative first, which
+    // mirrorConstructorShape expects to have happened.
     installConstructorOverride(intl, name, Override as unknown as never, Native.length);
+    mirrorConstructorShape(Override as unknown as (...args: unknown[]) => unknown, Native);
     // Report the injected tag, not the engine's per-service truncation of it.
     // Without this, Collator and PluralRules answer `ja` while the rest answer
     // `ja-JP` — a disagreement no real browser produces.

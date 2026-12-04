@@ -456,9 +456,14 @@ export function installConstructorOverride(
  *
  * Call after {@link disguiseAsNative} (or another `length`/`name` fix). The
  * override must be a strict-mode `function` expression or declaration, whose own
- * keys start as `length`, `name`, `prototype` — the same leading keys every
- * native constructor has, so copying the rest in order reproduces the native
- * list. Each step is best-effort: a step that throws leaves the rest in place.
+ * keys start as `length`, `name`, `prototype`. V8's native constructors start
+ * with the same three keys, so copying the rest in order reproduces V8's list.
+ * SpiderMonkey's don't: Firefox lists the statics first and `prototype`,
+ * `length`, `name` last (native `Date` is `UTC, parse, now, prototype, length,
+ * name`), so the override's own-key order differs from Firefox's native order.
+ * That is a known gap, not yet compared in the real-browser suite, which runs
+ * Chromium only. Each step is best-effort: a step that throws leaves the rest in
+ * place.
  */
 export function mirrorConstructorShape(
   override: AnyFunction,
