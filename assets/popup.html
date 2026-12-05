@@ -1883,8 +1883,13 @@
               role="radiogroup"
               aria-labelledby="randomizeHeadingDistance"
             >
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="exact" />
+              <label class="check-row" for="randomizeDistanceExact">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistanceExact"
+                  value="exact"
+                />
                 <span class="check-row-label" data-i18n="randomize_distance_exact"
                   >Off (exact)</span
                 >
@@ -1906,9 +1911,15 @@
               </label>
               <!-- The distances, in metres (src/shared/precision/distances.ts). Their labels
                    are set by precision.ts, in the user's units; this text is the fallback. -->
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="100" />
+              <label class="check-row" for="randomizeDistance100">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance100"
+                  value="100"
+                />
                 <span class="check-row-label">Within 100 m</span>
+                <span id="randomizeDistanceDesc100" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -1925,9 +1936,15 @@
                   />
                 </svg>
               </label>
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="200" />
+              <label class="check-row" for="randomizeDistance200">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance200"
+                  value="200"
+                />
                 <span class="check-row-label">Within 200 m</span>
+                <span id="randomizeDistanceDesc200" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -1944,9 +1961,15 @@
                   />
                 </svg>
               </label>
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="500" />
+              <label class="check-row" for="randomizeDistance500">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance500"
+                  value="500"
+                />
                 <span class="check-row-label">Within 500 m</span>
+                <span id="randomizeDistanceDesc500" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -1963,9 +1986,15 @@
                   />
                 </svg>
               </label>
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="1000" />
+              <label class="check-row" for="randomizeDistance1000">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance1000"
+                  value="1000"
+                />
                 <span class="check-row-label">Within 1 km</span>
+                <span id="randomizeDistanceDesc1000" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -1982,9 +2011,15 @@
                   />
                 </svg>
               </label>
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="2000" />
+              <label class="check-row" for="randomizeDistance2000">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance2000"
+                  value="2000"
+                />
                 <span class="check-row-label">Within 2 km</span>
+                <span id="randomizeDistanceDesc2000" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -2001,9 +2036,15 @@
                   />
                 </svg>
               </label>
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="5000" />
+              <label class="check-row" for="randomizeDistance5000">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance5000"
+                  value="5000"
+                />
                 <span class="check-row-label">Within 5 km</span>
+                <span id="randomizeDistanceDesc5000" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -2020,9 +2061,15 @@
                   />
                 </svg>
               </label>
-              <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="10000" />
+              <label class="check-row" for="randomizeDistance10000">
+                <input
+                  type="radio"
+                  name="randomizeDistance"
+                  id="randomizeDistance10000"
+                  value="10000"
+                />
                 <span class="check-row-label">Within 10 km</span>
+                <span id="randomizeDistanceDesc10000" hidden></span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"

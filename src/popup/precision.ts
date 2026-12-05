@@ -235,16 +235,31 @@ function selectOption(option: PrecisionOption): void {
 
 /**
  * Write each distance radio's label ("Within 330 ft") in the current units and
- * language, and give the radio the spoken form ("Within 330 feet") as its name.
- * Off keeps its `data-i18n` label.
+ * language. Off keeps its `data-i18n` label.
+ *
+ * The visible label is the radio's accessible name, word for word, so a
+ * voice-control user can say what they see (WCAG 2.5.3 Label in Name). The
+ * spoken form ("330 feet") goes in the radio's description instead, from its
+ * hidden `randomizeDistanceDesc<metres>` span, only where it differs from the
+ * shown distance: a description repeating the label adds nothing.
  */
 export function renderDistanceLabels(units: DistanceUnits = currentUnits()): void {
   for (const radio of distanceRadios()) {
     const option = radioOption(radio);
     if (option === null || option === "exact") continue;
+    const shown = distanceLabel(option, units);
     const label = radio.closest("label")?.querySelector(".check-row-label");
-    if (label) label.textContent = withinLabel(distanceLabel(option, units));
-    radio.setAttribute("aria-label", withinLabel(spokenDistance(option, units)));
+    if (label) label.textContent = withinLabel(shown);
+    const descId = `randomizeDistanceDesc${option}`;
+    const desc = el(descId);
+    const spoken = spokenDistance(option, units);
+    if (desc && spoken !== shown) {
+      desc.textContent = spoken;
+      radio.setAttribute("aria-describedby", descId);
+    } else {
+      if (desc) desc.textContent = "";
+      radio.removeAttribute("aria-describedby");
+    }
   }
 }
 
