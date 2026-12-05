@@ -42,7 +42,7 @@ Automatically adjusts your browser's timezone to match your spoofed location for
 
 Sites can be given a random point near the location you chose instead of the location itself. In **Settings (the ⚙ gear in the popup header) → Randomize location**, the row shows what's set: **Off**, a distance such as **2 km**, or a distance and how often it changes, such as **2 km · Hourly**. Click it to open the **Randomize location** screen, which has two parts.
 
-**Distance.** **Off (exact)** (the default) reports the location itself. **Within 0.5 km**, **Within 2 km**, and **Within 10 km** report a random point inside that radius instead. The point is drawn around the location you chose in GeoSpoof, never around your real location. The location you chose is never changed; only what sites see moves.
+**Distance.** **Off (exact)** (the default) reports the location itself. **Within 100 m**, **200 m**, **500 m**, **1 km**, **2 km**, **5 km** and **10 km** report a random point inside that radius instead. The point is drawn around the location you chose in GeoSpoof, never around your real location. The location you chose is never changed; only what sites see moves. Distances are shown in feet and miles when your computer's time zone is in the United States, Liberia or Myanmar (Within 330 ft up to Within 6.2 mi), and in metres and kilometres elsewhere. The setting itself is always the metric distance. A setting saved by an earlier version keeps its distance; Within 0.5 km is now shown as Within 500 m.
 
 **New point.** When Distance isn't Off, **Pick a new point** sets how often a new random point is drawn in the same radius:
 
