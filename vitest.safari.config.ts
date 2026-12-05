@@ -1,5 +1,5 @@
 import { mergeConfig } from "vitest/config";
-import base from "./vitest.config";
+import base from "./vitest.config.ts";
 
 // The Safari suite (tests/safari): the default config with the Safari build's
 // flags, so `__SAFARI__` code paths and the real `siteGroupsAvailable()` run.
