@@ -489,6 +489,7 @@ function populateLanguageOptions(): void {
 document.getElementById("closeOnboarding")?.addEventListener("click", () => {
   closeOnboarding();
 });
+
 // "Love GeoSpoof?" review prompt. It opens only when the user presses the
 // footer button of that name, and asks nothing before it: no rating, no
 // "are you enjoying it" step, and the same two choices for everyone. It's a
@@ -500,12 +501,15 @@ const reviewDialog = document.getElementById("reviewDialog") as HTMLDialogElemen
 document.getElementById("reviewLink")?.addEventListener("click", () => {
   if (reviewDialog && !reviewDialog.open) reviewDialog.showModal();
 });
+
 document.getElementById("reviewModalDismiss")?.addEventListener("click", () => {
   reviewDialog?.close();
 });
+
 document.getElementById("reviewCtaLink")?.addEventListener("click", () => {
   reviewDialog?.close();
 });
+
 // A click on the backdrop closes it, as the old scrim did. closedby="any" does
 // that natively; Safari and Firefox before 141 don't have closedby, so test the
 // pointer position there (modern-web-guidance `dialog`: the <dialog> is also the
@@ -525,6 +529,7 @@ if (reviewDialog && !("closedBy" in HTMLDialogElement.prototype)) {
     if (pressedOutside && outside(e)) reviewDialog.close();
   });
 }
+
 // VPN Sync info tooltip — tap to toggle on mobile, click on desktop
 document.getElementById("vpnSyncInfo")?.addEventListener("click", (e: Event) => {
   e.preventDefault();

@@ -2246,9 +2246,12 @@ button.help-link {
     padding-bottom: 40vh; /* breathing room so the keyboard doesn't cover the input */
   }
 
-  /* No hover on touch — always show the ⋯ menu button at reduced opacity */
+  /* No hover on touch, so the ⋯ menu button always shows, at reduced opacity.
+     It's the only visible way to Rename and Delete there, so 0.7 keeps it at
+     3:1 non-text contrast on every chip: 4.94:1 plain light, 8.13:1 plain dark,
+     3.38:1 on the active --brand-strong chip (0.45 measured 2.28:1 there). */
   .chip-menu-btn {
-    opacity: 0.45;
+    opacity: 0.7;
     max-width: 28px;
     padding: 0 3px;
     transition: none;
@@ -2261,7 +2264,7 @@ button.help-link {
 
   /* Keep the button visible during scroll on touch */
   .favorites-chip-row.is-scrolling .chip-menu-btn {
-    opacity: 0.45 !important;
+    opacity: 0.7 !important;
     max-width: 28px !important;
     padding: 0 3px !important;
   }

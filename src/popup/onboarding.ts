@@ -8,12 +8,16 @@
  * Escape) counts as finishing onboarding: both are the user dismissing the
  * first-run tips, and a dismissed tip shouldn't come back on the next open.
  */
+
 let wired = false;
+
 /** Set once the dialog has closed, so a later loadSettings() pass can't reopen it. */
 let dismissed = false;
+
 function dialog(): HTMLDialogElement | null {
   return document.getElementById("onboardingDialog") as HTMLDialogElement | null;
 }
+
 function wire(el: HTMLDialogElement): void {
   if (wired) return;
   wired = true;
@@ -22,6 +26,7 @@ function wire(el: HTMLDialogElement): void {
     void completeOnboarding();
   });
 }
+
 async function completeOnboarding(): Promise<void> {
   try {
     await browser.runtime.sendMessage({ type: "COMPLETE_ONBOARDING" });
@@ -29,12 +34,14 @@ async function completeOnboarding(): Promise<void> {
     console.error("Failed to complete onboarding:", error);
   }
 }
+
 export function showOnboarding(): void {
   const el = dialog();
   if (!el || el.open || dismissed) return;
   wire(el);
   el.showModal();
 }
+
 /** Get Started: close the dialog; its `close` listener records completion. */
 export function closeOnboarding(): void {
   dialog()?.close();
