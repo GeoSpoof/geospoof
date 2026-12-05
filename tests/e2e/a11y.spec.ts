@@ -3,12 +3,14 @@
  * and the favorites menu, in Playwright's Chromium with the built extension:
  * axe-core's WCAG 2.x A/AA rules (contrast and names included) in light and dark,
  * plus the keyboard and screen-reader paths axe can't see (popup accessibility
- * audit, 2026-12-04).
+ * audit, 2026-12-04), and the Randomize location distances' names (WCAG 2.5.3
+ * Label in Name, PR #292's review).
  */
 import AxeBuilder from "@axe-core/playwright";
 import type { BrowserContext, Page } from "@playwright/test";
 import { test, expect, SPOOF, type ExtensionHandle } from "./fixtures";
 import { DEFAULT_SETTINGS, type Settings } from "../../src/shared/types/settings";
+import { SUPPORTED_UI_LOCALES } from "../../src/shared/i18n/locales";
 
 /** Every WCAG 2.0–2.2 level A and AA rule axe has. Best-practice rules are left out. */
 const WCAG_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"];
@@ -408,4 +410,81 @@ test.describe("Favorites menu, keyboard only", () => {
     await expect(page.locator("#favoritesChipRow [role='listitem']")).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Paris", exact: true })).toBeFocused();
   });
+});
+
+/**
+ * Each Randomize location distance is named by its visible text, word for word,
+ * so a voice-control user can say what they see (WCAG 2.5.3 Label in Name). The
+ * names come from Chromium's own accessibility tree, in every popup language,
+ * with the system timezone picking metric (Asia/Kolkata) or imperial
+ * (America/New_York) units.
+ */
+test.describe("Randomize location distances, Label in Name", () => {
+  for (const [units, timezoneId] of [
+    ["metric", "Asia/Kolkata"],
+    ["imperial", "America/New_York"],
+  ] as const) {
+    test(`every distance is named by its visible text, in ${units} units and every language`, async ({
+      context,
+      extension,
+    }) => {
+      const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setTimezoneOverride", { timezoneId });
+      await cdp.send("Accessibility.enable");
+      for (const { code } of SUPPORTED_UI_LOCALES) {
+        await extension.serviceWorker.evaluate(
+          async (s) => {
+            await browser.storage.local.set({ settings: s });
+          },
+          { ...SETTINGS, uiLanguage: code }
+        );
+        await page.goto(`chrome-extension://${extension.id}/popup/popup.html`);
+        await expect(page.locator("#locationName")).toContainText("Tokyo");
+        await page.locator("#settingsTab").click();
+        await page.locator("#randomizeRow").click();
+        await expect(page.locator("#randomizeScreen")).toBeVisible();
+        const radios = page.locator('input[name="randomizeDistance"]');
+        await expect(radios).toHaveCount(8);
+        if (code === "en") {
+          // The first stop reads in the expected units (the timezone took effect).
+          await expect(page.locator('label[for="randomizeDistance100"]')).toContainText(
+            units === "imperial" ? "330 ft" : "100 m"
+          );
+        }
+        for (const radio of await radios.all()) {
+          const id = await radio.getAttribute("id");
+          const visible = (await page.locator(`label[for="${id}"] .check-row-label`).innerText())
+            .replace(/\s+/g, " ")
+            .trim();
+          const { node } = await cdp.send("DOM.describeNode", {
+            objectId: (
+              await cdp.send("Runtime.evaluate", {
+                expression: `document.getElementById(${JSON.stringify(id)})`,
+              })
+            ).result.objectId,
+          });
+          const { nodes } = await cdp.send("Accessibility.getPartialAXTree", {
+            backendNodeId: node.backendNodeId,
+            fetchRelatives: false,
+          });
+          const name = String(nodes[0].name?.value ?? "");
+          expect(visible, `${code} ${units} ${id}`).not.toBe("");
+          expect(name, `${code} ${units} ${id}`).toBe(visible);
+          if (code === "en" && id === "randomizeDistance100") {
+            // The unit, written out, is still spoken: as the description.
+            expect(String(nodes[0].description?.value ?? "")).toBe(
+              units === "imperial" ? "330 feet" : "100 meters"
+            );
+          }
+        }
+      }
+      // axe's own Label in Name rule (experimental, so named here) agrees.
+      const results = await new AxeBuilder({ page })
+        .include("#randomizeScreen")
+        .withRules(["label-content-name-mismatch", "label", "aria-allowed-attr"])
+        .analyze();
+      expect(summarize(results.violations)).toEqual([]);
+    });
+  }
 });

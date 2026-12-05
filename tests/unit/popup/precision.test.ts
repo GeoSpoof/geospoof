@@ -7,7 +7,7 @@
  * the finer distances (2026-12-05).
  */
 
-import { describe, test, expect, beforeEach, type Mock } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   __resetPrecisionForTest,
@@ -25,6 +25,8 @@ import {
   type PrecisionOption,
 } from "@/popup/precision";
 import { RANDOMIZE_DISTANCES_M } from "@/shared/precision/distances";
+import { SUPPORTED_UI_LOCALES } from "@/shared/i18n/locales";
+import { initI18n, resetI18nOverride } from "@/popup/i18n";
 import type { LocationPrecision } from "@/shared/types/settings";
 
 describe("optionToLocationPrecision", () => {
@@ -141,8 +143,31 @@ const radios = () =>
 const radio = (value: string) => radios().find((r) => r.value === value)!;
 const checked = () => radios().find((r) => r.checked)?.value;
 const labels = () =>
-  radios().map((r) => r.closest("label")!.textContent.replace(/\s+/g, " ").trim());
+  radios().map((r) =>
+    r.closest("label")!.querySelector(".check-row-label")!.textContent.replace(/\s+/g, " ").trim()
+  );
 const value = () => byId("randomizeValue").textContent;
+/**
+ * A distance radio's accessible name as the browser computes it here: no
+ * `aria-label` or `aria-labelledby`, so it is its `<label for>`'s text, minus
+ * anything hidden. tests/e2e/a11y.spec.ts reads the real one from Chromium.
+ */
+function nameOf(r: HTMLInputElement): string {
+  expect(r.hasAttribute("aria-label")).toBe(false);
+  expect(r.hasAttribute("aria-labelledby")).toBe(false);
+  expect(r.labels).toHaveLength(1);
+  const label = r.labels![0].cloneNode(true) as HTMLElement;
+  label.querySelectorAll("[hidden], [aria-hidden='true'], input").forEach((n) => n.remove());
+  return label.textContent.replace(/\s+/g, " ").trim();
+}
+/** A radio's accessible description: its `aria-describedby` targets' text. */
+function descriptionOf(r: HTMLInputElement): string {
+  return (r.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => byId(id).textContent)
+    .join(" ");
+}
 const sendMessage = (): Mock => (browser.runtime as unknown as Record<string, Mock>)["sendMessage"];
 
 function choose(select: HTMLSelectElement, v: string): void {
@@ -205,10 +230,14 @@ describe("the Randomize location screen's markup", () => {
     expect(fallback).toEqual(labels());
   });
 
-  test("each distance radio is named with the unit written out", () => {
-    expect(radio("100").getAttribute("aria-label")).toBe("Within 100 meters");
-    expect(radio("1000").getAttribute("aria-label")).toBe("Within 1 kilometer");
-    expect(radio("exact").hasAttribute("aria-label")).toBe(false);
+  test("each radio is named by its visible label, and described with the unit written out", () => {
+    for (const r of radios()) {
+      expect(nameOf(r)).toBe(r.closest("label")!.querySelector(".check-row-label")!.textContent);
+    }
+    expect(nameOf(radio("100"))).toBe("Within 100 m");
+    expect(descriptionOf(radio("100"))).toBe("100 meters");
+    expect(descriptionOf(radio("1000"))).toBe("1 kilometer");
+    expect(radio("exact").hasAttribute("aria-describedby")).toBe(false);
   });
 
   test("New point holds the labelled Pick a new point picker, options unchanged", () => {
@@ -414,8 +443,10 @@ describe("imperial units", () => {
   test("the row reads in feet, and is spoken with the unit written out", () => {
     expect(value()).toBe("330 ft · Daily");
     expect(byId("randomizeRowDesc").textContent).toBe("330 feet, Daily");
-    expect(radio("100").getAttribute("aria-label")).toBe("Within 330 feet");
-    expect(radio("5000").getAttribute("aria-label")).toBe("Within 3.1 miles");
+    expect(nameOf(radio("100"))).toBe("Within 330 ft");
+    expect(descriptionOf(radio("100"))).toBe("330 feet");
+    expect(nameOf(radio("5000"))).toBe("Within 3.1 mi");
+    expect(descriptionOf(radio("5000"))).toBe("3.1 miles");
   });
 
   test("choosing still sends metres", () => {
@@ -427,4 +458,49 @@ describe("imperial units", () => {
     });
     expect(value()).toBe("660 ft · Daily");
   });
+});
+
+/**
+ * WCAG 2.5.3 Label in Name: a voice-control user says what they see, so each
+ * distance's accessible name must contain its visible text, word for word. Here
+ * it is the visible text, in every popup language and both units, read from the
+ * shipped catalogs.
+ */
+describe("Label in Name, every language and both units", () => {
+  beforeEach(() => {
+    // initI18n fetches browser.runtime.getURL("_locales/<code>/messages.json").
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const path = url.replace(/^moz-extension:\/\/test\//, "");
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(JSON.parse(readFileSync(path, "utf8")) as unknown),
+        } as Response);
+      })
+    );
+  });
+  afterEach(() => {
+    resetI18nOverride();
+    vi.unstubAllGlobals();
+  });
+  for (const { code } of SUPPORTED_UI_LOCALES) {
+    for (const units of ["metric", "imperial"] as const) {
+      test(`${code}, ${units}`, async () => {
+        await initI18n(code);
+        __setDistanceUnitsForTest(units);
+        restore({ mode: "approximate", radiusMeters: 100 }, "never");
+        for (const r of radios().filter((x) => x.value !== "exact")) {
+          const visible = r.closest("label")!.querySelector(".check-row-label")!.textContent;
+          expect(visible, `${code} ${units} ${r.value}`).not.toBe("");
+          expect(nameOf(r), `${code} ${units} ${r.value}`).toBe(visible);
+          // The description, when there is one, is the distance written out, never empty.
+          if (r.hasAttribute("aria-describedby")) {
+            expect(descriptionOf(r)).not.toBe("");
+            expect(visible).not.toContain(descriptionOf(r));
+          }
+        }
+      });
+    }
+  }
 });
