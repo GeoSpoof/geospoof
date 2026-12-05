@@ -86,11 +86,14 @@ describe("Settings view + header gear trigger", () => {
     expect(viewsTs).toContain('removeAttribute("aria-current")');
     expect(css).toContain(".nav-tab[aria-current]");
     expect(css).toContain(".header-gear[aria-current]");
-    // aria-pressed would be the wrong semantic here; make sure no element
-    // actually carries it. Matched as an attribute rather than a bare word, since
-    // the word legitimately appears in comments explaining the choice.
-    expect(html).not.toMatch(/aria-pressed\s*=/);
-    expect(indexTs).not.toMatch(/"aria-pressed"/);
+    // aria-pressed would be the wrong semantic here; make sure no view trigger
+    // carries it. (The Search City / Enter Coordinates pair on Main is a pair of
+    // toggle buttons and does use aria-pressed; that's not a view trigger.)
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    for (const id of ["mainTab", "filtersTab", "detailsTab", "settingsTab"]) {
+      expect(doc.getElementById(id), id).not.toBeNull();
+      expect(doc.getElementById(id)!.hasAttribute("aria-pressed"), id).toBe(false);
+    }
     expect(viewsTs).not.toMatch(/"aria-pressed"/);
   });
 

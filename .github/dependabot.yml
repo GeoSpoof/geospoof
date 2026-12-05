@@ -61,12 +61,15 @@ updates:
       # @playwright/test is left out: a patch can ship a new Chromium build that
       # changes a native shape the E2E findings compare against, and E2E
       # (Chromium) isn't a required check, so it gets its own reviewed PR.
+      # @axe-core/playwright likewise: a patch can bring axe-core rule changes
+      # that fail tests/e2e/a11y.spec.ts, which only that non-required job runs.
       dev-patch:
         dependency-type: development
         update-types:
           - "patch"
         exclude-patterns:
           - "@playwright/test"
+          - "@axe-core/playwright"
       # Dev minors, reviewed by hand. Two packages are left out on purpose so a
       # breaking change in one can't hold the rest of the group hostage:
       #   esbuild:  still 0.x, where a minor is the breaking-change channel.

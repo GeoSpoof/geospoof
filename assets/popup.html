@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=350, initial-scale=1" />
@@ -146,7 +146,7 @@
           <label class="toggle-label">
             <span data-i18n="toggle_locationProtection">Location Protection</span>
             <div class="toggle-wrapper">
-              <input type="checkbox" id="protectionToggle" />
+              <input type="checkbox" role="switch" id="protectionToggle" />
               <span class="toggle-slider"></span>
             </div>
           </label>
@@ -157,7 +157,7 @@
           <label class="toggle-label">
             <span data-i18n="toggle_webrtcProtection">WebRTC Protection</span>
             <div class="toggle-wrapper">
-              <input type="checkbox" id="webrtcToggle" />
+              <input type="checkbox" role="switch" id="webrtcToggle" />
               <span class="toggle-slider"></span>
             </div>
           </label>
@@ -208,6 +208,7 @@
               class="favorites-capacity-msg"
               id="favoritesCapacityMsg"
               style="display: none"
+              role="status"
               data-i18n="favorites_atCapacity"
               >List full — remove a favorite first</span
             >
@@ -240,24 +241,29 @@
 
           <!-- VPN Sync Toggle -->
           <div class="vpn-sync-toggle">
-            <label class="toggle-label" for="vpnSyncToggle">
+            <!-- The ⓘ sits outside the <label>s, so the switch is named "Sync with
+                 VPN" alone (WCAG 2.5.3), and the ⓘ is its own control. Both
+                 labels point at the switch: the text and the track toggle it. -->
+            <div class="toggle-label">
               <span class="label-with-info">
-                <span data-i18n="toggle_syncWithVpn">Sync with VPN</span>
+                <label for="vpnSyncToggle" data-i18n="toggle_syncWithVpn">Sync with VPN</label>
                 <button
                   type="button"
                   class="info-icon"
                   id="vpnSyncInfo"
                   aria-label="More info about Sync with VPN"
                   data-i18n-aria-label="vpnSync_infoAriaLabel"
+                  aria-expanded="false"
+                  aria-controls="vpnSyncTooltip"
                 >
                   ⓘ
                 </button>
               </span>
-              <div class="toggle-wrapper">
-                <input type="checkbox" id="vpnSyncToggle" />
+              <label class="toggle-wrapper" for="vpnSyncToggle">
+                <input type="checkbox" role="switch" id="vpnSyncToggle" />
                 <span class="toggle-slider"></span>
-              </div>
-            </label>
+              </label>
+            </div>
             <div
               class="info-tooltip"
               id="vpnSyncTooltip"
@@ -335,10 +341,22 @@
 
         <!-- Location Input Mode Tabs -->
         <div class="input-mode-tabs" id="inputModeTabs">
-          <button class="tab-button active" id="searchModeTab" data-i18n="inputTab_searchCity">
+          <button
+            type="button"
+            class="tab-button active"
+            id="searchModeTab"
+            aria-pressed="true"
+            data-i18n="inputTab_searchCity"
+          >
             Search City
           </button>
-          <button class="tab-button" id="coordsModeTab" data-i18n="inputTab_enterCoords">
+          <button
+            type="button"
+            class="tab-button"
+            id="coordsModeTab"
+            aria-pressed="false"
+            data-i18n="inputTab_enterCoords"
+          >
             Enter Coordinates
           </button>
         </div>
@@ -383,10 +401,10 @@
 
         <!-- VPN Sync Mode -->
         <div class="vpn-sync-panel" id="vpnSyncMode" style="display: none">
-          <div class="vpn-sync-status" id="vpnSyncStatus" style="display: none">
+          <div class="vpn-sync-status" id="vpnSyncStatus" role="status" style="display: none">
             <div class="vpn-sync-ip" id="vpnSyncIp"></div>
           </div>
-          <div class="vpn-sync-error" id="vpnSyncError" style="display: none"></div>
+          <div class="vpn-sync-error" id="vpnSyncError" role="alert" style="display: none"></div>
           <div class="vpn-sync-actions">
             <button id="vpnSyncButton" class="vpn-sync-btn" data-i18n="vpnSync_syncNow">
               Sync Now
@@ -406,6 +424,7 @@
         <div
           class="warning"
           id="warningMessage"
+          role="status"
           style="display: none"
           data-i18n="warning_noLocationSet"
         >
@@ -416,6 +435,7 @@
         <div
           class="warning"
           id="injectionWarning"
+          role="status"
           style="display: none"
           data-i18n="warning_refreshPage"
         >
@@ -1449,7 +1469,7 @@
                     </button>
                   </span>
                   <div class="toggle-wrapper">
-                    <input type="checkbox" id="preserveGeoPromptToggle" />
+                    <input type="checkbox" role="switch" id="preserveGeoPromptToggle" />
                     <span class="toggle-slider"></span>
                   </div>
                 </label>
@@ -1607,7 +1627,7 @@
                     </button>
                   </span>
                   <div class="toggle-wrapper">
-                    <input type="checkbox" id="earlyTzToggle" />
+                    <input type="checkbox" role="switch" id="earlyTzToggle" />
                     <span class="toggle-slider"></span>
                   </div>
                 </label>
@@ -1629,7 +1649,7 @@
                     </button>
                   </span>
                   <div class="toggle-wrapper">
-                    <input type="checkbox" id="debuggerModeToggle" />
+                    <input type="checkbox" role="switch" id="debuggerModeToggle" />
                     <span class="toggle-slider"></span>
                   </div>
                 </label>
@@ -1750,7 +1770,7 @@
                 <label class="toggle-label" for="debugLoggingToggle">
                   <span data-i18n="advanced_debugLogging">Debug Logging</span>
                   <div class="toggle-wrapper">
-                    <input type="checkbox" id="debugLoggingToggle" />
+                    <input type="checkbox" role="switch" id="debugLoggingToggle" />
                     <span class="toggle-slider"></span>
                   </div>
                 </label>
@@ -1976,9 +1996,10 @@
       <!-- End Settings View -->
     </div>
 
-    <!-- The one live region for per-site location confirmations. Outside every
-         view, because a live region inside a hidden view or a closed
-         <details> says nothing. announce() in site-locations.ts sets its text. -->
+    <!-- The popup's one polite live region: per-site location confirmations and
+         the city-search result count. Outside every view, because a live region
+         inside a hidden view or a closed <details> says nothing. announce() in
+         announce.ts sets its text. -->
     <div
       id="siteLocationAnnouncer"
       class="visually-hidden"

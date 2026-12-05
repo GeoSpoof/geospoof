@@ -11,6 +11,7 @@ import type {
   FavoriteResponse,
 } from "@/shared/types/messages";
 import { loadSettings } from "./settings";
+import { t } from "./i18n";
 
 // ── Module-level timer state ──────────────────────────────────────────────────
 
@@ -95,11 +96,11 @@ export function renderStarButton(
   if (match) {
     // Saved state (Req 1.5, 9.3)
     btn.classList.add("saved");
-    btn.setAttribute("aria-label", "Remove from favorites");
+    btn.setAttribute("aria-label", t("favorites_starAriaLabelRemove") || "Remove from favorites");
   } else {
     // Unsaved state (Req 1.5, 9.3)
     btn.classList.remove("saved");
-    btn.setAttribute("aria-label", "Save as favorite");
+    btn.setAttribute("aria-label", t("favorites_starAriaLabelSave") || "Save as favorite");
   }
 
   // Wire click handler idempotently: replace the node to remove old listeners
@@ -310,7 +311,7 @@ function enterRenameMode(favorite: Favorite, chipEl: HTMLElement, labelEl: HTMLE
   // ── Confirm button ─────────────────────────────────────────────
   const confirmBtn = document.createElement("button");
   confirmBtn.className = "chip-confirm-btn";
-  confirmBtn.setAttribute("aria-label", "Confirm rename");
+  confirmBtn.setAttribute("aria-label", t("favorites_confirmRename") || "Confirm rename");
   confirmBtn.textContent = "✓";
 
   labelEl.textContent = "";
@@ -417,7 +418,7 @@ function openChipMenu(
 
   const renameItem = document.createElement("button");
   renameItem.className = "chip-dropdown-item";
-  renameItem.textContent = "Rename";
+  renameItem.textContent = t("favorites_rename") || "Rename";
   renameItem.addEventListener("click", (e) => {
     e.stopPropagation();
     closeAllChipMenus();
@@ -426,7 +427,7 @@ function openChipMenu(
 
   const deleteItem = document.createElement("button");
   deleteItem.className = "chip-dropdown-item danger";
-  deleteItem.textContent = "Delete";
+  deleteItem.textContent = t("favorites_delete") || "Delete";
   deleteItem.addEventListener("click", (e) => {
     e.stopPropagation();
     closeAllChipMenus();
@@ -545,7 +546,12 @@ function buildChip(favorite: Favorite, isActive: boolean): HTMLElement {
   chipEl.tabIndex = 0;
 
   chipEl.title = favorite.country;
-  chipEl.setAttribute("aria-label", `${displayText}${isActive ? ", currently active" : ""}`);
+  chipEl.setAttribute(
+    "aria-label",
+    isActive
+      ? t("favorites_chipActiveAriaLabel", [displayText]) || `${displayText}, currently active`
+      : displayText
+  );
 
   // ── Label span ────────────────────────────────────────────────────────────
   const labelEl = document.createElement("span");
@@ -556,7 +562,10 @@ function buildChip(favorite: Favorite, isActive: boolean): HTMLElement {
   // ── Menu button (⋯) ──────────────────────────────────────────────────────
   const menuBtn = document.createElement("button");
   menuBtn.className = "chip-menu-btn";
-  menuBtn.setAttribute("aria-label", `Options for ${displayText}`);
+  menuBtn.setAttribute(
+    "aria-label",
+    t("favorites_optionsAriaLabel", [displayText]) || `Options for ${displayText}`
+  );
   menuBtn.tabIndex = -1;
   menuBtn.textContent = "···";
   chipEl.appendChild(menuBtn);

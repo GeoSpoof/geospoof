@@ -7,6 +7,7 @@ import type { GeocodeResponse } from "@/shared/types/messages";
 import { loadSettings, requestSettings, applyTheme } from "./settings";
 import { closeOnboarding } from "./onboarding";
 import { displaySearchResults } from "./search";
+import { announce } from "./announce";
 import { updateStatusBadge, renderWebRTCDetails, clearChildren } from "./ui";
 import { handleVpnSync } from "./vpn-sync";
 import { wireEarlyProtectionToggle } from "./early-protection";
@@ -209,6 +210,7 @@ document.getElementById("locationSearch")?.addEventListener("input", (e: Event) 
         errorDiv.className = "no-results";
         errorDiv.textContent = t("search_failed") || "Search failed. Please try again.";
         container.appendChild(errorDiv);
+        announce(errorDiv.textContent);
       }
     })();
   }, 300);
@@ -250,10 +252,18 @@ document.getElementById("vpnSyncToggle")?.addEventListener("change", (e: Event) 
   }
 });
 
-// Tab switching: search / coordinates
+// Tab switching: search / coordinates. The pair is two toggle buttons, so the
+// chosen one carries aria-pressed as well as the .active look.
+function setInputModePressed(pressedId: string, otherId: string): void {
+  const pressed = document.getElementById(pressedId);
+  const other = document.getElementById(otherId);
+  pressed?.classList.add("active");
+  pressed?.setAttribute("aria-pressed", "true");
+  other?.classList.remove("active");
+  other?.setAttribute("aria-pressed", "false");
+}
 document.getElementById("searchModeTab")?.addEventListener("click", () => {
-  document.getElementById("searchModeTab")?.classList.add("active");
-  document.getElementById("coordsModeTab")?.classList.remove("active");
+  setInputModePressed("searchModeTab", "coordsModeTab");
   const searchMode = document.getElementById("searchMode");
   const coordsMode = document.getElementById("coordsMode");
   if (searchMode) searchMode.style.display = "block";
@@ -261,8 +271,7 @@ document.getElementById("searchModeTab")?.addEventListener("click", () => {
 });
 
 document.getElementById("coordsModeTab")?.addEventListener("click", () => {
-  document.getElementById("coordsModeTab")?.classList.add("active");
-  document.getElementById("searchModeTab")?.classList.remove("active");
+  setInputModePressed("coordsModeTab", "searchModeTab");
   const coordsMode = document.getElementById("coordsMode");
   const searchMode = document.getElementById("searchMode");
   if (coordsMode) coordsMode.style.display = "block";
@@ -318,8 +327,7 @@ async function deactivateVpnSyncMode(): Promise<void> {
   if (coordsMode) coordsMode.style.display = "none";
 
   // Reset tab active states
-  document.getElementById("searchModeTab")?.classList.add("active");
-  document.getElementById("coordsModeTab")?.classList.remove("active");
+  setInputModePressed("searchModeTab", "coordsModeTab");
 
   try {
     await browser.runtime.sendMessage({ type: "DISABLE_VPN_SYNC" });
@@ -524,7 +532,8 @@ document.getElementById("vpnSyncInfo")?.addEventListener("click", (e: Event) => 
   e.preventDefault();
   e.stopPropagation();
   const tooltip = document.getElementById("vpnSyncTooltip");
-  tooltip?.classList.toggle("visible");
+  const open = tooltip?.classList.toggle("visible") ?? false;
+  (e.currentTarget as HTMLElement).setAttribute("aria-expanded", String(open));
 });
 
 // Dismiss tooltip when tapping elsewhere
@@ -533,6 +542,7 @@ document.addEventListener("click", (e: Event) => {
   const infoBtn = document.getElementById("vpnSyncInfo");
   if (tooltip && e.target !== infoBtn && !infoBtn?.contains(e.target as Node)) {
     tooltip.classList.remove("visible");
+    infoBtn?.setAttribute("aria-expanded", "false");
   }
 });
 

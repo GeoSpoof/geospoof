@@ -523,6 +523,7 @@ input {
 
 .toggle-wrapper {
   position: relative;
+  display: block;
   width: 44px;
   height: 24px;
 }
@@ -562,6 +563,12 @@ input[type="checkbox"]:checked + .toggle-slider {
 
 input[type="checkbox"]:checked + .toggle-slider:before {
   transform: translateX(20px);
+}
+
+/* The checkbox itself is 0×0, so the ring goes on the track it drives. */
+.toggle-wrapper input:focus-visible + .toggle-slider {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Forced colors replace the track's and knob's backgrounds with Canvas, which
@@ -817,10 +824,23 @@ h3.section-heading {
   box-shadow: var(--shadow-results);
 }
 
+/* A <button> (keyboard-reachable), styled as the row it replaced. */
 .search-result {
+  display: block;
+  width: 100%;
   padding: 10px;
-  cursor: pointer;
+  background: none;
+  border: none;
   border-bottom: 1px solid var(--border-subtle);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-result:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .search-result:last-child {

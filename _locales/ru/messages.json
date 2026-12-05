@@ -415,6 +415,16 @@
     "message": "Места не найдены",
     "description": "Status shown when a city search returns no matches."
   },
+  "search_resultCount": {
+    "message": "Найдено мест: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    },
+    "description": "Spoken to screen readers (not shown) when a city search returns results. $COUNT$ is the number of results (1-5). Phrased as a label and a number so it needs no plural forms."
+  },
   "search_failed": {
     "message": "Поиск не удался. Пожалуйста, попробуйте ещё раз.",
     "description": "Error toast shown when a city search request fails."
@@ -426,6 +436,50 @@
   "search_setLocationFailed": {
     "message": "Не удалось установить местоположение. Пожалуйста, попробуйте ещё раз.",
     "description": "Error toast shown when applying a chosen location fails."
+  },
+  "favorites_starAriaLabelSave": {
+    "message": "Сохранить в избранное",
+    "description": "Screen-reader label for the star button next to the current location, when that location isn't saved yet."
+  },
+  "favorites_starAriaLabelRemove": {
+    "message": "Удалить из избранного",
+    "description": "Screen-reader label for the star button next to the current location, when that location is already a favorite."
+  },
+  "favorites_atCapacity": {
+    "message": "Список заполнен — сначала удалите одно избранное",
+    "description": "Short message beside the star when the favorites list is full and nothing more can be saved."
+  },
+  "favorites_confirmRename": {
+    "message": "Подтвердить переименование",
+    "description": "Screen-reader label for the ✓ button that saves a favorite's new name."
+  },
+  "favorites_rename": {
+    "message": "Переименовать",
+    "description": "Menu item on a favorite chip: rename it."
+  },
+  "favorites_delete": {
+    "message": "Удалить",
+    "description": "Menu item on a favorite chip: delete it."
+  },
+  "favorites_chipActiveAriaLabel": {
+    "message": "$PLACE$, сейчас используется",
+    "placeholders": {
+      "place": {
+        "content": "$1",
+        "example": "Tokyo"
+      }
+    },
+    "description": "Screen-reader label for the favorite chip of the location in use. $PLACE$ is the favorite's name, e.g. 'Tokyo'."
+  },
+  "favorites_optionsAriaLabel": {
+    "message": "Параметры: $PLACE$",
+    "placeholders": {
+      "place": {
+        "content": "$1",
+        "example": "Tokyo"
+      }
+    },
+    "description": "Screen-reader label for a favorite chip's ··· menu button. $PLACE$ is the favorite's name, e.g. 'Tokyo'."
   },
   "coords_latPlaceholder": {
     "message": "Широта (-90 до 90)",
