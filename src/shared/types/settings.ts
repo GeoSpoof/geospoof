@@ -124,10 +124,12 @@ export type PrecisionCadence = "never" | "session" | "hour" | "day";
 /**
  * Inclusive bounds (in meters) an `approximate` radius is clamped to.
  *
- * The surfaced presets stay at or below ~10km so the offset point remains in
- * the Anchor's timezone under normal conditions (keeping every signal
- * coherent). `MAX_PRECISION_RADIUS_M` is a wider defensive clamp guarding
- * against hand-edited storage, not a value the UI offers.
+ * The surfaced presets run from 100m to 10km (`RANDOMIZE_DISTANCES_M` in
+ * `shared/precision/distances.ts`). They stay at or below 10km so the offset
+ * point remains in the Anchor's timezone under normal conditions (keeping every
+ * signal coherent; Requirement 3.4). `MAX_PRECISION_RADIUS_M` is a wider
+ * defensive clamp guarding against hand-edited storage, not a value the UI
+ * offers.
  */
 export const MIN_PRECISION_RADIUS_M = 50;
 export const MAX_PRECISION_RADIUS_M = 50000; // 50km defensive clamp

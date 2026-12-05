@@ -1904,11 +1904,11 @@
                   />
                 </svg>
               </label>
+              <!-- The distances, in metres (src/shared/precision/distances.ts). Their labels
+                   are set by precision.ts, in the user's units; this text is the fallback. -->
               <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="street" />
-                <span class="check-row-label" data-i18n="randomize_distance_street"
-                  >Within 0.5 km</span
-                >
+                <input type="radio" name="randomizeDistance" value="100" />
+                <span class="check-row-label">Within 100 m</span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -1926,10 +1926,8 @@
                 </svg>
               </label>
               <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="neighborhood" />
-                <span class="check-row-label" data-i18n="randomize_distance_neighborhood"
-                  >Within 2 km</span
-                >
+                <input type="radio" name="randomizeDistance" value="200" />
+                <span class="check-row-label">Within 200 m</span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"
@@ -1947,10 +1945,84 @@
                 </svg>
               </label>
               <label class="check-row">
-                <input type="radio" name="randomizeDistance" value="city" />
-                <span class="check-row-label" data-i18n="randomize_distance_city"
-                  >Within 10 km</span
+                <input type="radio" name="randomizeDistance" value="500" />
+                <span class="check-row-label">Within 500 m</span>
+                <svg
+                  class="check-row-mark"
+                  viewBox="0 0 14 14"
+                  aria-hidden="true"
+                  focusable="false"
                 >
+                  <path
+                    d="M2 7.5l3.5 3.5L12 3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </label>
+              <label class="check-row">
+                <input type="radio" name="randomizeDistance" value="1000" />
+                <span class="check-row-label">Within 1 km</span>
+                <svg
+                  class="check-row-mark"
+                  viewBox="0 0 14 14"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    d="M2 7.5l3.5 3.5L12 3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </label>
+              <label class="check-row">
+                <input type="radio" name="randomizeDistance" value="2000" />
+                <span class="check-row-label">Within 2 km</span>
+                <svg
+                  class="check-row-mark"
+                  viewBox="0 0 14 14"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    d="M2 7.5l3.5 3.5L12 3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </label>
+              <label class="check-row">
+                <input type="radio" name="randomizeDistance" value="5000" />
+                <span class="check-row-label">Within 5 km</span>
+                <svg
+                  class="check-row-mark"
+                  viewBox="0 0 14 14"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    d="M2 7.5l3.5 3.5L12 3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </label>
+              <label class="check-row">
+                <input type="radio" name="randomizeDistance" value="10000" />
+                <span class="check-row-label">Within 10 km</span>
                 <svg
                   class="check-row-mark"
                   viewBox="0 0 14 14"

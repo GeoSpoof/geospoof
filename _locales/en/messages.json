@@ -813,7 +813,7 @@
   },
   "randomize_headingDistance": {
     "message": "Distance",
-    "description": "Section heading on the Randomize location screen, above the list of distances (Off, Within 0.5 km, Within 2 km, Within 10 km)."
+    "description": "Section heading on the Randomize location screen, above the list of distances (Off, Within 100 m, Within 200 m, Within 500 m, Within 1 km, Within 2 km, Within 5 km, Within 10 km; in feet and miles in the US)."
   },
   "randomize_headingNewPoint": {
     "message": "New point",
@@ -823,33 +823,75 @@
     "message": "Off (exact)",
     "description": "Distance option: no randomizing, sites get the exact chosen location (default). Use the same word for 'Off' as randomize_value_off."
   },
-  "randomize_distance_street": {
-    "message": "Within 0.5 km",
-    "description": "Distance option: a random point within half a kilometer of the chosen location. Write the distance as randomize_value_street does."
-  },
-  "randomize_distance_neighborhood": {
-    "message": "Within 2 km",
-    "description": "Distance option: a random point within two kilometers of the chosen location. Write the distance as randomize_value_neighborhood does."
-  },
-  "randomize_distance_city": {
-    "message": "Within 10 km",
-    "description": "Distance option: a random point within ten kilometers of the chosen location. Write the distance as randomize_value_city does."
+  "randomize_distance_within": {
+    "message": "Within $DISTANCE$",
+    "placeholders": {
+      "distance": {
+        "content": "$1",
+        "example": "2 km"
+      }
+    },
+    "description": "Distance option on the Randomize location screen: sites get a random point within this distance of the chosen location. $DISTANCE$ is one of the randomize_value_ distances, such as '500 m', '2 km' or '330 ft'. Keep the wording of the earlier 'Within 2 km' option."
   },
   "randomize_value_off": {
     "message": "Off",
     "description": "Value shown on the Settings row 'Randomize location' when Distance is Off. Short."
   },
-  "randomize_value_street": {
-    "message": "0.5 km",
-    "description": "Value shown on the Settings row 'Randomize location' for Within 0.5 km: the distance alone, in local number format."
+  "randomize_value_100m": {
+    "message": "100 m",
+    "description": "A distance, 100 meters, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
   },
-  "randomize_value_neighborhood": {
+  "randomize_value_200m": {
+    "message": "200 m",
+    "description": "A distance, 200 meters, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_500m": {
+    "message": "500 m",
+    "description": "A distance, 500 meters, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_1km": {
+    "message": "1 km",
+    "description": "A distance, 1 kilometer, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_2km": {
     "message": "2 km",
-    "description": "Value shown on the Settings row 'Randomize location' for Within 2 km: the distance alone."
+    "description": "A distance, 2 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
   },
-  "randomize_value_city": {
+  "randomize_value_5km": {
+    "message": "5 km",
+    "description": "A distance, 5 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_10km": {
     "message": "10 km",
-    "description": "Value shown on the Settings row 'Randomize location' for Within 10 km: the distance alone."
+    "description": "A distance, 10 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_100m_imperial": {
+    "message": "330 ft",
+    "description": "A distance, 330 feet: the label for 100 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_200m_imperial": {
+    "message": "660 ft",
+    "description": "A distance, 660 feet: the label for 200 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_500m_imperial": {
+    "message": "0.3 mi",
+    "description": "A distance, 0.3 miles: the label for 500 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_1km_imperial": {
+    "message": "0.6 mi",
+    "description": "A distance, 0.6 miles: the label for 1 kilometer where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_2km_imperial": {
+    "message": "1.2 mi",
+    "description": "A distance, 1.2 miles: the label for 2 kilometers where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_5km_imperial": {
+    "message": "3.1 mi",
+    "description": "A distance, 3.1 miles: the label for 5 kilometers where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_10km_imperial": {
+    "message": "6.2 mi",
+    "description": "A distance, 6.2 miles: the label for 10 kilometers where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
   },
   "randomize_value_session": {
     "message": "Each session",

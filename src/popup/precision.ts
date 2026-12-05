@@ -7,12 +7,15 @@
  *
  *   - DISTANCE: a checkmark list (native radios) that maps onto the
  *     {@link LocationPrecision} model:
- *       - "Off (exact)"   → { mode: "exact" }                    (default)
- *       - "Within 0.5 km" → { mode: "approximate", radiusMeters: 500 }
- *       - "Within 2 km"   → { mode: "approximate", radiusMeters: 2000 }
- *       - "Within 10 km"  → { mode: "approximate", radiusMeters: 10000 }
- *     A choice persists via `SET_PRECISION`; the background applies the offset
- *     to every page-bound payload.
+ *       - "Off (exact)" → { mode: "exact" }                    (default)
+ *       - "Within 100 m" … "Within 10 km", the seven stops in
+ *         {@link RANDOMIZE_DISTANCES_M} → { mode: "approximate", radiusMeters }
+ *     The radios' values are the metres. Their labels are written here, in the
+ *     user's units: feet and miles when the system timezone is in the US,
+ *     Liberia or Myanmar, metres and kilometres elsewhere. The stored value is
+ *     always metres. A stored radius that isn't a stop checks the nearest stop
+ *     and is never rewritten. A choice persists via `SET_PRECISION`; the
+ *     background applies the offset to every page-bound payload.
  *   - NEW POINT: the "Pick a new point" picker (Never / Each browser session /
  *     Every hour / Every day), persisted via `SET_PRECISION_CADENCE`. It shows
  *     only when Distance isn't Off; hiding it never changes the stored cadence.
@@ -39,35 +42,39 @@ import type {
   SetPrecisionPayload,
 } from "@/shared/types/messages";
 import { validatePrecisionCadence } from "@/shared/precision/cadence";
-import { t } from "./i18n";
-import { spokenValue } from "./announce";
+import {
+  RANDOMIZE_DISTANCES_M,
+  distanceDisplay,
+  nearestRandomizeDistance,
+  unitsForTimeZone,
+  type DistanceDisplay,
+  type DistanceUnits,
+  type RandomizeDistanceM,
+} from "@/shared/precision/distances";
+import { t, uiLocale } from "./i18n";
 import { fitNavBar, wireButtonRow } from "./filters-nav";
 import { SETTINGS_PRO_NOTE_ID, syncValueRow } from "./settings-rows";
 
-/** The Distance options, matching the radios' `value` attributes in popup.html. */
-export type PrecisionOption = "exact" | "street" | "neighborhood" | "city";
-
-/** Preset radius (meters) for each approximate option. */
-const PRESET_RADIUS_M: Record<Exclude<PrecisionOption, "exact">, number> = {
-  street: 500,
-  neighborhood: 2000,
-  city: 10000,
-};
+/**
+ * The Distance options: Off, or a stop in metres. A stop's radio has the metres
+ * as its `value` in popup.html.
+ */
+export type PrecisionOption = "exact" | RandomizeDistanceM;
 
 /** Map a Distance option onto a {@link LocationPrecision}. */
 export function optionToLocationPrecision(option: PrecisionOption): LocationPrecision {
   if (option === "exact") {
     return { mode: "exact" };
   }
-  return { mode: "approximate", radiusMeters: PRESET_RADIUS_M[option] };
+  return { mode: "approximate", radiusMeters: option };
 }
 
 /**
  * Reverse mapping used to restore the control from a stored
  * {@link LocationPrecision}: `exact` (or anything unrecognized) → "exact"; an
- * approximate setting maps to the option whose preset radius is nearest the
- * stored `radiusMeters`, so a hand-edited or migrated value still selects a
- * sensible option.
+ * approximate setting maps to the stop nearest the stored `radiusMeters`
+ * ({@link nearestRandomizeDistance}), so a hand-edited or older value still
+ * checks a sensible option. Nothing is written back.
  */
 export function locationPrecisionToOption(
   setting: LocationPrecision | undefined | null
@@ -75,26 +82,75 @@ export function locationPrecisionToOption(
   if (!setting || setting.mode !== "approximate") {
     return "exact";
   }
+  return nearestRandomizeDistance(setting.radiusMeters);
+}
 
-  const radius = setting.radiusMeters;
-  let nearest: Exclude<PrecisionOption, "exact"> = "street";
-  let nearestDelta = Infinity;
-  for (const key of ["street", "neighborhood", "city"] as const) {
-    const delta = Math.abs(PRESET_RADIUS_M[key] - radius);
-    if (delta < nearestDelta) {
-      nearestDelta = delta;
-      nearest = key;
-    }
+/** Units forced by a test; `null` reads the system timezone. */
+let unitsOverride: DistanceUnits | null = null;
+
+/**
+ * The units distances are shown in, from the real system timezone. The popup
+ * is an extension page, so GeoSpoof's timezone spoof never reaches it.
+ */
+export function currentUnits(): DistanceUnits {
+  if (unitsOverride) return unitsOverride;
+  let zone: string | undefined;
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    zone = undefined;
   }
-  return nearest;
+  return unitsForTimeZone(zone);
+}
+
+/** The catalog key for a distance alone ("500 m", "330 ft"), by stop and units. */
+function distanceKey(meters: RandomizeDistanceM, units: DistanceUnits): string {
+  const stop = meters < 1000 ? `${meters}m` : `${meters / 1000}km`;
+  return units === "imperial" ? `randomize_value_${stop}_imperial` : `randomize_value_${stop}`;
+}
+
+const FALLBACK_SYMBOL: Record<DistanceDisplay["unit"], string> = {
+  meter: "m",
+  kilometer: "km",
+  foot: "ft",
+  mile: "mi",
+};
+
+/** A distance alone, in the user's units and language ("500 m", "0,3 mi"). */
+export function distanceLabel(meters: RandomizeDistanceM, units: DistanceUnits): string {
+  const fallback = () => {
+    const { value, unit } = distanceDisplay(meters, units);
+    return `${value} ${FALLBACK_SYMBOL[unit]}`;
+  };
+  return t(distanceKey(meters, units)) || fallback();
+}
+
+/**
+ * A distance as a screen reader should speak it, with the unit written out
+ * ("330 feet", "2 kilometers"), in the popup's language. Falls back to the
+ * short label where `Intl` can't format the unit.
+ */
+export function spokenDistance(meters: RandomizeDistanceM, units: DistanceUnits): string {
+  const { value, unit } = distanceDisplay(meters, units);
+  try {
+    return new Intl.NumberFormat(uiLocale() || undefined, {
+      style: "unit",
+      unit,
+      unitDisplay: "long",
+    }).format(value);
+  } catch {
+    return distanceLabel(meters, units);
+  }
+}
+
+/** "Within 500 m", from the localized template. */
+function withinLabel(distance: string): string {
+  return t("randomize_distance_within", [distance]) || `Within ${distance}`;
 }
 
 /** The short value-row words, with English fallbacks. */
 const SUMMARY_WORDS: Record<string, { key: string; fallback: string }> = {
   exact: { key: "randomize_value_off", fallback: "Off" },
-  street: { key: "randomize_value_street", fallback: "0.5 km" },
-  neighborhood: { key: "randomize_value_neighborhood", fallback: "2 km" },
-  city: { key: "randomize_value_city", fallback: "10 km" },
   session: { key: "randomize_value_session", fallback: "Each session" },
   hour: { key: "randomize_value_hour", fallback: "Hourly" },
   day: { key: "randomize_value_day", fallback: "Daily" },
@@ -107,17 +163,33 @@ function word(id: string): string {
 
 /**
  * The root row's value: "Off" for Exact (or under the Pro lock), else the
- * distance, then " · " and the cadence unless it's Never ("2 km · Hourly",
- * "2 km").
+ * distance in the given units, then " · " and the cadence unless it's Never
+ * ("2 km · Hourly", "330 ft").
  */
 export function randomizeSummary(
   option: PrecisionOption,
   cadence: PrecisionCadence,
-  proLocked = false
+  proLocked = false,
+  units: DistanceUnits = currentUnits()
 ): string {
   if (proLocked || option === "exact") return word("exact");
-  const distance = word(option);
+  const distance = distanceLabel(option, units);
   return cadence === "never" ? distance : `${distance} · ${word(cadence)}`;
+}
+
+/**
+ * {@link randomizeSummary} as a screen reader should speak it: the unit written
+ * out, and ", " for " · ", which screen readers usually skip ("330 feet, Daily").
+ */
+export function randomizeSpokenSummary(
+  option: PrecisionOption,
+  cadence: PrecisionCadence,
+  proLocked = false,
+  units: DistanceUnits = currentUnits()
+): string {
+  if (proLocked || option === "exact") return word("exact");
+  const distance = spokenDistance(option, units);
+  return cadence === "never" ? distance : `${distance}, ${word(cadence)}`;
 }
 
 /**
@@ -142,14 +214,38 @@ function distanceRadios(): HTMLInputElement[] {
   );
 }
 
+/** The option a radio stands for: "exact", or a stop from its metres value. */
+function radioOption(radio: HTMLInputElement): PrecisionOption | null {
+  if (radio.value === "exact") return "exact";
+  const meters = Number(radio.value);
+  return (RANDOMIZE_DISTANCES_M as readonly number[]).includes(meters)
+    ? (meters as RandomizeDistanceM)
+    : null;
+}
+
 /** The checked Distance option ("exact" when none is checked). */
 function selectedOption(): PrecisionOption {
   const checked = distanceRadios().find((radio) => radio.checked);
-  return (checked?.value as PrecisionOption | undefined) ?? "exact";
+  return (checked && radioOption(checked)) ?? "exact";
 }
 
 function selectOption(option: PrecisionOption): void {
-  for (const radio of distanceRadios()) radio.checked = radio.value === option;
+  for (const radio of distanceRadios()) radio.checked = radio.value === String(option);
+}
+
+/**
+ * Write each distance radio's label ("Within 330 ft") in the current units and
+ * language, and give the radio the spoken form ("Within 330 feet") as its name.
+ * Off keeps its `data-i18n` label.
+ */
+export function renderDistanceLabels(units: DistanceUnits = currentUnits()): void {
+  for (const radio of distanceRadios()) {
+    const option = radioOption(radio);
+    if (option === null || option === "exact") continue;
+    const label = radio.closest("label")?.querySelector(".check-row-label");
+    if (label) label.textContent = withinLabel(distanceLabel(option, units));
+    radio.setAttribute("aria-label", withinLabel(spokenDistance(option, units)));
+  }
 }
 
 function getCadenceSelect(): HTMLSelectElement | null {
@@ -162,11 +258,12 @@ let proLock = false;
 /** Write the summary into the root row, and its spoken form into the row's description. */
 function renderRow(): void {
   const cadence = validatePrecisionCadence(getCadenceSelect()?.value);
-  const text = randomizeSummary(selectedOption(), cadence, proLock);
+  const option = selectedOption();
+  const units = currentUnits();
   const value = el("randomizeValue");
-  if (value) value.textContent = text;
+  if (value) value.textContent = randomizeSummary(option, cadence, proLock, units);
   const desc = el("randomizeRowDesc");
-  if (desc) desc.textContent = spokenValue(text);
+  if (desc) desc.textContent = randomizeSpokenSummary(option, cadence, proLock, units);
 
   const row = el("randomizeRow");
   if (!row) return;
@@ -279,6 +376,7 @@ export function initPrecisionControl(): void {
   for (const radio of distanceRadios()) {
     radio.addEventListener("change", handleDistanceChange);
   }
+  renderDistanceLabels();
 }
 
 /**
@@ -294,6 +392,8 @@ export function restorePrecisionControl(
   proLocked = false
 ): void {
   proLock = proLocked;
+  // Labels follow the UI language, which `loadSettings` may just have changed.
+  renderDistanceLabels();
   selectOption(proLocked ? "exact" : locationPrecisionToOption(setting));
   if (proLocked && isScreenOpen()) closeRandomizeScreen();
   syncPrecisionCadenceUi();
@@ -348,7 +448,13 @@ export function restorePrecisionCadenceControl(cadence: unknown, proLocked = fal
   syncPrecisionCadenceUi();
 }
 
-/** Test hook: forget the Pro lock. */
+/** Test hook: forget the Pro lock and any forced units. */
 export function __resetPrecisionForTest(): void {
   proLock = false;
+  unitsOverride = null;
+}
+
+/** Test hook: show distances in these units, whatever the system timezone. */
+export function __setDistanceUnitsForTest(units: DistanceUnits | null): void {
+  unitsOverride = units;
 }
