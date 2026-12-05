@@ -585,8 +585,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' --connect-to push-dev.geospoof.com:443
   `APNS_RELAY_THROTTLE` in `lib/config/app.ts`, so a change to the throttle is
   a visible cost decision.
 - **Budget.** The $10 monthly budget filters on `user:component$apns-relay`, so it
-  reads $0 until `component` is an **active** cost-allocation tag in the account.
-  Check with `aws ce list-cost-allocation-tags --tag-keys component`. The CDN's
+  reads $0 until `component` is an **active** cost-allocation tag. Cost-allocation
+  tags are managed by the organization's management (payer) account: from the prod or
+  dev account, `aws ce list-cost-allocation-tags` fails with "Linked account doesn't
+  have access to cost allocation tags" (checked 2026-12-05). Check or activate it in
+  the management account's Billing console ▸ Cost allocation tags. The CDN's
   account-wide budget is the aggregate backstop.
 - **Metrics** live in `GeoSpoof/ApnsRelay` as EMF: `ApnsResponse` by APNs
   `Status` (or `timeout`/`network`), `ApnsNon2xx`, `RelayRejected` by `Reason`,
