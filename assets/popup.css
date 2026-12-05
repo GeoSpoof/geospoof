@@ -1173,21 +1173,35 @@ h3.section-heading {
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
-   Onboarding overlay
+   Modal dialogs (onboarding, review prompt): native <dialog> opened with
+   showModal(), so it sits in the top layer over a ::backdrop. The card is
+   .onboarding-content; the <dialog> box itself is only a transparent frame.
+   No `display` on the bare element: that would override the closed state.
    ────────────────────────────────────────────────────────────────────── */
 
-.onboarding-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: var(--scrim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  padding: 20px;
+.modal-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  /* The UA gives a dialog CanvasText; the card's text uses the theme. */
+  color: var(--text);
+  width: calc(100% - 40px);
+  max-width: 320px;
+}
+
+/* Without these, scrolling inside the dialog or over the backdrop scrolls the
+   popup behind it (modern-web-guidance `dialog`). */
+.modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.modal-dialog::backdrop {
+  /* ::backdrop inherits custom properties only in newer engines (Safari 17.4,
+     Chrome 122), so keep the scrim's value as the fallback. */
+  background: var(--scrim, rgba(0, 0, 0, 0.8));
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .onboarding-content {
@@ -1198,7 +1212,7 @@ h3.section-heading {
   width: 100%;
 }
 
-.onboarding-content h2 {
+.onboarding-content h1 {
   font-size: 20px;
   font-weight: 600;
   color: var(--text-strong);
@@ -1299,6 +1313,16 @@ h3.section-heading {
 
 .review-modal-dismiss:hover {
   color: var(--text-strong);
+}
+
+/* The footer's "Love GeoSpoof?" opens the review prompt, so it's a <button>
+   drawn like the footer links beside it. */
+button.help-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -2027,7 +2051,8 @@ h3.section-heading {
   border-color: var(--focus-ring);
 }
 
-.favorite-chip:focus-visible {
+/* The chip's button draws its ring around the whole pill. */
+.favorite-chip:has(> .chip-label:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -2038,11 +2063,21 @@ h3.section-heading {
   color: var(--text-on-brand);
 }
 
+/* The chip's main button (sets the location), drawn as plain text in the pill. */
 .chip-label {
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: inherit;
+}
+.chip-label:focus-visible {
+  outline: none;
 }
 
 /* Chip menu button (⋯) */
@@ -2077,6 +2112,18 @@ h3.section-heading {
 
 .chip-menu-btn:hover {
   background: var(--hover-tint-on-light);
+}
+/* Stay visible while its menu is open: focus is in the menu then, so the chip
+   no longer matches :focus-within. */
+.favorite-chip .chip-menu-btn[aria-expanded="true"] {
+  opacity: 1;
+  max-width: 28px;
+  padding: 0 3px;
+  transition-delay: 0s;
+}
+.chip-menu-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 0;
 }
 
 .favorite-chip.active .chip-menu-btn:hover {
@@ -2114,12 +2161,21 @@ h3.section-heading {
 .chip-dropdown-item:hover {
   background: var(--surface-hover);
 }
+.chip-dropdown-item:focus-visible {
+  background: var(--surface-hover);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
 
 .chip-dropdown-item.danger {
   color: var(--danger);
 }
 
 .chip-dropdown-item.danger:hover {
+  background: var(--danger-bg);
+  color: var(--danger-bg-text);
+}
+.chip-dropdown-item.danger:focus-visible {
   background: var(--danger-bg);
   color: var(--danger-bg-text);
 }
@@ -2137,6 +2193,7 @@ h3.section-heading {
   color: inherit;
   padding: 0;
   min-width: 4px;
+  max-width: 160px;
 }
 
 .favorite-chip.active .chip-rename-input {
@@ -2566,7 +2623,7 @@ h3.section-heading {
   background: var(--surface-hover);
 }
 
-/* Keyboard focus rings, consistent with .favorite-chip:focus-visible. */
+/* Keyboard focus rings, consistent with the favorite chips' ring. */
 .scope-mode-btn:focus-visible,
 .scope-add-row input:focus-visible,
 .scope-add-row button:focus-visible,

@@ -8,11 +8,19 @@
   </head>
   <body>
     <div class="popup-container">
-      <!-- Onboarding Overlay -->
-      <div class="onboarding-overlay" id="onboardingOverlay" style="display: none">
+      <!-- First-run onboarding. A native modal <dialog>, opened with showModal()
+           (onboarding.ts): the browser makes the page behind it inert, keeps focus
+           inside, closes it on Escape and returns focus afterwards. Don't add
+           role="dialog", aria-modal or a focus trap; the element provides them. -->
+      <dialog
+        class="modal-dialog"
+        id="onboardingDialog"
+        aria-labelledby="onboardingTitle"
+        aria-describedby="onboardingSteps"
+      >
         <div class="onboarding-content">
-          <h2 data-i18n="onboarding_title">Welcome to GeoSpoof! 🌍</h2>
-          <div class="onboarding-steps">
+          <h1 id="onboardingTitle" data-i18n="onboarding_title">Welcome to GeoSpoof! 🌍</h1>
+          <div class="onboarding-steps" id="onboardingSteps">
             <div class="onboarding-step">
               <div class="step-number">1</div>
               <div class="step-text">
@@ -39,21 +47,35 @@
               </div>
             </div>
           </div>
-          <button id="closeOnboarding" class="onboarding-button" data-i18n="onboarding_button">
+          <button
+            id="closeOnboarding"
+            class="onboarding-button"
+            autofocus
+            data-i18n="onboarding_button"
+          >
             Get Started
           </button>
         </div>
-      </div>
+      </dialog>
 
-      <!-- "Love GeoSpoof?" review modal -->
-      <div class="onboarding-overlay" id="reviewOverlay" style="display: none">
+      <!-- "Love GeoSpoof?" review prompt, opened only from the footer button of
+           that name. A native modal <dialog> like onboarding; closedby="any"
+           also closes it on a click outside (index.ts adds that where the
+           browser lacks closedby). -->
+      <dialog
+        class="modal-dialog"
+        id="reviewDialog"
+        closedby="any"
+        aria-labelledby="reviewModalTitle"
+        aria-describedby="reviewModalBody1 reviewModalBody2"
+      >
         <div class="onboarding-content review-modal">
-          <h2 data-i18n="review_modal_title">Love GeoSpoof? ❤️</h2>
+          <h1 id="reviewModalTitle" data-i18n="review_modal_title">Love GeoSpoof? ❤️</h1>
           <p class="review-modal-text" id="reviewModalBody1" data-i18n="review_modal_body1">
             GeoSpoof is built with care — no tracking, no accounts. I build and maintain it on my
             own time.
           </p>
-          <p class="review-modal-text" data-i18n="review_modal_body2">
+          <p class="review-modal-text" id="reviewModalBody2" data-i18n="review_modal_body2">
             A quick review is the single best way to support it. It takes a minute and helps more
             people find GeoSpoof. Thank you so much!
           </p>
@@ -62,6 +84,7 @@
             href="https://chromewebstore.google.com/detail/geospoof/dgdbdodafgaeifgajaajohkjjgobcgje/reviews?utm_source=extension&amp;utm_medium=popup&amp;utm_campaign=ext-popup"
             target="_blank"
             class="onboarding-button review-modal-cta"
+            autofocus
             data-i18n="review_modal_cta"
             >Leave a review</a
           >
@@ -73,7 +96,7 @@
             Maybe later
           </button>
         </div>
-      </div>
+      </dialog>
 
       <!-- Header -->
       <div class="header">
@@ -472,9 +495,15 @@
             >Verify Protection</a
           >
           <span class="test-links-separator">•</span>
-          <a href="#" class="help-link" id="reviewLink" role="button" data-i18n="support_review"
-            >Love GeoSpoof?</a
+          <button
+            type="button"
+            class="help-link"
+            id="reviewLink"
+            aria-haspopup="dialog"
+            data-i18n="support_review"
           >
+            Love GeoSpoof?
+          </button>
         </div>
 
         <!-- Ecosystem cross-link: separate category from the in-product

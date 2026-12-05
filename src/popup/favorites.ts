@@ -241,127 +241,164 @@ async function handleChipClick(favorite: Favorite): Promise<void> {
   }
 }
 
+// ── Focus across re-renders ───────────────────────────────────────────────────
 /**
- * Handle chip remove button click: send REMOVE_FAVORITE and update DOM.
+ * Where keyboard focus goes after the next chip-row render. Every change
+ * (activate, rename, delete) ends in loadSettings(), which rebuilds the row, so
+ * without this a keyboard or screen-reader user is dropped onto <body>.
+ * `id: null` means "no chip": focus the star button instead (the last
+ * favorite was deleted).
+ */
+let pendingChipFocus: { id: string | null; menu: boolean } | null = null;
+/** The chip control holding focus, if any, as a pendingChipFocus value. */
+function focusedChipControl(row: HTMLElement): { id: string | null; menu: boolean } | null {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || !row.contains(focused)) return null;
+  const chip = focused.closest<HTMLElement>(".favorite-chip");
+  if (!chip?.dataset.favoriteId) return null;
+  return { id: chip.dataset.favoriteId, menu: focused.classList.contains("chip-menu-btn") };
+}
+function restoreChipFocus(row: HTMLElement, target: { id: string | null; menu: boolean }): void {
+  const chip =
+    target.id === null
+      ? null
+      : Array.from(row.querySelectorAll<HTMLElement>(".favorite-chip")).find(
+          (el) => el.dataset.favoriteId === target.id
+        );
+  if (chip) {
+    chip.querySelector<HTMLElement>(target.menu ? ".chip-menu-btn" : ".chip-label")?.focus();
+    return;
+  }
+  const star = document.getElementById("starFavoriteBtn");
+  if (star && star.style.display !== "none") star.focus();
+}
+/**
+ * Handle chip remove (the menu's Delete, or the Delete key on a chip): send
+ * REMOVE_FAVORITE and update DOM.
  * On success: removes chip from DOM, hides row if empty, clears capacity message.
+ * With `keepFocus`, focus then moves to the next chip (or the previous one, or
+ * the star button when none is left).
  * On error: chip stays in DOM (no-op).
  * (Requirements 5.3, 5.4, 5.5)
  */
-async function handleChipRemove(favorite: Favorite, chipEl: HTMLElement): Promise<void> {
+async function handleChipRemove(
+  favorite: Favorite,
+  chipEl: HTMLElement,
+  keepFocus: boolean
+): Promise<void> {
   const payload: RemoveFavoritePayload = { id: favorite.id };
+  const neighbor = (chipEl.nextElementSibling ??
+    chipEl.previousElementSibling) as HTMLElement | null;
   try {
     const response = (await browser.runtime.sendMessage({
       type: "REMOVE_FAVORITE",
       payload,
     })) as FavoriteResponse;
-
     if ("success" in response && response.success) {
       // Remove chip from DOM (Req 5.3, 5.4)
       chipEl.parentNode?.removeChild(chipEl);
-
       // Hide wrapper if row is now empty (Req 5.4)
       const row = document.getElementById("favoritesChipRow");
       const wrapper = document.getElementById("favoritesChipWrapper");
       if (row && wrapper && row.children.length === 0) {
         wrapper.style.display = "none";
       }
-
+      if (keepFocus) {
+        pendingChipFocus = { id: neighbor?.dataset.favoriteId ?? null, menu: false };
+        if (row) restoreChipFocus(row, pendingChipFocus);
+      }
       // Clear any capacity message and re-render star button (Req 7.3)
       hideCapacityMessage();
       await loadSettings();
+    } else if (keepFocus) {
+      // On error: do nothing — chip stays in DOM (Req 5.5)
+      chipEl.querySelector<HTMLElement>(".chip-label")?.focus();
     }
-    // On error: do nothing — chip stays in DOM (Req 5.5)
   } catch (err: unknown) {
     console.error("Failed to send REMOVE_FAVORITE:", err);
     // Chip stays in DOM on network/runtime error (Req 5.5)
+    if (keepFocus) chipEl.querySelector<HTMLElement>(".chip-label")?.focus();
   }
 }
-
+/**
+ * Rename a chip in place: the chip's button is hidden and a text input takes
+ * its place (an input can't live inside a <button>). Enter or ✓ saves, Escape
+ * cancels; both put focus back on the chip. Focus leaving the chip cancels.
+ */
 function enterRenameMode(favorite: Favorite, chipEl: HTMLElement, labelEl: HTMLElement): void {
   // Already in rename mode — don't stack inputs
   if (chipEl.querySelector(".chip-rename-input")) return;
-
   const currentDisplayText = getChipDisplayText(favorite);
-
   // ── Input ──────────────────────────────────────────────────────
   const input = document.createElement("input");
   input.className = "chip-rename-input";
   input.type = "text";
   input.value = currentDisplayText;
   input.maxLength = 50;
-
+  input.setAttribute("aria-label", t("favorites_rename") || "Rename");
   // Size the input to exactly fit its text content using a hidden mirror span
   const mirror = document.createElement("span");
   mirror.className = "chip-rename-mirror";
   mirror.style.cssText =
     "position:absolute;visibility:hidden;white-space:pre;font-size:13px;font-weight:500;font-family:inherit;";
   document.body.appendChild(mirror);
-
   const syncWidth = (): void => {
     mirror.textContent = input.value || " ";
     input.style.width = `${mirror.offsetWidth + 2}px`;
   };
-
   syncWidth();
   input.addEventListener("input", syncWidth);
-
   // Clean up mirror when done
   const removeMirror = (): void => mirror.remove();
-
   // ── Confirm button ─────────────────────────────────────────────
   const confirmBtn = document.createElement("button");
+  confirmBtn.type = "button";
   confirmBtn.className = "chip-confirm-btn";
   confirmBtn.setAttribute("aria-label", t("favorites_confirmRename") || "Confirm rename");
   confirmBtn.textContent = "✓";
-
-  labelEl.textContent = "";
-  labelEl.appendChild(input);
-
+  labelEl.hidden = true;
+  chipEl.insertBefore(input, labelEl);
   const menuBtn = chipEl.querySelector(".chip-menu-btn");
   if (menuBtn) {
     chipEl.insertBefore(confirmBtn, menuBtn);
   } else {
     chipEl.appendChild(confirmBtn);
   }
-
   input.focus();
   input.select();
-
   let done = false;
-
-  const confirm = (): void => {
-    if (done) return;
+  /** Put the chip's button back, and focus it unless focus already left the chip. */
+  const finish = (refocus: boolean): void => {
     done = true;
+    input.remove();
     confirmBtn.remove();
     removeMirror();
-
+    labelEl.hidden = false;
+    if (refocus) labelEl.focus();
+  };
+  const confirm = (): void => {
+    if (done) return;
     const trimmedValue = input.value.trim();
+    finish(true);
     const payload: RenameFavoritePayload = { id: favorite.id, label: trimmedValue };
     browser.runtime.sendMessage({ type: "RENAME_FAVORITE", payload }).then(
       (response) => {
         const res = response as FavoriteResponse;
         if ("success" in res && res.success) {
           void loadSettings();
-        } else {
-          labelEl.textContent = currentDisplayText;
-          if ("error" in res) console.error("RENAME_FAVORITE error:", res.error);
+        } else if ("error" in res) {
+          console.error("RENAME_FAVORITE error:", res.error);
         }
       },
       (err: unknown) => {
-        labelEl.textContent = currentDisplayText;
         console.error("Failed to send RENAME_FAVORITE:", err);
       }
     );
   };
-
-  const cancel = (): void => {
+  const cancel = (refocus: boolean): void => {
     if (done) return;
-    done = true;
-    confirmBtn.remove();
-    removeMirror();
-    labelEl.textContent = currentDisplayText;
+    finish(refocus);
   };
-
   confirmBtn.addEventListener("mousedown", (e) => {
     e.preventDefault();
   });
@@ -369,7 +406,6 @@ function enterRenameMode(favorite: Favorite, chipEl: HTMLElement, labelEl: HTMLE
     e.stopPropagation();
     confirm();
   });
-
   input.addEventListener("keydown", (e: KeyboardEvent) => {
     // Stop propagation so chip-level Delete/Backspace/Enter don't fire
     e.stopPropagation();
@@ -378,68 +414,103 @@ function enterRenameMode(favorite: Favorite, chipEl: HTMLElement, labelEl: HTMLE
       confirm();
     } else if (e.key === "Escape") {
       e.preventDefault();
-      cancel();
+      cancel(true);
     }
   });
-
   // Cancel only if focus leaves the chip entirely
   input.addEventListener("blur", (e: FocusEvent) => {
     const relatedTarget = e.relatedTarget as Node | null;
     if (!relatedTarget || !chipEl.contains(relatedTarget)) {
-      cancel();
+      cancel(false);
     }
   });
 }
-
 // ── Chip Menu ─────────────────────────────────────────────────────────────────
-
-/** Close and remove any open chip dropdown menus. */
-function closeAllChipMenus(): void {
-  document.querySelectorAll(".chip-dropdown").forEach((el) => el.remove());
-}
-
 /**
- * Open a dropdown action menu for a chip (Rename / Delete).
+ * The open ⋯ menu, if any. Its items are `role="menuitem"` buttons in a
+ * `role="menu"` container (modern-web-guidance `menu`: the roles and arrow keys
+ * that `focusgroup` would give, which Firefox and Safari don't have yet).
+ */
+let openMenu: { dropdown: HTMLElement; trigger: HTMLElement; teardown: () => void } | null = null;
+/** Close the open chip menu; with `refocus`, focus goes back to its ⋯ button. */
+function closeChipMenu(refocus = false): void {
+  if (!openMenu) return;
+  const { dropdown, trigger, teardown } = openMenu;
+  openMenu = null;
+  teardown();
+  dropdown.remove();
+  trigger.setAttribute("aria-expanded", "false");
+  if (refocus) trigger.focus();
+}
+/**
+ * Open the Rename / Delete menu for a chip and move focus to an item (`focus`
+ * picks the first or last, for ArrowDown and ArrowUp on the ⋯ button).
  * Appended to document.body and positioned with fixed coords to escape
  * the overflow:auto chip row container.
- * Clicking outside or pressing Escape closes it.
+ * Arrow keys, Home and End move between the items; Escape closes it and returns
+ * focus to the ⋯ button; Tab closes it and moves on from the ⋯ button; a click
+ * outside closes it.
  */
 function openChipMenu(
   favorite: Favorite,
   chipEl: HTMLElement,
   labelEl: HTMLElement,
-  menuBtn: HTMLElement
+  menuBtn: HTMLElement,
+  focus: "first" | "last" = "first"
 ): void {
   // Close any already-open menu first
-  closeAllChipMenus();
-
+  closeChipMenu();
   const dropdown = document.createElement("div");
   dropdown.className = "chip-dropdown";
-
-  const renameItem = document.createElement("button");
-  renameItem.className = "chip-dropdown-item";
-  renameItem.textContent = t("favorites_rename") || "Rename";
-  renameItem.addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeAllChipMenus();
-    enterRenameMode(favorite, chipEl, labelEl);
+  dropdown.setAttribute("role", "menu");
+  dropdown.setAttribute("aria-label", menuBtn.getAttribute("aria-label") ?? "");
+  const makeItem = (label: string, className: string, run: () => void): HTMLButtonElement => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = className;
+    item.setAttribute("role", "menuitem");
+    item.tabIndex = -1;
+    item.textContent = label;
+    item.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeChipMenu();
+      run();
+    });
+    return item;
+  };
+  const items = [
+    makeItem(t("favorites_rename") || "Rename", "chip-dropdown-item", () =>
+      enterRenameMode(favorite, chipEl, labelEl)
+    ),
+    makeItem(t("favorites_delete") || "Delete", "chip-dropdown-item danger", () => {
+      void handleChipRemove(favorite, chipEl, true);
+    }),
+  ];
+  for (const item of items) dropdown.appendChild(item);
+  dropdown.addEventListener("keydown", (e: KeyboardEvent) => {
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number | null = null;
+    if (e.key === "ArrowDown") next = (current + 1) % items.length;
+    else if (e.key === "ArrowUp") next = (current - 1 + items.length) % items.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeChipMenu(true);
+      return;
+    } else if (e.key === "Tab") {
+      // Leave from the ⋯ button, so Tab carries on to the next control and
+      // Shift+Tab back to the chip, instead of off the end of <body>.
+      closeChipMenu(true);
+      return;
+    }
+    if (next === null) return;
+    e.preventDefault();
+    items[next]?.focus();
   });
-
-  const deleteItem = document.createElement("button");
-  deleteItem.className = "chip-dropdown-item danger";
-  deleteItem.textContent = t("favorites_delete") || "Delete";
-  deleteItem.addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeAllChipMenus();
-    void handleChipRemove(favorite, chipEl);
-  });
-
-  dropdown.appendChild(renameItem);
-  dropdown.appendChild(deleteItem);
-
   // Append to body so it escapes overflow:auto on the chip row
   document.body.appendChild(dropdown);
-
   // Position below the menu button using fixed coords
   const rect = menuBtn.getBoundingClientRect();
   dropdown.style.top = `${rect.bottom + 4}px`;
@@ -447,58 +518,65 @@ function openChipMenu(
   const dropWidth = 110;
   const left = Math.min(rect.right - dropWidth, window.innerWidth - dropWidth - 4);
   dropdown.style.left = `${Math.max(4, left)}px`;
-
-  // Close on outside click
+  // Close on a click or focus anywhere outside the menu and its ⋯ button.
+  const isOutside = (target: EventTarget | null): boolean =>
+    !dropdown.contains(target as Node) && !menuBtn.contains(target as Node);
   const onOutsideClick = (e: MouseEvent): void => {
-    if (!dropdown.contains(e.target as Node) && !menuBtn.contains(e.target as Node)) {
-      closeAllChipMenus();
-      document.removeEventListener("click", onOutsideClick);
-      document.removeEventListener("keydown", onKeyDown);
-    }
+    if (isOutside(e.target)) closeChipMenu();
+  };
+  const onFocusIn = (e: FocusEvent): void => {
+    if (isOutside(e.target)) closeChipMenu();
   };
   // Defer so the current click doesn't immediately close it
-  setTimeout(() => document.addEventListener("click", onOutsideClick), 0);
-
-  // Close on Escape
-  const onKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === "Escape") {
-      closeAllChipMenus();
-      menuBtn.focus();
+  const deferred = setTimeout(() => document.addEventListener("click", onOutsideClick), 0);
+  document.addEventListener("focusin", onFocusIn);
+  openMenu = {
+    dropdown,
+    trigger: menuBtn,
+    teardown: () => {
+      clearTimeout(deferred);
       document.removeEventListener("click", onOutsideClick);
-      document.removeEventListener("keydown", onKeyDown);
-    }
+      document.removeEventListener("focusin", onFocusIn);
+    },
   };
-  document.addEventListener("keydown", onKeyDown);
+  menuBtn.setAttribute("aria-expanded", "true");
+  items[focus === "first" ? 0 : items.length - 1]?.focus();
 }
-
 // ── Chip Row ─────────────────────────────────────────────────────────────────
-
 /**
  * Render the chip row from the favorites list.
  * Hides the wrapper when the list is empty; shows and populates it otherwise.
  * Applies the `active` CSS class to the chip whose coordinates match `activeLocation`.
+ * Keyboard focus on a chip survives the rebuild (see pendingChipFocus).
  */
 function renderChipRow(favorites: Favorite[], activeLocation: Location | null): void {
   const wrapper = document.getElementById("favoritesChipWrapper");
   const row = document.getElementById("favoritesChipRow");
   if (!row || !wrapper) return;
-
+  // A menu open over a chip being rebuilt is stale: close it, keeping focus on
+  // that chip's ⋯ button if focus was in the menu.
+  const menuChip = openMenu?.dropdown.contains(document.activeElement)
+    ? openMenu.trigger.closest<HTMLElement>(".favorite-chip")?.dataset.favoriteId
+    : undefined;
+  const refocus =
+    pendingChipFocus ?? (menuChip ? { id: menuChip, menu: true } : null) ?? focusedChipControl(row);
+  pendingChipFocus = null;
+  closeChipMenu();
   if (favorites.length === 0) {
     wrapper.style.display = "none";
     while (row.firstChild) row.removeChild(row.firstChild);
+    if (refocus) restoreChipFocus(row, refocus);
     return;
   }
-
   wrapper.style.display = "block";
   while (row.firstChild) row.removeChild(row.firstChild);
-
   const activeMatch = activeLocation ? isFavorite(activeLocation, favorites) : null;
-
   for (const favorite of favorites) {
     const isActive = activeMatch !== null && activeMatch.id === favorite.id;
     const chipEl = buildChip(favorite, isActive);
     row.appendChild(chipEl);
   }
+  if (refocus) restoreChipFocus(row, refocus);
 
   // Update fade gradients based on scroll position
   const updateFades = (): void => {
@@ -533,50 +611,59 @@ function renderChipRow(favorites: Favorite[], activeLocation: Location | null): 
 
 /**
  * Build a single chip element for a favorite.
- * The chip has a label and a ⋯ menu button (always visible, dimmed at rest).
- * Clicking the menu button opens a Rename / Delete dropdown.
+ * The list item holds two buttons: the chip itself (sets the location; the
+ * Delete key removes it, double-click renames it) and a ⋯ menu button with
+ * Rename and Delete. Both are Tab stops; the ⋯ button is dimmed at rest and
+ * shows on hover or when either button has focus.
  */
 function buildChip(favorite: Favorite, isActive: boolean): HTMLElement {
   const displayText = getChipDisplayText(favorite);
-
   // ── Chip container ────────────────────────────────────────────────────────
   const chipEl = document.createElement("div");
   chipEl.setAttribute("role", "listitem");
   chipEl.className = isActive ? "favorite-chip active" : "favorite-chip";
-  chipEl.tabIndex = 0;
-
+  chipEl.dataset.favoriteId = favorite.id;
   chipEl.title = favorite.country;
-  chipEl.setAttribute(
+  // ── Chip button ───────────────────────────────────────────────────────────
+  const labelEl = document.createElement("button");
+  labelEl.type = "button";
+  labelEl.className = "chip-label";
+  labelEl.textContent = displayText;
+  labelEl.setAttribute(
     "aria-label",
     isActive
       ? t("favorites_chipActiveAriaLabel", [displayText]) || `${displayText}, currently active`
       : displayText
   );
-
-  // ── Label span ────────────────────────────────────────────────────────────
-  const labelEl = document.createElement("span");
-  labelEl.className = "chip-label";
-  labelEl.textContent = displayText;
   chipEl.appendChild(labelEl);
-
   // ── Menu button (⋯) ──────────────────────────────────────────────────────
   const menuBtn = document.createElement("button");
+  menuBtn.type = "button";
   menuBtn.className = "chip-menu-btn";
   menuBtn.setAttribute(
     "aria-label",
     t("favorites_optionsAriaLabel", [displayText]) || `Options for ${displayText}`
   );
-  menuBtn.tabIndex = -1;
+  menuBtn.setAttribute("aria-haspopup", "menu");
+  menuBtn.setAttribute("aria-expanded", "false");
   menuBtn.textContent = "···";
   chipEl.appendChild(menuBtn);
-
   // ── Event wiring ──────────────────────────────────────────────────────────
-
   menuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    openChipMenu(favorite, chipEl, labelEl, menuBtn);
+    if (openMenu?.trigger === menuBtn) {
+      closeChipMenu(true);
+    } else {
+      openChipMenu(favorite, chipEl, labelEl, menuBtn);
+    }
   });
-
+  menuBtn.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    openChipMenu(favorite, chipEl, labelEl, menuBtn, e.key === "ArrowDown" ? "first" : "last");
+  });
+  // On the list item, so a click on the chip's padding counts too. Enter and
+  // Space on the chip button arrive here as its click.
   chipEl.addEventListener("click", (e) => {
     // Don't activate location if rename input is active
     if (chipEl.querySelector(".chip-rename-input")) return;
@@ -584,28 +671,19 @@ function buildChip(favorite: Favorite, isActive: boolean): HTMLElement {
     if (menuBtn.contains(e.target as Node)) return;
     void handleChipClick(favorite);
   });
-
   chipEl.addEventListener("dblclick", () => {
     if (chipEl.querySelector(".chip-rename-input")) return;
-    closeAllChipMenus();
+    closeChipMenu();
     enterRenameMode(favorite, chipEl, labelEl);
   });
-
-  chipEl.addEventListener("keydown", (e: KeyboardEvent) => {
-    // Don't intercept keys while the rename input is active
-    if (chipEl.querySelector(".chip-rename-input")) return;
-    if (e.key === "Enter" || e.key === " ") {
+  labelEl.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      void handleChipClick(favorite);
-    } else if (e.key === "Delete" || e.key === "Backspace") {
-      e.preventDefault();
-      void handleChipRemove(favorite, chipEl);
+      void handleChipRemove(favorite, chipEl, true);
     }
   });
-
   return chipEl;
 }
-
 // ── Public Entry Point ────────────────────────────────────────────────────────
 
 /**

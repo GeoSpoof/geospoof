@@ -1,8 +1,9 @@
 /**
- * Accessibility of the popup's Main view, in Playwright's Chromium with the built
- * extension: axe-core's WCAG 2.x A/AA rules (contrast and names included) in light
- * and dark, plus the keyboard and screen-reader paths axe can't see (popup
- * accessibility audit, 2026-12-04).
+ * Accessibility of the popup's Main view, first-run onboarding, the review prompt
+ * and the favorites menu, in Playwright's Chromium with the built extension:
+ * axe-core's WCAG 2.x A/AA rules (contrast and names included) in light and dark,
+ * plus the keyboard and screen-reader paths axe can't see (popup accessibility
+ * audit, 2026-12-04).
  */
 import AxeBuilder from "@axe-core/playwright";
 import type { BrowserContext, Page } from "@playwright/test";
@@ -68,11 +69,12 @@ const NOMINATIM_TOKYO = [
 async function openMain(
   context: BrowserContext,
   extension: ExtensionHandle,
-  colorScheme: "light" | "dark"
+  colorScheme: "light" | "dark",
+  settings: Settings = SETTINGS
 ): Promise<Page> {
   await extension.serviceWorker.evaluate(async (s) => {
     await browser.storage.local.set({ settings: s });
-  }, SETTINGS);
+  }, settings);
   const page = await context.newPage();
   await page.emulateMedia({ colorScheme });
   await page.goto(`chrome-extension://${extension.id}/popup/popup.html`);
@@ -200,5 +202,210 @@ test.describe("Main view, keyboard and screen reader", () => {
     await expect(info).toHaveAttribute("aria-expanded", "false");
     // Opening it doesn't flip the switch next to it.
     await expect(page.locator("#vpnSyncToggle")).not.toBeChecked();
+  });
+});
+
+/** The element holding focus, described by id or class, for readable failures. */
+async function focusedElement(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return "body";
+    return el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${el.className}`;
+  });
+}
+
+async function storedOnboardingCompleted(extension: ExtensionHandle): Promise<boolean> {
+  return extension.serviceWorker.evaluate(async () => {
+    const { settings } = (await browser.storage.local.get("settings")) as {
+      settings?: { onboardingCompleted?: boolean };
+    };
+    return settings?.onboardingCompleted === true;
+  });
+}
+
+const FIRST_RUN: Settings = { ...SETTINGS, onboardingCompleted: false };
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`Dialogs and the favorites menu, ${colorScheme}`, () => {
+    test("first-run onboarding has no WCAG A/AA violations", async ({ context, extension }) => {
+      const page = await openMain(context, extension, colorScheme, FIRST_RUN);
+      await expect(page.getByRole("dialog", { name: /Welcome to GeoSpoof/ })).toBeVisible();
+      const results = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      expect(summarize(results.violations)).toEqual([]);
+    });
+
+    test("the review prompt has no WCAG A/AA violations", async ({ context, extension }) => {
+      const page = await openMain(context, extension, colorScheme);
+      await page.locator("#reviewLink").click();
+      await expect(page.getByRole("dialog", { name: /Love GeoSpoof/ })).toBeVisible();
+      const results = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      expect(summarize(results.violations)).toEqual([]);
+    });
+
+    test("the favorites menu has no WCAG A/AA violations", async ({ context, extension }) => {
+      const page = await openMain(context, extension, colorScheme);
+      // The ⋯ button shows on hover, as a pointer user would find it.
+      await page.getByRole("listitem").filter({ hasText: "Paris" }).hover();
+      await page.getByRole("button", { name: "Options for Paris" }).click();
+      await expect(page.getByRole("menu", { name: "Options for Paris" })).toBeVisible();
+      const results = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      expect(summarize(results.violations)).toEqual([]);
+    });
+  });
+}
+
+test.describe("First-run onboarding, keyboard", () => {
+  test("opens as a modal dialog with focus on Get Started, and keeps Tab inside", async ({
+    context,
+    extension,
+  }) => {
+    const page = await openMain(context, extension, "light", FIRST_RUN);
+    const dialog = page.getByRole("dialog", { name: /Welcome to GeoSpoof/ });
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("#closeOnboarding")).toBeFocused();
+    // Nothing behind the dialog can take focus: Tab stays on its one button or
+    // leaves the page, never landing on the popup underneath.
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("Tab");
+      expect(["#closeOnboarding", "body"]).toContain(await focusedElement(page));
+    }
+  });
+
+  test("Escape closes it and records onboarding as done", async ({ context, extension }) => {
+    const page = await openMain(context, extension, "light", FIRST_RUN);
+    await expect(page.locator("#closeOnboarding")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#onboardingDialog")).toBeHidden();
+    await expect.poll(() => storedOnboardingCompleted(extension)).toBe(true);
+  });
+
+  test("Get Started closes it and records onboarding as done", async ({ context, extension }) => {
+    const page = await openMain(context, extension, "light", FIRST_RUN);
+    await expect(page.locator("#closeOnboarding")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#onboardingDialog")).toBeHidden();
+    await expect.poll(() => storedOnboardingCompleted(extension)).toBe(true);
+  });
+});
+
+test.describe("Review prompt, keyboard", () => {
+  test("the footer button opens it, Escape closes it and focus returns", async ({
+    context,
+    extension,
+  }) => {
+    const page = await openMain(context, extension, "light");
+    const invoker = page.getByRole("button", { name: "Love GeoSpoof?" });
+    await invoker.focus();
+    // Space proves it's a real button: the old role="button" link ignored it.
+    await page.keyboard.press("Space");
+    const dialog = page.getByRole("dialog", { name: /Love GeoSpoof/ });
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("#reviewCtaLink")).toBeFocused();
+    // The two choices are the only stops; the popup behind it is inert.
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#reviewModalDismiss")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(invoker).toBeFocused();
+  });
+
+  test("Maybe later closes it and focus returns", async ({ context, extension }) => {
+    const page = await openMain(context, extension, "light");
+    const invoker = page.getByRole("button", { name: "Love GeoSpoof?" });
+    await invoker.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#reviewModalDismiss").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#reviewDialog")).toBeHidden();
+    await expect(invoker).toBeFocused();
+  });
+
+  test("a click on the backdrop closes it", async ({ context, extension }) => {
+    const page = await openMain(context, extension, "light");
+    await page.locator("#reviewLink").click();
+    await expect(page.locator("#reviewDialog")).toBeVisible();
+    await page.mouse.click(5, 5);
+    await expect(page.locator("#reviewDialog")).toBeHidden();
+  });
+});
+
+test.describe("Favorites menu, keyboard only", () => {
+  test("chips are buttons in list items, and each has a reachable ⋯ menu button", async ({
+    context,
+    extension,
+  }) => {
+    const page = await openMain(context, extension, "light");
+    const tokyo = page
+      .getByRole("listitem")
+      .getByRole("button", { name: "Tokyo, currently active" });
+    const options = page.getByRole("button", { name: "Options for Tokyo" });
+    await tokyo.focus();
+    await page.keyboard.press("Tab");
+    await expect(options).toBeFocused();
+    await expect(options).toHaveAttribute("aria-haspopup", "menu");
+    await expect(options).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Paris", exact: true })).toBeFocused();
+  });
+
+  test("opens into the menu, moves with arrows, and Escape returns to ⋯", async ({
+    context,
+    extension,
+  }) => {
+    const page = await openMain(context, extension, "light");
+    const options = page.getByRole("button", { name: "Options for Tokyo" });
+    await options.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "Options for Tokyo" });
+    await expect(menu).toBeVisible();
+    await expect(options).toHaveAttribute("aria-expanded", "true");
+    const rename = menu.getByRole("menuitem", { name: "Rename" });
+    const remove = menu.getByRole("menuitem", { name: "Delete" });
+    await expect(rename).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(remove).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(rename).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(remove).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(rename).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(options).toBeFocused();
+    await expect(options).toHaveAttribute("aria-expanded", "false");
+    // ArrowUp opens it on the last item.
+    await page.keyboard.press("ArrowUp");
+    await expect(remove).toBeFocused();
+    // Tab closes it and carries on from ⋯ to the next chip.
+    await page.keyboard.press("Tab");
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole("button", { name: "Paris", exact: true })).toBeFocused();
+  });
+
+  test("Rename and Delete work from the keyboard, and focus stays on a chip", async ({
+    context,
+    extension,
+  }) => {
+    const page = await openMain(context, extension, "light");
+    await page.getByRole("button", { name: "Options for Tokyo" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter"); // Rename
+    const input = page.getByRole("textbox", { name: "Rename" });
+    await expect(input).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Home");
+    await page.keyboard.press("Enter");
+    const home = page.getByRole("button", { name: "Home, currently active" });
+    await expect(home).toBeVisible();
+    await expect(home).toBeFocused();
+    // Delete from the menu: focus moves to the chip that takes its place.
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Options for Home" })).toBeFocused();
+    await page.keyboard.press("ArrowUp"); // opens on Delete
+    await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#favoritesChipRow [role='listitem']")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Paris", exact: true })).toBeFocused();
   });
 });

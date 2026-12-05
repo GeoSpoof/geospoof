@@ -84,7 +84,7 @@ export function localizeWebsiteHref(href: string, extLocale: string): string {
   try {
     url = new URL(href);
   } catch {
-    return href; // relative/anchor href (e.g. the "#" review trigger) — leave it
+    return href; // relative or anchor-only href — leave it
   }
 
   if (!isGeospoofHost(url.hostname)) return href;

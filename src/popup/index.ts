@@ -487,46 +487,44 @@ function populateLanguageOptions(): void {
 
 // Onboarding close
 document.getElementById("closeOnboarding")?.addEventListener("click", () => {
-  void closeOnboarding();
+  closeOnboarding();
 });
-
-// "Love GeoSpoof?" review modal — open from the footer link, close via the
-// "Maybe later" button, a tap on the scrim, or the Escape key. The CTA itself
-// is a normal target="_blank" anchor (href set per-platform in init), so
-// clicking it opens the store in a new tab; we just dismiss the modal too.
-function openReviewModal(): void {
-  const overlay = document.getElementById("reviewOverlay");
-  if (overlay) overlay.style.display = "flex";
-}
-
-function closeReviewModal(): void {
-  const overlay = document.getElementById("reviewOverlay");
-  if (overlay) overlay.style.display = "none";
-}
-
-document.getElementById("reviewLink")?.addEventListener("click", (e: Event) => {
-  e.preventDefault();
-  openReviewModal();
+// "Love GeoSpoof?" review prompt. It opens only when the user presses the
+// footer button of that name, and asks nothing before it: no rating, no
+// "are you enjoying it" step, and the same two choices for everyone. It's a
+// native <dialog> opened with showModal(), so the browser handles focus
+// containment, Escape and returning focus to the footer button. The CTA is a
+// normal target="_blank" anchor (href set per-platform in init), so clicking
+// it opens the store in a new tab; we close the dialog too.
+const reviewDialog = document.getElementById("reviewDialog") as HTMLDialogElement | null;
+document.getElementById("reviewLink")?.addEventListener("click", () => {
+  if (reviewDialog && !reviewDialog.open) reviewDialog.showModal();
 });
-
 document.getElementById("reviewModalDismiss")?.addEventListener("click", () => {
-  closeReviewModal();
+  reviewDialog?.close();
 });
-
 document.getElementById("reviewCtaLink")?.addEventListener("click", () => {
-  closeReviewModal();
+  reviewDialog?.close();
 });
-
-// Dismiss when tapping the scrim (but not the modal content itself).
-document.getElementById("reviewOverlay")?.addEventListener("click", (e: Event) => {
-  if (e.target === e.currentTarget) closeReviewModal();
-});
-
-// Escape closes the review modal.
-document.addEventListener("keydown", (e: KeyboardEvent) => {
-  if (e.key === "Escape") closeReviewModal();
-});
-
+// A click on the backdrop closes it, as the old scrim did. closedby="any" does
+// that natively; Safari and Firefox before 141 don't have closedby, so test the
+// pointer position there (modern-web-guidance `dialog`: the <dialog> is also the
+// target for clicks on its own padding, so a target check isn't enough). The
+// press and the release must both be outside, so a drag that ends on the
+// backdrop doesn't dismiss it.
+if (reviewDialog && !("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e: PointerEvent): boolean => {
+    const r = reviewDialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  reviewDialog.addEventListener("pointerdown", (e) => {
+    pressedOutside = outside(e);
+  });
+  reviewDialog.addEventListener("pointerup", (e) => {
+    if (pressedOutside && outside(e)) reviewDialog.close();
+  });
+}
 // VPN Sync info tooltip — tap to toggle on mobile, click on desktop
 document.getElementById("vpnSyncInfo")?.addEventListener("click", (e: Event) => {
   e.preventDefault();
