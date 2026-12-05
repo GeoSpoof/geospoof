@@ -124,8 +124,12 @@ describe("Settings view + header gear trigger", () => {
     // white on --brand is 2.78:1 (fails the 3:1 minimum); white on --brand-strong
     // is 5.13:1, the fill every white-on-green control uses. Pin the passing token
     // so a well-meaning "use the brand colour" tidy-up can't reintroduce the failure.
-    const i = css.indexOf(".header-gear[aria-current] {");
-    const rule = css.slice(i, css.indexOf("}", i));
+    // Strip comments first: an unclosed comment above the rule once swallowed it
+    // while a raw-text search still found it.
+    const live = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const i = live.indexOf(".header-gear[aria-current] {");
+    expect(i).toBeGreaterThanOrEqual(0);
+    const rule = live.slice(i, live.indexOf("}", i));
     expect(rule).toContain("var(--brand-strong)");
     expect(rule).not.toMatch(/background:\s*var\(--brand\)/);
   });

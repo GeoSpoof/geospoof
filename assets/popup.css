@@ -360,7 +360,7 @@ input {
 
    Uses --brand-strong for the fill, like every other fill under white: white
    on it is 5.13:1 (white on --brand is 2.78:1, below the 3:1 WCAG 1.4.11
-   minimum for non-text contrast).
+   minimum for non-text contrast). */
 .header-gear[aria-current] {
   color: var(--text-on-brand);
   background: var(--brand-strong);
