@@ -7,10 +7,25 @@
    ────────────────────────────────────────────────────────────────────── */
 
 :root {
-  /* Brand & accent (theme-invariant) */
+  /* Brand. --brand is the logo green. It is too light for text or for a fill
+     under white text in light mode (2.55:1 as text on --bg, white on it
+     2.78:1), so components use the role tokens below, never --brand itself.
+     --brand-strong (#2e7d32) is the WCAG AA green: white on it is 5.13:1 and it
+     is 4.70:1 as text on --bg. It fills everything under white text in both
+     themes, and the toggle-on track; light mode also uses it for brand text and
+     focus rings. Dark mode keeps --brand for text and rings (5.10:1 on --bg).
+     The iOS app keeps #4caf50 by default and switches only under Increase
+     Contrast; the two differing is accepted for now (docs/MAINTENANCE.md,
+     "Popup accessibility"). */
   --brand: #4caf50;
   --brand-hover: #45a049;
-  --accent: #f5a623; /* favorite star */
+  --brand-strong: #2e7d32;
+  --brand-strong-hover: #1b5e20; /* darker on hover: white on it is 7.87:1 */
+  --brand-text: var(--brand-strong);
+  --brand-text-hover: #1b5e20;
+  --focus-ring: var(--brand-strong);
+  /* Favorite star: 4.24:1 on --surface. Dark mode keeps #f5a623. */
+  --accent: #b26a00;
 
   /* Neutral secondary button (medium emphasis) — grey, so brand green stays
      reserved for the single primary action. Theme-variant (dark overrides
@@ -29,18 +44,21 @@
   /* Text */
   --text: #333;
   --text-muted: #666;
-  --text-subtle: #999;
+  /* Footer links, ⓘ and ✕: #999 was 2.61:1 on --bg; #666 is 5.27:1. */
+  --text-subtle: #666;
   --text-faint: #aaa;
   --text-strong: #2c3e50; /* h1, h2, h3 brand-styled headings */
   --text-on-brand: #ffffff;
 
   /* Borders */
   --border: #e0e0e0;
-  --border-input: #ddd;
+  /* Text-field edges and the toggle-off track need 3:1 (WCAG 1.4.11):
+     #8a8a8a is 3.17:1 on --bg and 3.45:1 on --surface. */
+  --border-input: #8a8a8a;
   --border-subtle: #f0f0f0;
 
   /* Form controls */
-  --toggle-off: #ccc;
+  --toggle-off: #8a8a8a;
 
   /* Status — danger (red) */
   --danger: #d32f2f;
@@ -96,9 +114,16 @@
        --surface, 6.58:1 on --bg, 5.22:1 on chips and hover fills (#3b3a41). */
     --text-muted: #b0b0b9;
     --text-strong: #fbfbfe;
+    --text-subtle: #999;
+    --brand-text: var(--brand);
+    --brand-text-hover: var(--brand-hover);
+    --focus-ring: var(--brand);
+    --accent: #f5a623;
+    --toggle-off: #ccc;
 
     --border: #393941;
-    --border-input: #393941;
+    /* 3.09:1 on --surface, the 3:1 a text-field edge needs. */
+    --border-input: #6e6d78;
     --border-subtle: #393941;
 
     --danger: #ef5350;
@@ -130,8 +155,14 @@ body.theme-light {
   --text: #333;
   --text-muted: #666;
   --text-strong: #2c3e50;
+  --text-subtle: #666;
+  --brand-text: var(--brand-strong);
+  --brand-text-hover: #1b5e20;
+  --focus-ring: var(--brand-strong);
+  --accent: #b26a00;
+  --toggle-off: #8a8a8a;
   --border: #e0e0e0;
-  --border-input: #ddd;
+  --border-input: #8a8a8a;
   --border-subtle: #f0f0f0;
   --danger: #d32f2f;
   /* Danger as 12 px text (error captions): 4.57:1 on --bg. */
@@ -159,8 +190,14 @@ body.theme-dark {
   --text: #fbfbfe;
   --text-muted: #b0b0b9;
   --text-strong: #fbfbfe;
+  --text-subtle: #999;
+  --brand-text: var(--brand);
+  --brand-text-hover: var(--brand-hover);
+  --focus-ring: var(--brand);
+  --accent: #f5a623;
+  --toggle-off: #ccc;
   --border: #393941;
-  --border-input: #393941;
+  --border-input: #6e6d78;
   --border-subtle: #393941;
   --danger: #ef5350;
   --danger-text: #f28b82;
@@ -172,6 +209,17 @@ body.theme-dark {
   --info-bg: #0b3b5f;
   --info-text: #7fa5cf;
   --info-border: #0b3b5f;
+}
+
+/* Windows Contrast Themes (forced colors): focus rings take the system's
+   Highlight. After the theme blocks so it wins over all of them. */
+@media (forced-colors: active) {
+  :root,
+  body,
+  body.theme-light,
+  body.theme-dark {
+    --focus-ring: Highlight;
+  }
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -300,7 +348,7 @@ input {
 }
 
 .header-gear:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -310,20 +358,19 @@ input {
    Same `aria-current` mechanism as .nav-tab, so all four triggers share one
    source of state.
 
-   Uses --brand-hover (#45a049) rather than --brand (#4caf50) for the fill: white
-   on --brand measures 2.78:1, below the 3:1 WCAG 1.4.11 minimum for non-text
-   contrast, while --brand-hover reaches 3.29:1 and passes. Visually it's the same
-   green one shade down, and it's an existing token, so this costs nothing. */
+   Uses --brand-strong for the fill, like every other fill under white: white
+   on it is 5.13:1 (white on --brand is 2.78:1, below the 3:1 WCAG 1.4.11
+   minimum for non-text contrast).
 .header-gear[aria-current] {
   color: var(--text-on-brand);
-  background: var(--brand-hover);
+  background: var(--brand-strong);
 }
 
 /* Already current, so hover doesn't need to signal anything further — holding the
    colour avoids a pointless flicker and keeps the contrast ratio above. */
 .header-gear[aria-current]:hover {
   color: var(--text-on-brand);
-  background: var(--brand-hover);
+  background: var(--brand-strong);
 }
 
 .status-badge {
@@ -336,7 +383,7 @@ input {
 }
 
 .status-badge.enabled {
-  background: var(--brand);
+  background: var(--brand-strong);
   color: var(--text-on-brand);
 }
 
@@ -388,7 +435,7 @@ input {
    ring, which is easy to lose against the surface colours in dark theme. Scoped
    to :focus-visible so it doesn't fire on mouse clicks. */
 .nav-tab:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -407,8 +454,8 @@ input {
    class so one attribute carries both the visual state and the accessible state —
    they can't drift out of sync, and there's nothing extra for JS to remember. */
 .nav-tab[aria-current] {
-  color: var(--brand);
-  border-bottom-color: var(--brand);
+  color: var(--brand-text);
+  border-bottom-color: var(--brand-text);
 }
 
 /* Tab Content */
@@ -510,11 +557,37 @@ input {
 }
 
 input[type="checkbox"]:checked + .toggle-slider {
-  background-color: var(--brand);
+  background-color: var(--brand-strong);
 }
 
 input[type="checkbox"]:checked + .toggle-slider:before {
   transform: translateX(20px);
+}
+
+/* Forced colors replace the track's and knob's backgrounds with Canvas, which
+   would erase the on/off state. Draw them in system colours instead: an
+   outlined track with a CanvasText knob when off, a Highlight track when on. */
+@media (forced-colors: active) {
+  .toggle-slider {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .toggle-slider:before {
+    left: 2px;
+    bottom: 2px;
+    background-color: CanvasText;
+  }
+
+  input[type="checkbox"]:checked + .toggle-slider {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+
+  input[type="checkbox"]:checked + .toggle-slider:before {
+    background-color: HighlightText;
+  }
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -530,7 +603,7 @@ input[type="checkbox"]:checked + .toggle-slider:before {
 .section-heading {
   font-size: 12px;
   font-weight: 600;
-  color: var(--brand);
+  color: var(--brand-text);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin-bottom: 8px;
@@ -696,13 +769,13 @@ h3.section-heading {
 }
 
 .tab-button:hover {
-  border-color: var(--brand);
-  color: var(--brand);
+  border-color: var(--brand-text);
+  color: var(--brand-text);
 }
 
 .tab-button.active {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-strong);
+  border-color: var(--brand-strong);
   color: var(--text-on-brand);
 }
 
@@ -725,7 +798,7 @@ h3.section-heading {
 
 #locationSearch:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--focus-ring);
 }
 
 .search-results {
@@ -777,7 +850,7 @@ h3.section-heading {
 .loading {
   padding: 10px;
   text-align: center;
-  color: var(--brand);
+  color: var(--brand-text);
   font-style: italic;
   display: flex;
   align-items: center;
@@ -789,7 +862,7 @@ h3.section-heading {
   width: 16px;
   height: 16px;
   border: 2px solid var(--border);
-  border-top-color: var(--brand);
+  border-top-color: var(--brand-text);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -824,7 +897,7 @@ h3.section-heading {
 
 .manual-coords input:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--focus-ring);
 }
 
 .coords-paste-hint {
@@ -841,7 +914,7 @@ h3.section-heading {
 .manual-coords button {
   width: 100%;
   padding: 10px;
-  background: var(--brand);
+  background: var(--brand-strong);
   color: var(--text-on-brand);
   border: none;
   border-radius: 4px;
@@ -852,7 +925,7 @@ h3.section-heading {
 }
 
 .manual-coords button:hover {
-  background: var(--brand-hover);
+  background: var(--brand-strong-hover);
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -916,13 +989,13 @@ h3.section-heading {
   font-weight: 500;
   cursor: pointer;
   transition: background 0.3s;
-  background: var(--brand);
+  background: var(--brand-strong);
   color: var(--text-on-brand);
 }
 
 .vpn-sync-btn:hover,
 .vpn-resync-btn:hover {
-  background: var(--brand-hover);
+  background: var(--brand-strong-hover);
 }
 
 .vpn-sync-btn:disabled,
@@ -994,13 +1067,13 @@ h3.section-heading {
 }
 
 .test-link {
-  color: var(--brand);
+  color: var(--brand-text);
   text-decoration: none;
   transition: color 0.2s;
 }
 
 .test-link:hover {
-  color: var(--brand-hover);
+  color: var(--brand-text-hover);
   text-decoration: underline;
 }
 
@@ -1022,7 +1095,7 @@ h3.section-heading {
 }
 
 .help-link:hover {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 /* Ecosystem cross-link: same typography as the support links, but its own
@@ -1076,7 +1149,7 @@ h3.section-heading {
 }
 
 .coffee-link:hover {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -1129,7 +1202,7 @@ h3.section-heading {
 }
 
 .step-number {
-  background: var(--brand);
+  background: var(--brand-strong);
   color: var(--text-on-brand);
   width: 28px;
   height: 28px;
@@ -1157,7 +1230,7 @@ h3.section-heading {
 .onboarding-button {
   width: 100%;
   padding: 12px;
-  background: var(--brand);
+  background: var(--brand-strong);
   color: var(--text-on-brand);
   border: none;
   border-radius: 8px;
@@ -1168,7 +1241,7 @@ h3.section-heading {
 }
 
 .onboarding-button:hover {
-  background: var(--brand-hover);
+  background: var(--brand-strong-hover);
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -1333,7 +1406,7 @@ h3.section-heading {
 }
 
 .detail-status.active {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 /* Small caption under a section (fallback timezone note, WebRTC warning). */
@@ -1524,7 +1597,7 @@ h3.section-heading {
 }
 /* The card clips its children, so the ring is drawn inside the row. */
 .value-row:has(> select:focus-visible) {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 .row-lock {
@@ -1550,7 +1623,7 @@ h3.section-heading {
   outline: none;
 }
 .value-row[role="button"]:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -1587,14 +1660,14 @@ h3.section-heading {
   flex: none;
   width: 14px;
   height: 14px;
-  color: var(--brand-hover);
+  color: var(--brand-text);
   visibility: hidden;
 }
 .check-row:has(> input:checked) .check-row-mark {
   visibility: visible;
 }
 .check-row:has(> input:focus-visible) {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -1659,8 +1732,8 @@ h3.section-heading {
 }
 .settings-field input:focus {
   outline: none;
-  border-color: var(--brand);
-  box-shadow: 0 0 0 1px var(--brand);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
 }
 /* An invalid custom value: the field is outlined and its hint becomes the
    card's caption until the value is valid. */
@@ -1684,7 +1757,7 @@ h3.section-heading {
   background: var(--btn-secondary-hover);
 }
 .settings-field button:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -1731,7 +1804,7 @@ h3.section-heading {
   cursor: pointer;
 }
 #debuggerBannerHelpClose:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -1824,7 +1897,7 @@ h3.section-heading {
 }
 
 .star-favorite-btn:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -1931,17 +2004,17 @@ h3.section-heading {
 
 .favorite-chip:hover,
 .favorite-chip:focus-within {
-  border-color: var(--brand);
+  border-color: var(--focus-ring);
 }
 
 .favorite-chip:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 .favorite-chip.active {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-strong);
+  border-color: var(--brand-strong);
   color: var(--text-on-brand);
 }
 
@@ -2161,13 +2234,13 @@ h3.section-heading {
 }
 
 .scope-mode-btn:hover {
-  border-color: var(--brand);
-  color: var(--brand);
+  border-color: var(--brand-text);
+  color: var(--brand-text);
 }
 
 .scope-mode-btn.active {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-strong);
+  border-color: var(--brand-strong);
   color: var(--text-on-brand);
 }
 
@@ -2184,7 +2257,7 @@ h3.section-heading {
    as unavailable and explains why. */
 .pro-lock-note {
   font-size: 13px;
-  color: var(--brand);
+  color: var(--brand-text);
   margin-bottom: 12px;
   line-height: 1.4;
 }
@@ -2239,14 +2312,14 @@ h3.section-heading {
 
 .scope-add-row input:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--focus-ring);
 }
 
 .scope-add-row button {
   flex-shrink: 0;
   height: 36px;
   padding: 0 14px;
-  background: var(--brand);
+  background: var(--brand-strong);
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--text-on-brand);
@@ -2257,7 +2330,7 @@ h3.section-heading {
 }
 
 .scope-add-row button:hover {
-  background: var(--brand-hover);
+  background: var(--brand-strong-hover);
 }
 
 /* The field's Add is secondary (K1); the green action adds this site. */
@@ -2372,7 +2445,7 @@ h3.section-heading {
   margin-top: 6px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--brand);
+  color: var(--brand-text);
   text-decoration: none;
 }
 
@@ -2478,7 +2551,7 @@ h3.section-heading {
 .scope-add-row input:focus-visible,
 .scope-add-row button:focus-visible,
 .scope-site-remove:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -2502,7 +2575,7 @@ h3.section-heading {
   padding: 0;
   background: none;
   border: none;
-  color: var(--brand);
+  color: var(--brand-text);
   font: inherit;
   font-size: 14px;
   font-weight: 500;
@@ -2515,7 +2588,7 @@ h3.section-heading {
 }
 
 .back-row:hover {
-  color: var(--brand-hover);
+  color: var(--brand-text-hover);
 }
 
 /* Takes focus from script when its screen opens, to be read out. */
@@ -2591,7 +2664,7 @@ h3.section-heading {
   height: 36px;
   margin-bottom: 8px;
   padding: 0 14px;
-  background: var(--brand);
+  background: var(--brand-strong);
   border: none;
   border-radius: 8px;
   color: var(--text-on-brand);
@@ -2610,7 +2683,7 @@ h3.section-heading {
 }
 
 .primary-add:hover:not(:disabled) {
-  background: var(--brand-hover);
+  background: var(--brand-strong-hover);
 }
 
 .primary-add:disabled {
@@ -2894,19 +2967,19 @@ h3.section-heading {
 }
 
 .site-card-btn:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 .back-row:focus-visible,
 .primary-add:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 /* Inset, so the card's and the list's clipping doesn't cut it off. */
 .site-row:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -3263,7 +3336,7 @@ h3.section-heading {
   flex: 1;
   height: 36px;
   padding: 0 12px;
-  background: var(--brand);
+  background: var(--brand-strong);
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--text-on-brand);
@@ -3273,7 +3346,7 @@ h3.section-heading {
 }
 
 .site-location-save:hover:not(:disabled) {
-  background: var(--brand-hover);
+  background: var(--brand-strong-hover);
 }
 
 .site-location-link:focus-visible,
@@ -3282,13 +3355,13 @@ h3.section-heading {
 .site-location-cancel:focus-visible,
 .site-location-remove:focus-visible,
 .site-location-editor input:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 /* Inside the clipped favorites box, so the ring is drawn inside the row. */
 .favorite-suggestion:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -3390,7 +3463,7 @@ h3.section-heading {
 /* The active option: a tinted row plus an edge bar, so it isn't colour alone. */
 .entry-option.active {
   background: var(--surface-hover);
-  border-left-color: var(--brand);
+  border-left-color: var(--brand-text);
 }
 
 /* A suggestion (K1): a title over a muted line saying what it covers. */
@@ -3605,7 +3678,7 @@ h3.section-heading {
 
 .entry-chip-remove:focus-visible,
 .entry-add-button:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

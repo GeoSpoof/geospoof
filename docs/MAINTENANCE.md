@@ -81,6 +81,14 @@ It leaves the Chromium build in `dist/`, which `npm run lint:ext` (part of `vali
 - **CI.** The `E2E (Chromium)` job in `ci.yml` runs it on `ubuntu-24.04` and uploads the HTML report and traces as the `playwright-report` artifact. To read a failure locally, `npx playwright show-trace test-results/<test>/trace.zip`.
 - **Firefox isn't covered.** Playwright can't load Firefox extensions. The route would be `web-ext run` or Selenium with geckodriver, which can install a temporary add-on; that hasn't been built.
 
+### Popup accessibility
+
+The popup (`assets/popup.html`, `assets/popup.css`, `src/popup/`) targets WCAG 2.2 AA on Chrome and Firefox, and Apple's Sufficient Contrast label for the app's Safari extension.
+
+- **Colours are tokens, and the contrast is tested.** `tests/unit/popup/theme-tokens.test.ts` computes the WCAG ratio of each role token on the surfaces it sits on, in light and dark: brand text and secondary text 4.5:1, white on brand fills 4.5:1, focus rings, field edges, the toggle track and the favorite star 3:1. A new colour goes in the token blocks with its ratio in a comment, and the test gains a line for it.
+- **Two greens.** `--brand` (`#4caf50`) is the logo green. Components never use it directly (the test fails if they do). `--brand-strong` (`#2e7d32`) fills everything under white text in both themes and is the light theme's text and focus-ring green; dark mode keeps `#4caf50` for text and rings, where it measures 5.10:1. The iOS app made a different call: it keeps `#4CAF50` by default and switches to `#1B5E20` only under Increase Contrast (`geospoof-ios` #145), which Apple's criteria accept. The extension can't do that, because WCAG has no Increase Contrast exception and Chrome and Firefox users get the defaults. The two greens differing is accepted for now (decided 2026-12-04).
+- **Forced colors.** `@media (forced-colors: active)` sets `--focus-ring` to `Highlight` and draws the toggles in system colours, since a toggle's state otherwise lives only in its background.
+
 **Pre-commit:** husky + lint-staged run ESLint and Prettier on staged files. Commits must be signed (see [REPO_SECURITY](REPO_SECURITY.md#commit-signing)).
 
 **Docs are part of the change.** When behavior changes, update the relevant `/docs` page in the same PR.

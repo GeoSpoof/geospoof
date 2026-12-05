@@ -118,12 +118,12 @@ describe("Settings view + header gear trigger", () => {
   });
 
   test("the gear's current-state fill meets non-text contrast (WCAG 1.4.11)", () => {
-    // white on --brand is 2.78:1 (fails the 3:1 minimum); white on --brand-hover
-    // is 3.29:1 (passes). Pin the passing token so a well-meaning "use the brand
-    // colour" tidy-up can't silently reintroduce the failure.
+    // white on --brand is 2.78:1 (fails the 3:1 minimum); white on --brand-strong
+    // is 5.13:1, the fill every white-on-green control uses. Pin the passing token
+    // so a well-meaning "use the brand colour" tidy-up can't reintroduce the failure.
     const i = css.indexOf(".header-gear[aria-current] {");
     const rule = css.slice(i, css.indexOf("}", i));
-    expect(rule).toContain("var(--brand-hover)");
+    expect(rule).toContain("var(--brand-strong)");
     expect(rule).not.toMatch(/background:\s*var\(--brand\)/);
   });
 
