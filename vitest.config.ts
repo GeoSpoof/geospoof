@@ -37,11 +37,11 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": resolve(__dirname, "./src"),
-      "@/background": resolve(__dirname, "./src/background"),
-      "@/content": resolve(__dirname, "./src/content"),
-      "@/popup": resolve(__dirname, "./src/popup"),
-      "@/shared": resolve(__dirname, "./src/shared"),
+      "@": resolve(import.meta.dirname, "./src"),
+      "@/background": resolve(import.meta.dirname, "./src/background"),
+      "@/content": resolve(import.meta.dirname, "./src/content"),
+      "@/popup": resolve(import.meta.dirname, "./src/popup"),
+      "@/shared": resolve(import.meta.dirname, "./src/shared"),
     },
   },
 });

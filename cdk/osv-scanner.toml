@@ -3,13 +3,14 @@
 # doesn't cover this directory. Same rules: every entry needs a reason and an
 # expiry, and the advisory reappears for re-review when ignoreUntil passes.
 [[IgnoredVulns]]
-id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2027-02-01
-reason = """minimatch globparts amplification (DoS). Synth and lint tooling \
-only: aws-cdk-lib's bundled copy, eslint and typescript-eslint. The vulnerable \
-firstPhasePreProcess() runs only at optimizationLevel >= 2 (default 1), and \
-nothing here sets it. Patterns come from repo config, not users. Fixed only in \
-minimatch 11 (breaking API), which no parent has adopted; aws-cdk-lib bundles \
-its copy, so overrides can't reach it. Also dismissed as not_used in \
-Dependabot. Re-check on expiry: drop this entry once aws-cdk-lib, eslint and \
-typescript-eslint move to minimatch 11."""
+id = "GHSA-3924-r96c-gp9w"
+ignoreUntil = 2027-01-15
+reason = """minimatch matcher-cache poisoning through a __proto__ key in the \
+options object (low). Synth and lint tooling only: aws-cdk-lib's bundled copy \
+(11.0.9 in 2.278.0), eslint and typescript-eslint; nothing here ships to a \
+customer or runs in the relay Lambda. It needs options built from untrusted \
+JSON, and every caller passes literal options or none (aws-cdk-lib: \
+core/lib/fs/ignore.js, core/lib/stack.js, core/lib/mixins/selectors.js). \
+aws-cdk-lib bundles its copy, so overrides can't reach it. Reviewed \
+2026-12-05; also dismissed as not_used in Dependabot. Re-check on expiry: \
+drop this entry once aws-cdk-lib bundles minimatch >= 11.0.10."""
