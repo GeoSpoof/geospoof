@@ -425,35 +425,74 @@ describe("Settings screen keys are present in every locale", () => {
 });
 
 describe("Randomize location keys are present in every locale", () => {
+  const STOPS = ["100m", "200m", "500m", "1km", "2km", "5km", "10km"];
+  const DISTANCE_KEYS = STOPS.flatMap((stop) => [
+    `randomize_value_${stop}`,
+    `randomize_value_${stop}_imperial`,
+  ]);
   const KEYS = [
     "randomize_title",
     "randomize_headingDistance",
     "randomize_headingNewPoint",
     "randomize_distance_exact",
-    "randomize_distance_street",
-    "randomize_distance_neighborhood",
-    "randomize_distance_city",
+    "randomize_distance_within",
     "randomize_value_off",
-    "randomize_value_street",
-    "randomize_value_neighborhood",
-    "randomize_value_city",
+    ...DISTANCE_KEYS,
     "randomize_value_session",
     "randomize_value_hour",
     "randomize_value_day",
     "randomize_caption",
   ];
-
+  // The three fixed options became the seven distances (2026-12-05).
+  const RETIRED = [
+    "randomize_distance_street",
+    "randomize_distance_neighborhood",
+    "randomize_distance_city",
+    "randomize_value_street",
+    "randomize_value_neighborhood",
+    "randomize_value_city",
+  ];
+  /** Each locale's short symbols for metres, kilometres, feet and miles (CLDR). */
+  const SYMBOLS: Record<string, [string, string, string, string]> = {
+    en: ["m", "km", "ft", "mi"],
+    de: ["m", "km", "ft", "mi"],
+    es: ["m", "km", "ft", "mi"],
+    fr: ["m", "km", "pi", "mi"],
+    id: ["m", "km", "ft", "mi"],
+    ja: ["m", "km", "ft", "mi"],
+    nl: ["m", "km", "ft", "mi"],
+    pt_BR: ["m", "km", "ft", "mi"],
+    ru: ["м", "км", "фт", "ми"],
+    sv: ["m", "km", "fot", "mi"],
+    vi: ["m", "km", "ft", "dặm"],
+    zh_CN: ["米", "公里", "英尺", "英里"],
+    zh_TW: ["公尺", "公里", "英尺", "英里"],
+  };
   describe.each(listLocales())("%s", (locale) => {
     const file = loadLocale(locale);
     test.each(KEYS)("has a non-empty %s", (key) => {
       expect(typeof file[key]?.message).toBe("string");
       expect(file[key].message.trim().length).toBeGreaterThan(0);
     });
-    test("each Distance option names the distance the row shows", () => {
-      for (const option of ["street", "neighborhood", "city"]) {
-        expect(file[`randomize_distance_${option}`].message).toContain(
-          file[`randomize_value_${option}`].message
-        );
+    test("has none of the retired keys", () => {
+      expect(RETIRED.filter((key) => key in file)).toEqual([]);
+    });
+    test("the Distance option is a template with one $DISTANCE$ filled by $1", () => {
+      const entry = file.randomize_distance_within;
+      expect(entry.message).toContain("$DISTANCE$");
+      expect(entry.message.match(/\$[A-Za-z0-9_]+\$/g)).toEqual(["$DISTANCE$"]);
+      expect(entry.placeholders?.distance?.content).toBe("$1");
+    });
+    test("each distance is a number, a space and the locale's unit symbol", () => {
+      const symbols = SYMBOLS[locale];
+      expect(symbols).toBeDefined();
+      const [m, km, ft, mi] = symbols;
+      for (const stop of STOPS) {
+        const metricUnit = stop.endsWith("km") ? km : m;
+        expect(file[`randomize_value_${stop}`].message).toMatch(new RegExp(`^\\d+ ${metricUnit}$`));
+        const imperial = file[`randomize_value_${stop}_imperial`].message;
+        const imperialUnit = stop === "100m" || stop === "200m" ? ft : mi;
+        expect(imperial).toMatch(new RegExp(`^\\d+([.,]\\d)? ${imperialUnit}$`));
       }
     });
     test("Off (exact) starts with the row's Off", () => {

@@ -3,24 +3,28 @@
  * and its Settings row, screen, Distance list and "Pick a new point" picker,
  * exercised in jsdom against the real `#settingsView` markup from
  * assets/popup.html.
- * Feature: location-precision (Task 8.3) and its cadence (GeoSpoof/geospoof#1).
+ * Feature: location-precision (Task 8.3), its cadence (GeoSpoof/geospoof#1) and
+ * the finer distances (2026-12-05).
  */
 
 import { describe, test, expect, beforeEach, type Mock } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   __resetPrecisionForTest,
+  __setDistanceUnitsForTest,
   cadenceUiState,
   initPrecisionCadenceControl,
   initPrecisionControl,
   optionToLocationPrecision,
   locationPrecisionToOption,
+  randomizeSpokenSummary,
   randomizeSummary,
   resetRandomizeScreen,
   restorePrecisionCadenceControl,
   restorePrecisionControl,
   type PrecisionOption,
 } from "@/popup/precision";
+import { RANDOMIZE_DISTANCES_M } from "@/shared/precision/distances";
 import type { LocationPrecision } from "@/shared/types/settings";
 
 describe("optionToLocationPrecision", () => {
@@ -28,19 +32,13 @@ describe("optionToLocationPrecision", () => {
     expect(optionToLocationPrecision("exact")).toEqual({ mode: "exact" });
   });
 
-  test("approximate options map to their preset radii", () => {
-    expect(optionToLocationPrecision("street")).toEqual({
-      mode: "approximate",
-      radiusMeters: 500,
-    });
-    expect(optionToLocationPrecision("neighborhood")).toEqual({
-      mode: "approximate",
-      radiusMeters: 2000,
-    });
-    expect(optionToLocationPrecision("city")).toEqual({
-      mode: "approximate",
-      radiusMeters: 10000,
-    });
+  test("each distance maps to its radius in metres", () => {
+    for (const meters of RANDOMIZE_DISTANCES_M) {
+      expect(optionToLocationPrecision(meters)).toEqual({
+        mode: "approximate",
+        radiusMeters: meters,
+      });
+    }
   });
 });
 
@@ -51,26 +49,23 @@ describe("locationPrecisionToOption", () => {
     expect(locationPrecisionToOption(null)).toBe("exact");
   });
 
-  test("exact preset radii map back to their option", () => {
-    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 500 })).toBe("street");
-    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 2000 })).toBe(
-      "neighborhood"
-    );
-    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 10000 })).toBe("city");
+  test("the old presets (500, 2000, 10000) are still stops", () => {
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 500 })).toBe(500);
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 2000 })).toBe(2000);
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 10000 })).toBe(10000);
   });
 
-  test("off-preset radii snap to the nearest option", () => {
-    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 700 })).toBe("street");
-    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 1500 })).toBe(
-      "neighborhood"
-    );
-    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 8000 })).toBe("city");
+  test("off-stop radii snap to the nearest stop", () => {
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 150 })).toBe(100);
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 700 })).toBe(500);
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 1500 })).toBe(1000);
+    expect(locationPrecisionToOption({ mode: "approximate", radiusMeters: 8000 })).toBe(10000);
   });
 });
 
 describe("round-trip", () => {
   test("every option survives option → setting → option", () => {
-    const options: PrecisionOption[] = ["exact", "street", "neighborhood", "city"];
+    const options: PrecisionOption[] = ["exact", ...RANDOMIZE_DISTANCES_M];
     for (const option of options) {
       const setting: LocationPrecision = optionToLocationPrecision(option);
       expect(locationPrecisionToOption(setting)).toBe(option);
@@ -80,24 +75,36 @@ describe("round-trip", () => {
 
 describe("randomizeSummary", () => {
   test("Off for Exact, whatever the cadence", () => {
-    expect(randomizeSummary("exact", "never")).toBe("Off");
-    expect(randomizeSummary("exact", "hour")).toBe("Off");
+    expect(randomizeSummary("exact", "never", false, "metric")).toBe("Off");
+    expect(randomizeSummary("exact", "hour", false, "imperial")).toBe("Off");
   });
 
   test("the distance alone under Never", () => {
-    expect(randomizeSummary("street", "never")).toBe("0.5 km");
-    expect(randomizeSummary("neighborhood", "never")).toBe("2 km");
-    expect(randomizeSummary("city", "never")).toBe("10 km");
+    expect(randomizeSummary(100, "never", false, "metric")).toBe("100 m");
+    expect(randomizeSummary(500, "never", false, "metric")).toBe("500 m");
+    expect(randomizeSummary(2000, "never", false, "metric")).toBe("2 km");
+    expect(randomizeSummary(10000, "never", false, "metric")).toBe("10 km");
   });
 
   test("the distance and the cadence otherwise", () => {
-    expect(randomizeSummary("neighborhood", "hour")).toBe("2 km · Hourly");
-    expect(randomizeSummary("street", "session")).toBe("0.5 km · Each session");
-    expect(randomizeSummary("city", "day")).toBe("10 km · Daily");
+    expect(randomizeSummary(2000, "hour", false, "metric")).toBe("2 km · Hourly");
+    expect(randomizeSummary(200, "session", false, "metric")).toBe("200 m · Each session");
+    expect(randomizeSummary(5000, "day", false, "metric")).toBe("5 km · Daily");
+  });
+
+  test("feet and miles in imperial units", () => {
+    expect(randomizeSummary(100, "day", false, "imperial")).toBe("330 ft · Daily");
+    expect(randomizeSummary(1000, "never", false, "imperial")).toBe("0.6 mi");
   });
 
   test("Off under the Pro lock", () => {
-    expect(randomizeSummary("neighborhood", "hour", true)).toBe("Off");
+    expect(randomizeSummary(2000, "hour", true, "metric")).toBe("Off");
+  });
+
+  test("the spoken form writes the unit out", () => {
+    expect(randomizeSpokenSummary(100, "day", false, "imperial")).toBe("330 feet, Daily");
+    expect(randomizeSpokenSummary(2000, "never", false, "metric")).toBe("2 kilometers");
+    expect(randomizeSpokenSummary("exact", "day", false, "metric")).toBe("Off");
   });
 });
 
@@ -105,7 +112,7 @@ describe("cadenceUiState", () => {
   test("row only for approximate outside the Pro lock", () => {
     expect(cadenceUiState("exact", false)).toEqual({ rowVisible: false });
     expect(cadenceUiState("exact", true)).toEqual({ rowVisible: false });
-    for (const option of ["street", "neighborhood", "city"] as const) {
+    for (const option of RANDOMIZE_DISTANCES_M) {
       expect(cadenceUiState(option, false)).toEqual({ rowVisible: true });
       expect(cadenceUiState(option, true)).toEqual({ rowVisible: false });
     }
@@ -133,6 +140,8 @@ const radios = () =>
   Array.from(document.querySelectorAll<HTMLInputElement>('input[name="randomizeDistance"]'));
 const radio = (value: string) => radios().find((r) => r.value === value)!;
 const checked = () => radios().find((r) => r.checked)?.value;
+const labels = () =>
+  radios().map((r) => r.closest("label")!.textContent.replace(/\s+/g, " ").trim());
 const value = () => byId("randomizeValue").textContent;
 const sendMessage = (): Mock => (browser.runtime as unknown as Record<string, Mock>)["sendMessage"];
 
@@ -155,19 +164,51 @@ beforeEach(() => {
   document.body.innerHTML = SETTINGS_MARKUP;
   byId("settingsView").style.display = "block";
   __resetPrecisionForTest();
+  // The system timezone picks the units; pin them so the tests don't depend on it.
+  __setDistanceUnitsForTest("metric");
   initPrecisionControl();
   initPrecisionCadenceControl();
 });
 
 describe("the Randomize location screen's markup", () => {
-  test("Distance is a labelled radiogroup with the four options in order", () => {
+  test("Distance is a labelled radiogroup with Off and the seven distances in order", () => {
     const group = byId("randomizeDistanceCard");
     expect(group.getAttribute("role")).toBe("radiogroup");
     expect(group.getAttribute("aria-labelledby")).toBe("randomizeHeadingDistance");
-    expect(radios().map((r) => r.value)).toEqual(["exact", "street", "neighborhood", "city"]);
-    expect(
-      radios().map((r) => r.closest("label")!.textContent.replace(/\s+/g, " ").trim())
-    ).toEqual(["Off (exact)", "Within 0.5 km", "Within 2 km", "Within 10 km"]);
+    expect(radios().map((r) => r.value)).toEqual([
+      "exact",
+      "100",
+      "200",
+      "500",
+      "1000",
+      "2000",
+      "5000",
+      "10000",
+    ]);
+    expect(labels()).toEqual([
+      "Off (exact)",
+      "Within 100 m",
+      "Within 200 m",
+      "Within 500 m",
+      "Within 1 km",
+      "Within 2 km",
+      "Within 5 km",
+      "Within 10 km",
+    ]);
+  });
+
+  test("the static fallback text matches what the popup renders", () => {
+    const html = new DOMParser().parseFromString(SETTINGS_MARKUP, "text/html");
+    const fallback = Array.from(
+      html.querySelectorAll<HTMLInputElement>('input[name="randomizeDistance"]')
+    ).map((r) => r.closest("label")!.textContent.replace(/\s+/g, " ").trim());
+    expect(fallback).toEqual(labels());
+  });
+
+  test("each distance radio is named with the unit written out", () => {
+    expect(radio("100").getAttribute("aria-label")).toBe("Within 100 meters");
+    expect(radio("1000").getAttribute("aria-label")).toBe("Within 1 kilometer");
+    expect(radio("exact").hasAttribute("aria-label")).toBe(false);
   });
 
   test("New point holds the labelled Pick a new point picker, options unchanged", () => {
@@ -216,16 +257,23 @@ describe("restoring", () => {
 
   test("an approximate setting checks its distance; the row sums up both", () => {
     restore({ mode: "approximate", radiusMeters: 2000 }, "hour");
-    expect(checked()).toBe("neighborhood");
+    expect(checked()).toBe("2000");
     expect(newPoint().hidden).toBe(false);
     expect(value()).toBe("2 km · Hourly");
-    expect(byId("randomizeRowDesc").textContent).toBe("2 km, Hourly");
+    expect(byId("randomizeRowDesc").textContent).toBe("2 kilometers, Hourly");
   });
 
   test("an unknown stored cadence selects never", () => {
     restore({ mode: "approximate", radiusMeters: 500 }, "page");
     expect(cadence().value).toBe("never");
-    expect(value()).toBe("0.5 km");
+    expect(value()).toBe("500 m");
+  });
+
+  test("a radius that isn't a stop checks the nearest and isn't rewritten", () => {
+    restore({ mode: "approximate", radiusMeters: 700 }, "never");
+    expect(checked()).toBe("500");
+    expect(value()).toBe("500 m");
+    expect(sendMessage()).not.toHaveBeenCalled();
   });
 });
 
@@ -279,9 +327,13 @@ describe("choosing", () => {
     restore({ mode: "exact" }, "never");
     row().click();
     const cases: Array<[string, LocationPrecision, string]> = [
-      ["street", { mode: "approximate", radiusMeters: 500 }, "0.5 km"],
-      ["neighborhood", { mode: "approximate", radiusMeters: 2000 }, "2 km"],
-      ["city", { mode: "approximate", radiusMeters: 10000 }, "10 km"],
+      ["100", { mode: "approximate", radiusMeters: 100 }, "100 m"],
+      ["200", { mode: "approximate", radiusMeters: 200 }, "200 m"],
+      ["500", { mode: "approximate", radiusMeters: 500 }, "500 m"],
+      ["1000", { mode: "approximate", radiusMeters: 1000 }, "1 km"],
+      ["2000", { mode: "approximate", radiusMeters: 2000 }, "2 km"],
+      ["5000", { mode: "approximate", radiusMeters: 5000 }, "5 km"],
+      ["10000", { mode: "approximate", radiusMeters: 10000 }, "10 km"],
       ["exact", { mode: "exact" }, "Off"],
     ];
     for (const [option, precision, shown] of cases) {
@@ -300,7 +352,7 @@ describe("choosing", () => {
       type: "SET_PRECISION_CADENCE",
       payload: { cadence: "day" },
     });
-    expect(value()).toBe("0.5 km · Daily");
+    expect(value()).toBe("500 m · Daily");
     expect(cadence().hasAttribute("aria-describedby")).toBe(false);
   });
 });
@@ -337,5 +389,42 @@ describe("the Pro lock", () => {
     expect(row().classList.contains("is-locked")).toBe(false);
     expect(row().getAttribute("aria-describedby")).toBe("randomizeRowDesc");
     expect(value()).toBe("10 km · Each session");
+  });
+});
+
+describe("imperial units", () => {
+  beforeEach(() => {
+    __setDistanceUnitsForTest("imperial");
+    restore({ mode: "approximate", radiusMeters: 100 }, "day");
+  });
+
+  test("the distances read in feet and miles", () => {
+    expect(labels()).toEqual([
+      "Off (exact)",
+      "Within 330 ft",
+      "Within 660 ft",
+      "Within 0.3 mi",
+      "Within 0.6 mi",
+      "Within 1.2 mi",
+      "Within 3.1 mi",
+      "Within 6.2 mi",
+    ]);
+  });
+
+  test("the row reads in feet, and is spoken with the unit written out", () => {
+    expect(value()).toBe("330 ft · Daily");
+    expect(byId("randomizeRowDesc").textContent).toBe("330 feet, Daily");
+    expect(radio("100").getAttribute("aria-label")).toBe("Within 330 feet");
+    expect(radio("5000").getAttribute("aria-label")).toBe("Within 3.1 miles");
+  });
+
+  test("choosing still sends metres", () => {
+    row().click();
+    pick("200");
+    expect(sendMessage()).toHaveBeenCalledWith({
+      type: "SET_PRECISION",
+      payload: { precision: { mode: "approximate", radiusMeters: 200 } },
+    });
+    expect(value()).toBe("660 ft · Daily");
   });
 });

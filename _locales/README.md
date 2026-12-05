@@ -30,8 +30,8 @@ for first-time users. Review PRs are welcome.
 
 ### Key coverage
 
-Every locale carries every key in `_locales/en/messages.json` (305 keys,
-2026-12-04). Count them with
+Every locale carries every key in `_locales/en/messages.json` (314 keys,
+2026-12-05). Count them with
 `for f in _locales/*/messages.json; do node -e "console.log(process.argv[1], Object.keys(require('./' + process.argv[1])).length)" "$f"; done`.
 An earlier gap of 23 English-only keys (Reported Language, Location Precision)
 has since been filled.
