@@ -17,12 +17,17 @@
  * first `applyI18n()` replaces it with the resolved language, and a language
  * change re-runs it to re-translate live.
  *
+ * It also sets `<html lang>` to the language the text is now in, so screen
+ * readers pick a matching voice (WCAG 3.1.1).
+ *
  * Supported attributes:
  *   data-i18n              — element.textContent
  *   data-i18n-placeholder  — element.placeholder (inputs)
  *   data-i18n-title        — element.title (tooltips)
  *   data-i18n-aria-label   — element.setAttribute("aria-label", …)
  */
+
+import { resolveUiLocale } from "@/shared/i18n/locales";
 
 /** Raw `_locales/<lang>/messages.json` entry shape. */
 interface MessageEntry {
@@ -206,10 +211,21 @@ const ATTRIBUTES: I18nAttribute[] = [
 ];
 
 /**
+ * The BCP 47 tag of the catalog `t()` reads from: the override when one is
+ * active, else the browser UI language as the browser resolves it against the
+ * shipped catalogs (an unshipped language falls back to English, as
+ * `default_locale` does). `pt_BR` becomes `pt-BR`.
+ */
+export function documentLanguage(): string {
+  return resolveUiLocale(activeLocale, browserUiLanguage()).replace(/_/g, "-");
+}
+
+/**
  * Walk `root` and translate every element tagged with a `data-i18n*`
  * attribute. Safe to call multiple times (idempotent).
  */
 export function applyI18n(root: ParentNode = document): void {
+  document.documentElement.lang = documentLanguage();
   for (const attr of ATTRIBUTES) {
     const els = Array.from(root.querySelectorAll<HTMLElement>(`[${attr.dataAttr}]`));
     for (const el of els) {

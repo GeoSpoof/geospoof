@@ -28,18 +28,18 @@ Files marked machine-translated were produced by an LLM and intentionally
 merged without native review because any localization is better than none
 for first-time users. Review PRs are welcome.
 
-### Known gap: 23 English-only keys
+### Key coverage
 
-`_locales/en/messages.json` has 177 keys; every other locale has 154. The
-missing 23 are almost entirely the two newest features — all `advanced_locale*`
-(Reported Language) and all `advanced_precision*` (Location Precision) keys, plus
-`advanced_verbosity_error`, `advanced_verbosity_warn`, `details_section_locale`,
-`tab_settings`, and `tab_settings_ariaLabel`. Those strings currently render in
-English in all 11 other languages.
+Every locale carries every key in `_locales/en/messages.json` (305 keys,
+2026-12-04). Count them with
+`for f in _locales/*/messages.json; do node -e "console.log(process.argv[1], Object.keys(require('./' + process.argv[1])).length)" "$f"; done`.
+An earlier gap of 23 English-only keys (Reported Language, Location Precision)
+has since been filled.
 
 The parity test only _warns_ on missing keys (it fails on extra keys and
-placeholder mismatches), which is why this went unnoticed. Missing keys fall back
-to English at runtime, so the popup is functional but partly untranslated.
+placeholder mismatches), so a new key added to `en` alone goes unnoticed. Add
+it to every locale in the same change. Missing keys fall back to English at
+runtime, so the popup stays functional but partly untranslated.
 
 ## Relationship to the native app
 
@@ -59,9 +59,9 @@ side checks its catalog against `SUPPORTED_UI_LOCALES` from this repo daily, so
 adding or removing a language here will surface there on its own — but a reworded
 term will not. Terminology changes have to be carried across by hand.
 
-For the 23 keys above there is nothing to reuse, so the native app is setting the
-precedent for that vocabulary. Once it has translations, backfill them into this
-directory rather than translating independently.
+Where the native app already translates a string this directory lacks, reuse
+its translation rather than translating independently. The favorites strings
+(`favorites_*`, added 2026-12-04) were taken from the app's catalog that way.
 
 ## Helping translate
 

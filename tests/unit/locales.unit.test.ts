@@ -463,3 +463,44 @@ describe("Randomize location keys are present in every locale", () => {
     });
   });
 });
+
+/**
+ * Favorites and the city-search count (popup accessibility audit V7, V1): screen
+ * readers speak these, so an English-only key would be read in English to a user
+ * of every other language.
+ */
+describe("Favorites and search-count keys are present in every locale", () => {
+  const REQUIRED_KEYS = [
+    "search_resultCount",
+    "favorites_starAriaLabelSave",
+    "favorites_starAriaLabelRemove",
+    "favorites_atCapacity",
+    "favorites_confirmRename",
+    "favorites_rename",
+    "favorites_delete",
+    "favorites_chipActiveAriaLabel",
+    "favorites_optionsAriaLabel",
+  ];
+
+  describe.each(listLocales())("%s", (locale) => {
+    const file = loadLocale(locale);
+    test.each(REQUIRED_KEYS)("has a non-empty %s", (key) => {
+      expect(typeof file[key]?.message).toBe("string");
+      expect(file[key].message.trim().length).toBeGreaterThan(0);
+    });
+  });
+});
+
+describe("every data-i18n key in popup.html exists in the source locale", () => {
+  const html = readFileSync(resolve(__dirname, "../../assets/popup.html"), "utf-8");
+  const keys = [...html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)].map((m) => m[1]);
+  const source = loadLocale(SOURCE_LOCALE);
+
+  test("the page has keys to check", () => {
+    expect(keys.length).toBeGreaterThan(100);
+  });
+
+  test("none is missing (a missing key leaves its English markup in every language)", () => {
+    expect([...new Set(keys)].filter((k) => !(k in source))).toEqual([]);
+  });
+});

@@ -86,11 +86,14 @@ describe("Settings view + header gear trigger", () => {
     expect(viewsTs).toContain('removeAttribute("aria-current")');
     expect(css).toContain(".nav-tab[aria-current]");
     expect(css).toContain(".header-gear[aria-current]");
-    // aria-pressed would be the wrong semantic here; make sure no element
-    // actually carries it. Matched as an attribute rather than a bare word, since
-    // the word legitimately appears in comments explaining the choice.
-    expect(html).not.toMatch(/aria-pressed\s*=/);
-    expect(indexTs).not.toMatch(/"aria-pressed"/);
+    // aria-pressed would be the wrong semantic here; make sure no view trigger
+    // carries it. (The Search City / Enter Coordinates pair on Main is a pair of
+    // toggle buttons and does use aria-pressed; that's not a view trigger.)
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    for (const id of ["mainTab", "filtersTab", "detailsTab", "settingsTab"]) {
+      expect(doc.getElementById(id), id).not.toBeNull();
+      expect(doc.getElementById(id)!.hasAttribute("aria-pressed"), id).toBe(false);
+    }
     expect(viewsTs).not.toMatch(/"aria-pressed"/);
   });
 
@@ -118,12 +121,16 @@ describe("Settings view + header gear trigger", () => {
   });
 
   test("the gear's current-state fill meets non-text contrast (WCAG 1.4.11)", () => {
-    // white on --brand is 2.78:1 (fails the 3:1 minimum); white on --brand-hover
-    // is 3.29:1 (passes). Pin the passing token so a well-meaning "use the brand
-    // colour" tidy-up can't silently reintroduce the failure.
-    const i = css.indexOf(".header-gear[aria-current] {");
-    const rule = css.slice(i, css.indexOf("}", i));
-    expect(rule).toContain("var(--brand-hover)");
+    // white on --brand is 2.78:1 (fails the 3:1 minimum); white on --brand-strong
+    // is 5.13:1, the fill every white-on-green control uses. Pin the passing token
+    // so a well-meaning "use the brand colour" tidy-up can't reintroduce the failure.
+    // Strip comments first: an unclosed comment above the rule once swallowed it
+    // while a raw-text search still found it.
+    const live = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const i = live.indexOf(".header-gear[aria-current] {");
+    expect(i).toBeGreaterThanOrEqual(0);
+    const rule = live.slice(i, live.indexOf("}", i));
+    expect(rule).toContain("var(--brand-strong)");
     expect(rule).not.toMatch(/background:\s*var\(--brand\)/);
   });
 

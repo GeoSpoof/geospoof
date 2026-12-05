@@ -6,10 +6,14 @@
 import type { GeocodeResult } from "@/shared/types/messages";
 import { clearChildren } from "./ui";
 import { t } from "./i18n";
+import { announce } from "./announce";
 
 /**
  * Display geocoding search results in the popup.
- * Each result is clickable and calls `onSelect` with the coordinates.
+ * Each result is a real button, so it's reachable and operable from the
+ * keyboard (as the per-site editor's results are), and calls `onSelect` with
+ * the coordinates. The count, or "No locations found", is spoken through the
+ * popup's one polite status region, since focus stays in the search field.
  */
 export function displaySearchResults(
   results: GeocodeResult[],
@@ -21,18 +25,21 @@ export function displaySearchResults(
   clearChildren(container);
 
   if (results.length === 0) {
+    const noResultsText = t("search_noResults") || "No locations found";
     const noResults = document.createElement("div");
     noResults.className = "no-results";
-    noResults.textContent = t("search_noResults") || "No locations found";
+    noResults.textContent = noResultsText;
     container.appendChild(noResults);
+    announce(noResultsText);
     return;
   }
 
   results.forEach((result: GeocodeResult) => {
-    const resultDiv = document.createElement("div");
-    resultDiv.className = "search-result";
-    resultDiv.dataset.lat = String(result.latitude);
-    resultDiv.dataset.lon = String(result.longitude);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "search-result";
+    button.dataset.lat = String(result.latitude);
+    button.dataset.lon = String(result.longitude);
 
     const nameDiv = document.createElement("div");
     nameDiv.className = "result-name";
@@ -42,14 +49,16 @@ export function displaySearchResults(
     coordsDiv.className = "result-coords";
     coordsDiv.textContent = `${result.latitude.toFixed(5)}, ${result.longitude.toFixed(5)}`;
 
-    resultDiv.appendChild(nameDiv);
-    resultDiv.appendChild(coordsDiv);
-    container.appendChild(resultDiv);
+    button.append(nameDiv, coordsDiv);
+    container.appendChild(button);
 
-    resultDiv.addEventListener("click", () => {
-      const lat = parseFloat(resultDiv.dataset.lat ?? "0");
-      const lon = parseFloat(resultDiv.dataset.lon ?? "0");
+    button.addEventListener("click", () => {
+      const lat = parseFloat(button.dataset.lat ?? "0");
+      const lon = parseFloat(button.dataset.lon ?? "0");
       onSelect(lat, lon);
     });
   });
+
+  const count = String(results.length);
+  announce(t("search_resultCount", [count]) || `Locations found: ${count}`);
 }

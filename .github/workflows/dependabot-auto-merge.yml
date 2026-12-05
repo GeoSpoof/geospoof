@@ -65,6 +65,11 @@ jobs:
       # "green" on a cdk/ PR wouldn't include it. Grouped PRs qualify only via
       # the patch-only `dev-patch` group; per-dependency metadata on a mixed
       # group isn't a safe signal on its own.
+      # @playwright/test and @axe-core/playwright are left out of `dev-patch` in
+      # dependabot.yml so their patches get a reviewed PR (they change what the
+      # non-required E2E job compares against). An excluded package's patch
+      # arrives ungrouped, so it is named here too, or the ungrouped branch below
+      # would auto-merge it anyway.
       - name: Mint an App token for devDependency patch bumps only
         id: app-token
         if: >
@@ -74,7 +79,8 @@ jobs:
             (
               steps.meta.outputs.dependency-group == '' &&
               steps.meta.outputs.update-type == 'version-update:semver-patch' &&
-              steps.meta.outputs.dependency-type == 'direct:development'
+              steps.meta.outputs.dependency-type == 'direct:development' &&
+              !contains(fromJSON('["@playwright/test", "@axe-core/playwright"]'), steps.meta.outputs.dependency-names)
             )
           )
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

@@ -13,7 +13,7 @@ Principles:
 
 **What we depend on:** four runtime packages in the extension (`browser-geo-tz`, `tr46`, `urlpattern-polyfill`, `webextension-polyfill`). Everything else is build, lint, and test tooling. `cdk/` is a separate project with its own lockfile. It also bundles the APNs relay Lambda, whose one runtime dependency is `@apple/app-store-server-library` (exact pin); `esbuild` is exact-pinned for bundling, and `@aws-sdk/client-secrets-manager` is dev-only because the Lambda runtime provides it.
 
-**Version pinning:** exact pins for anything whose output we ship or test against (`vite`, `vitest`, `esbuild`, `jsdom`, `@playwright/test`, runtime packages, `geo-tz`). `@playwright/test` is pinned because it brings the Chromium build the E2E findings checks compare against; caret ranges for low-risk tooling. Lockfiles are always committed, and CI installs with `npm ci`.
+**Version pinning:** exact pins for anything whose output we ship or test against (`vite`, `vitest`, `esbuild`, `jsdom`, `@playwright/test`, `@axe-core/playwright`, runtime packages, `geo-tz`). `@playwright/test` is pinned because it brings the Chromium build the E2E findings checks compare against, and `@axe-core/playwright` because its axe-core version decides what the accessibility check reports; caret ranges for low-risk tooling. Lockfiles are always committed, and CI installs with `npm ci`.
 
 **Integrity:** CI runs `npm audit signatures` to verify registry signatures and provenance for every installed package. `overrides` in `package.json` force patched transitive versions when upstream hasn't caught up; each one should go once its parent package ships the fix.
 
@@ -25,17 +25,17 @@ Configured in [`.github/dependabot.yml`](../.github/dependabot.yml). Version upd
 
 Three blocks, so a failure in one project never blocks another: `github-actions`, `npm /`, and `npm /cdk`. Group rules are **first match wins**, in this order:
 
-| Group                   | Contents                                               | Update types      | Why                                                                     |
-| ----------------------- | ------------------------------------------------------ | ----------------- | ----------------------------------------------------------------------- |
-| `vitest`                | `vitest`, `@vitest/*`, `vite` (root)                   | all, incl. majors | Lockstep: these must move together or `npm ci` fails on a peer conflict |
-| `eslint`                | `eslint`, `@eslint/*`, `eslint-*`, `typescript-eslint` | all, incl. majors | Lockstep                                                                |
-| `aws-cdk` (cdk)         | `aws-cdk`, `aws-cdk-lib`, `constructs`                 | minor, patch      | The CLI must understand what the library emits; majors are migrations   |
-| `runtime` (root)        | production deps                                        | minor, patch      | Ships to users, so it's always its own reviewed PR                      |
-| `dev-patch` (root)      | dev deps, except `@playwright/test`                    | patch             | The only group that auto-merges                                         |
-| `dev-minor` (root)      | dev deps, except `esbuild` and `prettier`              | minor             | Reviewed by hand                                                        |
-| `dev-minor-patch` (cdk) | dev deps, except `prettier`                            | minor, patch      | Not auto-merged (CDK CI isn't a required check)                         |
+| Group                   | Contents                                                    | Update types      | Why                                                                     |
+| ----------------------- | ----------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------- |
+| `vitest`                | `vitest`, `@vitest/*`, `vite` (root)                        | all, incl. majors | Lockstep: these must move together or `npm ci` fails on a peer conflict |
+| `eslint`                | `eslint`, `@eslint/*`, `eslint-*`, `typescript-eslint`      | all, incl. majors | Lockstep                                                                |
+| `aws-cdk` (cdk)         | `aws-cdk`, `aws-cdk-lib`, `constructs`                      | minor, patch      | The CLI must understand what the library emits; majors are migrations   |
+| `runtime` (root)        | production deps                                             | minor, patch      | Ships to users, so it's always its own reviewed PR                      |
+| `dev-patch` (root)      | dev deps, except `@playwright/test`, `@axe-core/playwright` | patch             | The only group that auto-merges                                         |
+| `dev-minor` (root)      | dev deps, except `esbuild` and `prettier`                   | minor             | Reviewed by hand                                                        |
+| `dev-minor-patch` (cdk) | dev deps, except `prettier`                                 | minor, patch      | Not auto-merged (CDK CI isn't a required check)                         |
 
-Anything unmatched (a major outside a lockstep family, `esbuild` minors, `prettier` minors, `@playwright/test` patches) gets its own PR. A Playwright patch can ship a new Chromium build that changes a native shape the E2E findings compare against, and E2E (Chromium) isn't a required check, so those patches are reviewed rather than auto-merged. `esbuild` is 0.x, so its minors are breaking. `prettier` minors reformat code and need a `npm run format` commit.
+Anything unmatched (a major outside a lockstep family, `esbuild` minors, `prettier` minors, `@playwright/test` and `@axe-core/playwright` patches) gets its own PR. A Playwright patch can ship a new Chromium build that changes a native shape the E2E findings compare against, and an `@axe-core/playwright` patch can bring axe-core rule changes that fail `a11y.spec.ts`; E2E (Chromium) isn't a required check, so those patches are reviewed rather than auto-merged. `esbuild` is 0.x, so its minors are breaking. `prettier` minors reformat code and need a `npm run format` commit.
 
 **Ignores, and when to lift them:**
 
@@ -47,7 +47,7 @@ Anything unmatched (a major outside a lockstep family, `esbuild` minors, `pretti
 
 ### Auto-merge policy
 
-`dependabot-auto-merge.yml` enables auto-merge only for root devDependency **patch** updates: the `dev-patch` group, or an ungrouped `direct:development` patch. It checks the PR author, not `github.actor`, which is spoofable. Auto-merge never bypasses the rules: every required check, the code-scanning gate, and signed commits still apply. Everything else needs a human: runtime deps, minors, majors, Actions bumps, and anything in `cdk/`.
+`dependabot-auto-merge.yml` enables auto-merge only for root devDependency **patch** updates: the `dev-patch` group, or an ungrouped `direct:development` patch other than `@playwright/test` and `@axe-core/playwright`. Those two are excluded from `dev-patch`, so their patches arrive ungrouped, and the workflow names them so it doesn't merge them by that route (until 2026-12-04 it did, for `@playwright/test`). It checks the PR author, not `github.actor`, which is spoofable. Auto-merge never bypasses the rules: every required check, the code-scanning gate, and signed commits still apply. Everything else needs a human: runtime deps, minors, majors, Actions bumps, and anything in `cdk/`.
 
 The merge is turned on with a token from the **GeoSpoof Auto-merge** GitHub App, not `GITHUB_TOKEN`. GitHub starts no workflows for anything `GITHUB_TOKEN` causes, including the merge itself, so a merge made that way reached `main` with no CI run, and `geospoof-ios` refuses to build an extension commit without a passing `Build & Test`. The App is installed on this repo only, with Contents and Pull requests write; it must never be added as a ruleset bypass actor. Its Client ID is the repository variable `AUTOMERGE_APP_CLIENT_ID`, and its private key is the **Dependabot** secret `AUTOMERGE_APP_PRIVATE_KEY` (a Dependabot-started run cannot read Actions secrets). To rotate the key, generate a new one on the App's settings page, store it with `gh secret set AUTOMERGE_APP_PRIVATE_KEY --app dependabot --repo GeoSpoof/geospoof < key.pem`, delete the file, then delete the old key on the App's page.
 
@@ -76,10 +76,19 @@ It leaves the Chromium build in `dist/`, which `npm run lint:ext` (part of `vali
 
 - **What it runs.** The built Chromium extension in Playwright's Chromium, in a persistent context (the only way Playwright loads extensions), with the browser's real zone pinned to `America/Los_Angeles` by `TZ`. The setup stores a Tokyo location the way the popup does once a search resolves, then turns on Location Protection and WebRTC Protection by clicking the popup's toggles. The pages come from two servers on `127.0.0.1` with different ports, so one can embed a genuinely cross-origin iframe; any other request from a page is aborted. The extension's own service worker isn't routed; storing the location instead of searching for one keeps it off the geocoder and the geo-tz CDN.
 - **`spoof.spec.ts`** checks that geolocation, Permissions, `Date`, `Intl.DateTimeFormat`, `getTimezoneOffset`, Temporal and WebRTC agree with the spoof in the top window, same- and cross-origin iframes and inline workers, and that turning protection off restores the real zone.
+- **`a11y.spec.ts`** runs [axe-core](https://github.com/dequelabs/axe-core) (through `@axe-core/playwright`) on the popup's Main view in light and dark, and requires 0 violations of the WCAG 2.x A/AA rules, `color-contrast` included. It also walks the keyboard path the audit found broken: Tab reaches the search results and a focused toggle (WebRTC Protection) draws a ring on its track, which one CSS rule gives every toggle, and the mode pair and the Sync with VPN ⓘ report their state. Search results come from a Nominatim-shaped answer: the spec replaces `fetch` in the extension's service worker for Nominatim requests, so no geocoder is called.
 - **`detection.spec.ts`** runs the reads a fingerprinting script does (`probes.ts`) with the extension and in a plain Chromium of the same build, and requires the results to match. Comparing against the engine rather than hand-written expectations keeps a Chromium update from causing false failures.
 - **Expected failures.** A check that fails because of a documented [Known Limitation](API.md#known-limitations) is marked `test.fail()` with an annotation naming it, so it stays in the suite and turns red when the limitation goes away. Differences that aren't documented limitations are findings, listed in `tests/e2e/findings.ts`; their checks assert the difference is still there, so a fix fails the suite until its entry is removed.
 - **CI.** The `E2E (Chromium)` job in `ci.yml` runs it on `ubuntu-24.04` and uploads the HTML report and traces as the `playwright-report` artifact. To read a failure locally, `npx playwright show-trace test-results/<test>/trace.zip`.
 - **Firefox isn't covered.** Playwright can't load Firefox extensions. The route would be `web-ext run` or Selenium with geckodriver, which can install a temporary add-on; that hasn't been built.
+
+### Popup accessibility
+
+The popup (`assets/popup.html`, `assets/popup.css`, `src/popup/`) targets WCAG 2.2 AA on Chrome and Firefox, and Apple's Sufficient Contrast label for the app's Safari extension.
+
+- **Colours are tokens, and the contrast is tested.** `tests/unit/popup/theme-tokens.test.ts` computes the WCAG ratio of each role token on the surfaces it sits on, in light and dark: brand text and secondary text 4.5:1, white on brand fills 4.5:1, focus rings, field edges, the toggle track and the favorite star 3:1. A new colour goes in the token blocks with its ratio in a comment, and the test gains a line for it.
+- **Two greens.** `--brand` (`#4caf50`) is the logo green. Components never use it directly (the test fails if they do). `--brand-strong` (`#2e7d32`) fills everything under white text in both themes and is the light theme's text and focus-ring green; dark mode keeps `#4caf50` for text and rings, where it measures 5.10:1. The iOS app made a different call: it keeps `#4CAF50` by default and switches to `#1B5E20` only under Increase Contrast (`geospoof-ios` #145), which Apple's criteria accept. The extension can't do that, because WCAG has no Increase Contrast exception and Chrome and Firefox users get the defaults. The two greens differing is accepted for now (decided 2026-12-04).
+- **Forced colors.** `@media (forced-colors: active)` sets `--focus-ring` to `Highlight` and draws the toggles in system colours, since a toggle's state otherwise lives only in its background.
 
 **Pre-commit:** husky + lint-staged run ESLint and Prettier on staged files. Commits must be signed (see [REPO_SECURITY](REPO_SECURITY.md#commit-signing)).
 
