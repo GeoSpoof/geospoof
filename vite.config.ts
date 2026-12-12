@@ -6,6 +6,7 @@ import { build as esbuild } from "esbuild";
 import {
   generateManifest,
   resolveBrowserTarget,
+  resolveManifestVersion,
   type BrowserTarget,
 } from "./src/build/manifest.ts";
 
@@ -81,10 +82,13 @@ function browserTargetPlugin(target: BrowserTarget): Plugin {
     async writeBundle() {
       // Read version from package.json
       const pkg = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf-8"));
-      const version: string | undefined = pkg.version;
-      if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
-        throw new Error(`Invalid or missing version in package.json: "${version}"`);
+      const packageVersion: string | undefined = pkg.version;
+      if (!packageVersion || !/^\d+\.\d+\.\d+$/.test(packageVersion)) {
+        throw new Error(`Invalid or missing version in package.json: "${packageVersion}"`);
       }
+      // The Safari build inside the app takes the app's version from
+      // GEOSPOOF_APP_VERSION when the app's build supplies it.
+      const version = resolveManifestVersion(target, packageVersion, process.env);
 
       // Generate and write manifest
       const manifest = generateManifest(target, version);

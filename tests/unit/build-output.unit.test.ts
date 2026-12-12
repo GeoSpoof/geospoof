@@ -7,7 +7,13 @@
  * Requirements: 1.4, 2.5, 2.6, 9.1, 9.2, 9.3, 9.4
  */
 
-import { generateManifest, resolveBrowserTarget } from "../../src/build/manifest";
+import {
+  APP_VERSION_ENV,
+  generateManifest,
+  isValidManifestVersion,
+  resolveBrowserTarget,
+  resolveManifestVersion,
+} from "../../src/build/manifest";
 
 const TEST_VERSION = "1.0.0";
 
@@ -304,4 +310,67 @@ describe("resolveBrowserTarget", () => {
   test('returns "firefox" for empty string (falsy, treated as unset)', () => {
     expect(resolveBrowserTarget("")).toBe("firefox");
   });
+});
+
+// ---------------------------------------------------------------------------
+// Manifest version: the app's version for Safari, package.json's otherwise
+// ---------------------------------------------------------------------------
+
+describe("Safari manifest version (GEOSPOOF_APP_VERSION)", () => {
+  const PACKAGE_VERSION = "2.3.0";
+
+  /** The manifest `build:safari` writes, given the build's environment. */
+  function safariBuildVersion(env: Record<string, string | undefined>): unknown {
+    return generateManifest("safari", resolveManifestVersion("safari", PACKAGE_VERSION, env))
+      .version;
+  }
+
+  test("the variable the app's build sets is GEOSPOOF_APP_VERSION", () => {
+    expect(APP_VERSION_ENV).toBe("GEOSPOOF_APP_VERSION");
+  });
+
+  test("a supplied app version becomes the Safari manifest's version", () => {
+    expect(safariBuildVersion({ GEOSPOOF_APP_VERSION: "2.5.0" })).toBe("2.5.0");
+  });
+
+  test("without a supplied version, Safari falls back to package.json's version", () => {
+    expect(safariBuildVersion({})).toBe(PACKAGE_VERSION);
+  });
+
+  test.each(["2.5", "2", "2.5.0.37", "0.0.1", "65535.0.0"])(
+    "accepts the valid version %j",
+    (version) => {
+      expect(isValidManifestVersion(version)).toBe(true);
+      expect(safariBuildVersion({ GEOSPOOF_APP_VERSION: version })).toBe(version);
+    }
+  );
+
+  test.each([
+    "",
+    " 2.5.0",
+    "2.5.0 ",
+    "v2.5.0",
+    "2.5.0-beta",
+    "2..5",
+    "2.5.",
+    "02.5.0",
+    "1.2.3.4.5",
+    "65536.0.0",
+    "$(MARKETING_VERSION)",
+  ])("refuses the malformed version %j instead of building", (version) => {
+    expect(isValidManifestVersion(version)).toBe(false);
+    expect(() => safariBuildVersion({ GEOSPOOF_APP_VERSION: version })).toThrow(
+      /Invalid GEOSPOOF_APP_VERSION/
+    );
+  });
+
+  test.each(["firefox", "chromium"] as const)(
+    "%s keeps package.json's version and refuses the app's",
+    (target) => {
+      expect(resolveManifestVersion(target, PACKAGE_VERSION, {})).toBe(PACKAGE_VERSION);
+      expect(() =>
+        resolveManifestVersion(target, PACKAGE_VERSION, { GEOSPOOF_APP_VERSION: "2.5.0" })
+      ).toThrow(/Only the Safari build/);
+    }
+  );
 });
