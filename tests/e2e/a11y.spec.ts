@@ -105,6 +105,25 @@ async function searchTokyo(page: Page): Promise<void> {
   await expect(page.locator("#searchResults .search-result")).toHaveCount(2);
 }
 
+/**
+ * axe's WCAG A/AA rules, run once the popup has finished animating. The popup
+ * fades in (`body` over 0.1s and `.tab-content` over 0.2s, together) and its
+ * toggles animate to their stored state, and the readiness checks above can pass
+ * while those are still running. axe blends an ancestor's opacity into the
+ * colours it measures, so a fade caught near its end read the dark Restricted
+ * page notice (4.53:1 at rest) as #7ea3cc on #0c3b5e, 4.43:1, in 1 e2e run in 3
+ * (PR #298's run, 2026-12-12). Contrast is judged on what the user reads once the fade is
+ * done, so wait for every finite animation and transition to finish; the
+ * spinners' infinite ones never do and are left running.
+ */
+async function analyzeWcag(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity)
+  );
+  return new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+}
 function summarize(violations: Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"]) {
   return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
 }
@@ -118,11 +137,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await stubGeocoder(extension);
       const page = await openMain(context, extension, colorScheme);
 
-      const atRest = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      const atRest = await analyzeWcag(page);
       expect(summarize(atRest.violations)).toEqual([]);
 
       await searchTokyo(page);
-      const withResults = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      const withResults = await analyzeWcag(page);
       expect(summarize(withResults.violations)).toEqual([]);
     });
   });
@@ -232,7 +251,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("first-run onboarding has no WCAG A/AA violations", async ({ context, extension }) => {
       const page = await openMain(context, extension, colorScheme, FIRST_RUN);
       await expect(page.getByRole("dialog", { name: /Welcome to GeoSpoof/ })).toBeVisible();
-      const results = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      const results = await analyzeWcag(page);
       expect(summarize(results.violations)).toEqual([]);
     });
 
@@ -240,7 +259,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const page = await openMain(context, extension, colorScheme);
       await page.locator("#reviewLink").click();
       await expect(page.getByRole("dialog", { name: /Love GeoSpoof/ })).toBeVisible();
-      const results = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      const results = await analyzeWcag(page);
       expect(summarize(results.violations)).toEqual([]);
     });
 
@@ -250,7 +269,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("listitem").filter({ hasText: "Paris" }).hover();
       await page.getByRole("button", { name: "Options for Paris" }).click();
       await expect(page.getByRole("menu", { name: "Options for Paris" })).toBeVisible();
-      const results = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
+      const results = await analyzeWcag(page);
       expect(summarize(results.violations)).toEqual([]);
     });
   });
