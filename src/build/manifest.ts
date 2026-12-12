@@ -23,6 +23,66 @@ export function resolveBrowserTarget(envBrowser: string | undefined): BrowserTar
 }
 
 /**
+ * Environment variable through which the GeoSpoof app supplies its own version
+ * (Xcode's `MARKETING_VERSION`) to `npm run build:safari`.
+ *
+ * Safari ▸ Settings ▸ Extensions shows the web manifest's `version`. The
+ * Safari build ships only inside the app, so a manifest carrying package.json's
+ * version (the last browser-extension release) read to customers as an
+ * outdated extension inside a current app. The app's build passes its version
+ * here instead; the extension's own releases are unchanged.
+ */
+export const APP_VERSION_ENV = "GEOSPOOF_APP_VERSION";
+
+/**
+ * Matches a version Safari and Chromium both accept: one to four dot-separated
+ * integers, each without a leading zero. The 0–65535 range is checked
+ * separately.
+ */
+const MANIFEST_VERSION_PATTERN = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,3}$/;
+
+/** Whether `version` is a valid WebExtension manifest `version` string. */
+export function isValidManifestVersion(version: string): boolean {
+  return (
+    MANIFEST_VERSION_PATTERN.test(version) &&
+    version.split(".").every((part) => Number(part) <= 65535)
+  );
+}
+
+/**
+ * Pick the manifest `version` for a build.
+ *
+ * - Safari with `GEOSPOOF_APP_VERSION` set: that value, the app's version.
+ *   A malformed value (including an empty one) throws rather than shipping a
+ *   bad manifest or silently falling back to package.json.
+ * - Safari without it: package.json's version, so a plain `npm run build:safari`
+ *   and an app commit older than the variable still build.
+ * - Firefox and Chromium: package.json's version. Setting the variable for them
+ *   throws, because only the app's Safari build may carry the app's version.
+ */
+export function resolveManifestVersion(
+  target: BrowserTarget,
+  packageVersion: string,
+  env: Record<string, string | undefined>
+): string {
+  const appVersion = env[APP_VERSION_ENV];
+  if (appVersion === undefined) return packageVersion;
+  if (target !== "safari") {
+    throw new Error(
+      `${APP_VERSION_ENV} is set ("${appVersion}") for a ${target} build. ` +
+        `Only the Safari build takes the app's version; unset it for ${target}.`
+    );
+  }
+  if (!isValidManifestVersion(appVersion)) {
+    throw new Error(
+      `Invalid ${APP_VERSION_ENV}: "${appVersion}". Expected one to four ` +
+        `dot-separated integers from 0 to 65535 without leading zeros, e.g. "2.5.0".`
+    );
+  }
+  return appVersion;
+}
+
+/**
  * Generate a browser-specific manifest.json from the shared base configuration.
  *
  * Shared fields (permissions, host_permissions, content_scripts, action, icons,
