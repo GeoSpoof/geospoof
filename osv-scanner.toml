@@ -3,12 +3,47 @@
 # when ignoreUntil passes, the advisory reappears and must be re-reviewed.
 # OSV-Scanner reads only the osv-scanner.toml next to each lockfile, so this
 # file covers package-lock.json and cdk/osv-scanner.toml covers cdk/.
-# No accepted advisories at the moment (2026-12-05). The minimatch entry
-# (GHSA-g3hv-75wg-m249) went once every copy here was 3.x or 11.0.9, outside its
-# >=7.0.0 <11.0.1 range; the deepmerge entry (GHSA-gcqx-w48m-w2h4) went when
-# GitHub withdrew that advisory on 2026-11-16. Add new entries in this form:
+# History: the earlier minimatch entry (GHSA-g3hv-75wg-m249) went on 2026-12-05
+# when every copy was 3.x or 11.x, and came back on 2026-12-19 with web-ext
+# 10.10.0's multimatch 8 (below). The deepmerge entry (GHSA-gcqx-w48m-w2h4)
+# went when GitHub withdrew that advisory on 2026-11-16. Entries take this form:
 #
 # [[IgnoredVulns]]
 # id = "GHSA-xxxx-xxxx-xxxx"
 # ignoreUntil = YYYY-MM-DD
 # reason = """What it is, why it isn't reachable here, and when to drop it."""
+
+[[IgnoredVulns]]
+id = "GHSA-4x64-245j-54h4"
+ignoreUntil = 2027-02-19
+reason = """css-what 6.2.2 re-emits raw CSS delimiters from untrusted \
+selectors (medium). Dev tooling only: web-ext -> addons-linter -> cheerio \
+1.2.0 -> cheerio-select 2.1.0 (and css-select 5), whose ranges stop at \
+css-what ^6.1.0; the fix is only in 8.1.0, an ESM-only major. addons-linter \
+selects with literals ($('script')) on our own built HTML, and nothing \
+stringifies a selector into a stylesheet, so the vulnerable path isn't used. \
+Reviewed 2026-12-19; also dismissed as not_used in Dependabot. Drop this \
+entry once cheerio-select (or addons-linter's cheerio) accepts css-what 8."""
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-02-19
+reason = """minimatch.escape() output can match more or less than the \
+literal input (medium). Dev tooling only: web-ext 10.10.0 -> multimatch \
+8.0.0, which asks for minimatch ^10.2.2 (10.2.6 here); the fix is only in \
+11.0.8+. Nothing on that path calls escape(): multimatch calls \
+minimatch.match() with web-ext's ignore patterns and our web-ext-config.mjs. \
+Not overridden to 11 because that file filter decides which files go into \
+the signed XPI, and 11 rewrote the matcher. Reviewed 2026-12-19; also \
+dismissed as not_used in Dependabot. Drop once multimatch or web-ext moves \
+to minimatch 11."""
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-02-19
+reason = """minimatch globparts amplification ReDoS (medium), same path as \
+GHSA-c859-jr93-m5j4: multimatch 8.0.0's minimatch 10.2.6. The slow path \
+needs optimizationLevel >= 2, which web-ext doesn't set (it passes only \
+windowsPathsNoEscape), and the patterns are web-ext's defaults and our own \
+config. Reviewed 2026-12-19; also dismissed as not_used in Dependabot. Drop \
+with the entry above."""
