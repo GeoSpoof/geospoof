@@ -1,0 +1,1520 @@
+{
+  "extensionName": {
+    "message": "GeoSpoof",
+    "description": "Extension name shown in the browser and store listing."
+  },
+  "extensionDescription": {
+    "message": "Підміняйте своє географічне розташування й часовий пояс, автоматично синхронізуйте їх із VPN та блокуйте витоки IP-адреси через WebRTC.",
+    "description": "Extension description shown in the browser and store listing."
+  },
+  "onboarding_title": {
+    "message": "Вітаємо в GeoSpoof! 🌍",
+    "description": "Onboarding overlay heading."
+  },
+  "onboarding_step1_strong": {
+    "message": "Оберіть спосіб введення:",
+    "description": "Bolded lead-in for the first onboarding step."
+  },
+  "onboarding_step1_text": {
+    "message": "Знайдіть місто або введіть координати вручну за допомогою вкладок",
+    "description": "Body text of the first onboarding step."
+  },
+  "onboarding_step2_strong": {
+    "message": "Увімкніть захист геолокації",
+    "description": "Bolded lead-in for the second onboarding step."
+  },
+  "onboarding_step2_text": {
+    "message": "щоб почати підміну розташування",
+    "description": "Body text of the second onboarding step."
+  },
+  "onboarding_step3_strong": {
+    "message": "За бажанням:",
+    "description": "Bolded lead-in for the third onboarding step."
+  },
+  "onboarding_step3_text": {
+    "message": "Увімкніть захист WebRTC для додаткової приватності",
+    "description": "Body text of the third onboarding step."
+  },
+  "onboarding_button": {
+    "message": "Почати",
+    "description": "Button that closes the onboarding overlay."
+  },
+  "status_disabled": {
+    "message": "Вимкнено",
+    "description": "Status pill shown when location protection is off."
+  },
+  "status_enabled": {
+    "message": "Увімкнено",
+    "description": "Status pill shown when location protection is on."
+  },
+  "tab_main": {
+    "message": "Головна",
+    "description": "Tab label for the main popup view."
+  },
+  "tab_details": {
+    "message": "Докладніше",
+    "description": "Tab label for the protection details view."
+  },
+  "tab_filters": {
+    "message": "Сайти",
+    "description": "Tab label for the Sites view (formerly 'Filters'): where GeoSpoof works, this site, and per-site locations. Also the back rows' label (‹ Sites). Use the locale's plain word for websites as a tab name; it shares a word with siteLocation_sitesLabel. The key keeps its old name."
+  },
+  "tab_settings": {
+    "message": "Налаштування",
+    "description": "Hover tooltip for the settings gear button in the popup header. It opens the settings view, which holds the controls that were previously behind the 'Advanced' accordion in the Details tab. Keep short — it is a tooltip on a small icon button."
+  },
+  "tab_settings_ariaLabel": {
+    "message": "Відкрити налаштування",
+    "description": "Screen-reader label for the settings gear button in the popup header. Phrased as an action ('Open settings') because the button has no visible text label, unlike the tooltip which is just the destination name."
+  },
+  "settings_headingSitesSee": {
+    "message": "Що бачать сайти",
+    "description": "Settings screen: heading over the group of settings that change what websites receive (Location Accuracy, Location Precision, Preserve location prompts, Reported Language). Shown in capitals."
+  },
+  "settings_headingAdvanced": {
+    "message": "Додатково",
+    "description": "Settings screen: heading over the browser-specific opt-in (Engine-level Spoofing on Chrome, Instant timezone protection on Firefox). Same word as advanced_button. Shown in capitals."
+  },
+  "settings_headingGeneral": {
+    "message": "Загальні",
+    "description": "Settings screen: heading over the settings about the popup itself (Theme, Language, Debug Logging). Shown in capitals."
+  },
+  "settings_proNote": {
+    "message": "🔒 Налаштування в цьому розділі доступні у GeoSpoof Pro. Перейдіть на Pro у застосунку GeoSpoof.",
+    "description": "Shown under the WHAT SITES SEE heading for non-Pro iOS users, whose settings in that section are locked; every locked row is described by it. The second sentence is siteLocation_proNote's second sentence, word for word."
+  },
+  "details_section_locale": {
+    "message": "Мова й регіональні параметри",
+    "description": "Heading for the group of language/locale APIs listed under 'Key Overrides' in the Details tab. Shown only when a Reported Language is active."
+  },
+  "filters_heading": {
+    "message": "Сайти",
+    "description": "Heading for the Sites view (tab_filters). Not shown in the popup today; kept equal to tab_filters."
+  },
+  "filters_where": {
+    "message": "Режим фільтрації",
+    "description": "Section heading above the three mode segments (All sites, Allowlist, Denylist) on the Sites tab. Shown uppercase by the style. Names the radiogroup for screen readers. Formerly \"Where GeoSpoof works\"."
+  },
+  "filters_screenTitle": {
+    "message": "Фільтри",
+    "description": "Title of the Filters screen (the mode and its list) and label of its row on the Sites tab root. The tab was called this before it became Sites (tab_filters); use the same word the tab used."
+  },
+  "filters_siteRules": {
+    "message": "Правила для сайтів",
+    "description": "Section heading on the Sites tab root above the card with the Filters and Per-site locations rows, styled like filters_thisSite (shown uppercase). A short, natural phrase for rules about sites; must fit one line at 350 px."
+  },
+  "filters_modeAll": {
+    "message": "Усі сайти",
+    "description": "Scope mode segment: GeoSpoof works on every site."
+  },
+  "filters_modeAllowlist": {
+    "message": "Список дозволених",
+    "description": "Scope mode option: spoof only on listed sites."
+  },
+  "filters_modeDenylist": {
+    "message": "Список заблокованих",
+    "description": "Scope mode option: spoof on every site except listed ones."
+  },
+  "filters_descAll": {
+    "message": "GeoSpoof працює на всіх сайтах.",
+    "description": "Sentence under the scope-mode selector in All sites mode. Describes the setting, stated positively with 'works'; it doesn't change with the site."
+  },
+  "filters_descAllow": {
+    "message": "GeoSpoof працює лише на сайтах зі списку дозволених.",
+    "description": "Sentence under the scope-mode selector in Allowlist mode. 'Allowlist' is the list's name, as filters_allowlistName has it."
+  },
+  "filters_descDeny": {
+    "message": "GeoSpoof працює на всіх сайтах, крім тих, що у списку заблокованих.",
+    "description": "Sentence under the scope-mode selector in Denylist mode. 'Denylist' is the list's name, as filters_denylistName has it."
+  },
+  "filters_allowlistName": {
+    "message": "Список дозволених",
+    "description": "The Allowlist's name as a noun: the Filters root's row, the list screen's title, and inside sentences. The segment label is filters_modeAllowlist."
+  },
+  "filters_denylistName": {
+    "message": "Список заблокованих",
+    "description": "The Denylist's name as a noun: the Filters root's row, the list screen's title, and inside sentences. The segment label is filters_modeDenylist."
+  },
+  "filters_countOnList": {
+    "message": "У списку: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    },
+    "description": "The list row's value on the Filters root. $COUNT$ is a formatted number of entries; one entry can be a site group of many sites, so this doesn't say 'sites'."
+  },
+  "filters_listEmpty": {
+    "message": "Порожньо",
+    "description": "The Denylist row's value on the Filters root when the Denylist is empty. A status value, not a sentence."
+  },
+  "filters_listEmptyAllow": {
+    "message": "Порожньо · Вимкнено на всіх сайтах",
+    "description": "The Allowlist row's value on the Filters root when the Allowlist is empty, after a ⚠ drawn by the markup. A status value with one detail after the '·'."
+  },
+  "filters_addSite": {
+    "message": "Додати $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "twitch.tv"
+      }
+    },
+    "description": "Green button on a list screen that adds the current tab's site, without www. The markup draws a ＋ before it. Also the first suggestion when the add field (list screens, per-site editor Sites field) is focused while empty. $SITE$ is the site."
+  },
+  "filters_listed": {
+    "message": "У списку",
+    "description": "On a list screen, after '✓ twitch.tv ·': the current tab's site is in this list. A status value."
+  },
+  "filters_coveredBy": {
+    "message": "Підпадає під правило $ENTRY$",
+    "placeholders": {
+      "entry": {
+        "content": "$1",
+        "example": "*.tv"
+      }
+    },
+    "description": "After '✓ twitch.tv ·' on a list screen, and as the This site card's reason: the list entry that covers the current tab's site. A phrase without a subject. $ENTRY$ is the entry as the list shows it, for example *.tv or Google."
+  },
+  "filters_somePages": {
+    "message": "Лише на деяких сторінках",
+    "description": "The This site card's reason when no list entry covers the current page but an entry covers some pages of the site (for example twitch.tv/videos/*). A phrase without a subject."
+  },
+  "filters_thisSite": {
+    "message": "Цей сайт",
+    "description": "Heading above the This site card at the top of the Filters tab. Shown in capitals by the stylesheet."
+  },
+  "filters_valueOff": {
+    "message": "Вимкнено",
+    "description": "The This site card's value when GeoSpoof is off on the current page (Location Protection off, or Filters keep it off). One word, like Safari's per-site values."
+  },
+  "filters_valueNotSet": {
+    "message": "Не задано",
+    "description": "The This site card's value when GeoSpoof is on for the current page but no location is set (no main location and no per-site location)."
+  },
+  "filters_openMainAria": {
+    "message": "Відкриває вкладку «Головна»",
+    "description": "Screen-reader description of the This site card's \"Set Location\" button (filters_setLocation), which opens the Main tab. Names the Main tab as tab_main does."
+  },
+  "filters_turnOnProtection": {
+    "message": "Увімкнути захист геолокації",
+    "description": "The This site card's button when Location Protection is off. Turns Location Protection on in place, as the Main tab's toggle does. Names the toggle as toggle_locationProtection does. Title-style capitalization in English, like the card's other buttons."
+  },
+  "filters_setLocation": {
+    "message": "Задати розташування",
+    "description": "The This site card's button when no location is set. Switches to the Main tab and focuses the city search; its screen-reader description is filters_openMainAria. Title-style capitalization in English, like the card's other buttons."
+  },
+  "filters_actionAria": {
+    "message": "$ACTION$: $SITE$",
+    "placeholders": {
+      "action": {
+        "content": "$1",
+        "example": "Add to Allowlist"
+      },
+      "site": {
+        "content": "$2",
+        "example": "twitch.tv"
+      }
+    },
+    "description": "Accessible name of the This site card's button and of the per-site editor's Filters button. $ACTION$ is the button's visible label, so the name starts with it; $SITE$ is the current site without www."
+  },
+  "filters_removeFromAllowlist": {
+    "message": "Вилучити зі списку дозволених",
+    "description": "Button on the This site card (and in the per-site editor's Filters hint) that removes the current site's own entry from the Allowlist. Uses filters_allowlistName's noun."
+  },
+  "filters_addToDenylist": {
+    "message": "Додати до списку заблокованих",
+    "description": "Button on the This site card (and in the per-site editor's Filters hint) that adds the current site to the Denylist. Uses filters_denylistName's noun."
+  },
+  "filters_removeFromDenylist": {
+    "message": "Вилучити зі списку заблокованих",
+    "description": "Button on the This site card (and in the per-site editor's Filters hint) that removes the current site's own entry from the Denylist. Uses filters_denylistName's noun."
+  },
+  "filters_statusAnnounce": {
+    "message": "$NAME$: $VALUE$.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "twitch.tv"
+      },
+      "value": {
+        "content": "$2",
+        "example": "Los Angeles"
+      }
+    },
+    "description": "Spoken by screen readers after a change on the Filters tab, never shown. $NAME$ is a site or a list name (twitch.tv, Allowlist); $VALUE$ its new value (Off, a place, or 'Empty, Off on every site')."
+  },
+  "filters_help": {
+    "message": "Що можна додати?",
+    "description": "Collapsible help on a list screen: what can be added (sites, patterns, site groups, lists from a link). Replaces 'What patterns can I use?'."
+  },
+  "filters_addButton": {
+    "message": "Додати",
+    "description": "Button that adds the typed domain to the active list."
+  },
+  "filters_fieldSiteOrGroup": {
+    "message": "Сайт або група сайтів, наприклад twitch.tv",
+    "description": "Placeholder of the add field on the Allowlist and Denylist screens and of the Sites field in the per-site location editor, where site groups are available. Typing lists suggestions; focusing the empty field offers \"Add <site>\" and \"Browse all site groups…\". Keep twitch.tv untranslated. Use the same word for site group as siteGroups_browseAll."
+  },
+  "filters_fieldSite": {
+    "message": "Сайт, наприклад twitch.tv",
+    "description": "The same placeholder where site groups aren't available (Safari): names sites only. Keep twitch.tv untranslated."
+  },
+  "filters_emptyList": {
+    "message": "Ще немає доданих сайтів",
+    "description": "Indicator shown when the active site list is empty."
+  },
+  "filters_notSaved": {
+    "message": "⚠️ Не вдалося зберегти зміни",
+    "description": "Inline message shown when a scope change could not be saved."
+  },
+  "filters_loadError": {
+    "message": "⚠️ Не вдалося завантажити налаштування",
+    "description": "Inline message shown when the popup cannot load settings."
+  },
+  "filters_removeAriaLabel": {
+    "message": "Вилучити сайт",
+    "description": "Accessible label prefix on a site's remove button."
+  },
+  "filters_syntaxDomain": {
+    "message": "Сайт і всі його піддомени",
+    "description": "Explains the bare-domain pattern form (e.g. example.com) in the syntax reference."
+  },
+  "filters_syntaxSubdomains": {
+    "message": "Лише піддомени, без самого example.com",
+    "description": "Explains the wildcard-subdomain pattern form (e.g. *.example.com), which excludes the apex, in the syntax reference."
+  },
+  "filters_syntaxTld": {
+    "message": "Будь-який сайт із закінченням .ru",
+    "description": "Explains the wildcard-TLD pattern form (e.g. *.ru) in the syntax reference."
+  },
+  "filters_syntaxPort": {
+    "message": "Вузол на певному порту",
+    "description": "Explains the host:port pattern form (e.g. localhost:3000) in the syntax reference."
+  },
+  "filters_syntaxPath": {
+    "message": "Шлях і все, що міститься в ньому",
+    "description": "Explains the path pattern form (e.g. site.com/app/*) in the syntax reference."
+  },
+  "filters_syntaxIdn": {
+    "message": "Підтримуються також інтернаціоналізовані доменні імена",
+    "description": "Explains that internationalized (non-ASCII) domain names are supported, in the syntax reference."
+  },
+  "filters_syntaxNotes": {
+    "message": "Символ підстановки — лише *; регулярні вирази не підтримуються.",
+    "description": "The short capability note at the bottom of the syntax reference."
+  },
+  "siteLocation_syntaxSeveral": {
+    "message": "Кілька сайтів одночасно",
+    "description": "Per-site location editor, \"What can I add?\": explains typing several sites separated by commas (e.g. chatgpt.com, openai.com) in the Sites field."
+  },
+  "siteLocation_syntaxNotes": {
+    "message": "Лише цілі сайти, без шляхів на кшталт /app. Символ підстановки — лише *.",
+    "description": "Per-site location editor, \"What can I add?\": the note under the rows. A per-site location applies to whole sites, so the Sites field rejects paths (site.com/app/*) and a bare *. Keep /app and * as is."
+  },
+  "filters_syntaxReference": {
+    "message": "Переглянути повний довідник →",
+    "description": "Link at the bottom of the syntax reference that opens the full Site Filters documentation on GitHub."
+  },
+  "toggle_locationProtection": {
+    "message": "Захист геолокації",
+    "description": "Label for the toggle that enables location spoofing."
+  },
+  "toggle_webrtcProtection": {
+    "message": "Захист WebRTC",
+    "description": "Label for the toggle that enables WebRTC IP leak protection."
+  },
+  "toggle_preserveGeoPrompt": {
+    "message": "Зберігати запити на доступ до геолокації",
+    "description": "Label for the toggle that makes GeoSpoof show the browser's native geolocation permission prompt (and only substitute the spoofed location after the user allows) instead of silently auto-granting it to every site."
+  },
+  "preserveGeoPrompt_infoAriaLabel": {
+    "message": "Докладніше про збереження запитів на доступ до геолокації",
+    "description": "Accessible label on the Preserve location prompts info icon."
+  },
+  "preserveGeoPrompt_tooltip": {
+    "message": "Якщо ввімкнено, браузер запитуватиме дозвіл, перш ніж сайт, для якого активний GeoSpoof, отримає підмінене розташування.",
+    "description": "Shown when the ⓘ next to Preserve location prompts is opened: when on, the browser's permission prompt appears before a site in spoofing scope receives the spoofed location."
+  },
+  "heading_location": {
+    "message": "Розташування",
+    "description": "Section heading above the spoofed location display."
+  },
+  "heading_protection": {
+    "message": "Захист",
+    "description": "Section heading above the protection toggles in the Main tab."
+  },
+  "location_none": {
+    "message": "Розташування не задано",
+    "description": "Shown when no spoofed location has been configured."
+  },
+  "location_custom": {
+    "message": "Власне розташування",
+    "description": "Shown above a manually entered (non-search) location."
+  },
+  "location_clearTitle": {
+    "message": "Очистити розташування",
+    "description": "Tooltip title on the clear-location button."
+  },
+  "location_clearAriaLabel": {
+    "message": "Очистити розташування",
+    "description": "Accessible label on the clear-location button."
+  },
+  "toggle_syncWithVpn": {
+    "message": "Синхронізувати з VPN",
+    "description": "Label for the toggle that syncs location to the user's public IP."
+  },
+  "vpnSync_infoAriaLabel": {
+    "message": "Докладніше про синхронізацію з VPN",
+    "description": "Accessible label on the VPN sync info icon."
+  },
+  "vpnSync_tooltip": {
+    "message": "Підмінене розташування синхронізується з вашою поточною публічною IP-адресою. Воно автоматично оновиться за кілька секунд після зміни сервера VPN. Або натисніть «Синхронізувати повторно», щоб оновити негайно.",
+    "description": "Tooltip explaining that VPN sync auto-updates when the VPN changes servers, with a manual Re-sync option."
+  },
+  "vpnSync_syncNow": {
+    "message": "Синхронізувати зараз",
+    "description": "Button that performs an initial VPN sync."
+  },
+  "vpnSync_resync": {
+    "message": "Синхронізувати повторно",
+    "description": "Button that performs a follow-up VPN sync."
+  },
+  "vpnSync_detectedIp": {
+    "message": "Виявлена IP-адреса: $IP$",
+    "description": "Shown after a successful VPN sync. $IP$ is the detected public IP address.",
+    "placeholders": {
+      "ip": {
+        "content": "$1",
+        "example": "203.0.113.42"
+      }
+    }
+  },
+  "vpnSync_networkError": {
+    "message": "Сталася помилка мережі. Спробуйте ще раз.",
+    "description": "Error toast shown when the VPN sync network call fails."
+  },
+  "inputTab_searchCity": {
+    "message": "Знайти місто",
+    "description": "Tab label for the city-search input mode."
+  },
+  "inputTab_enterCoords": {
+    "message": "Ввести координати",
+    "description": "Tab label for the manual-coordinates input mode."
+  },
+  "search_placeholder": {
+    "message": "Пошук міста...",
+    "description": "Placeholder text in the city search input."
+  },
+  "search_searching": {
+    "message": "Пошук...",
+    "description": "Status shown while a city search is in flight."
+  },
+  "search_noResults": {
+    "message": "Місць не знайдено",
+    "description": "Status shown when a city search returns no matches."
+  },
+  "search_resultCount": {
+    "message": "Знайдено місць: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    },
+    "description": "Spoken to screen readers (not shown) when a city search returns results. $COUNT$ is the number of results (1-5). Phrased as a label and a number so it needs no plural forms."
+  },
+  "search_failed": {
+    "message": "Не вдалося виконати пошук. Спробуйте ще раз.",
+    "description": "Error toast shown when a city search request fails."
+  },
+  "search_settingLocation": {
+    "message": "Застосування розташування...",
+    "description": "Status shown while a chosen location is being applied."
+  },
+  "search_setLocationFailed": {
+    "message": "Не вдалося встановити розташування. Спробуйте ще раз.",
+    "description": "Error toast shown when applying a chosen location fails."
+  },
+  "favorites_starAriaLabelSave": {
+    "message": "Зберегти в обраному",
+    "description": "Screen-reader label for the star button next to the current location, when that location isn't saved yet."
+  },
+  "favorites_starAriaLabelRemove": {
+    "message": "Вилучити з обраного",
+    "description": "Screen-reader label for the star button next to the current location, when that location is already a favorite."
+  },
+  "favorites_atCapacity": {
+    "message": "Список заповнено — спершу вилучіть один із записів",
+    "description": "Short message beside the star when the favorites list is full and nothing more can be saved."
+  },
+  "favorites_confirmRename": {
+    "message": "Підтвердити перейменування",
+    "description": "Screen-reader label for the ✓ button that saves a favorite's new name."
+  },
+  "favorites_rename": {
+    "message": "Перейменувати",
+    "description": "Menu item on a favorite chip: rename it."
+  },
+  "favorites_delete": {
+    "message": "Видалити",
+    "description": "Menu item on a favorite chip: delete it."
+  },
+  "favorites_chipActiveAriaLabel": {
+    "message": "$PLACE$, зараз активне",
+    "placeholders": {
+      "place": {
+        "content": "$1",
+        "example": "Tokyo"
+      }
+    },
+    "description": "Screen-reader label for the favorite chip of the location in use. $PLACE$ is the favorite's name, e.g. 'Tokyo'."
+  },
+  "favorites_optionsAriaLabel": {
+    "message": "Параметри для $PLACE$",
+    "placeholders": {
+      "place": {
+        "content": "$1",
+        "example": "Tokyo"
+      }
+    },
+    "description": "Screen-reader label for a favorite chip's ··· menu button. $PLACE$ is the favorite's name, e.g. 'Tokyo'."
+  },
+  "coords_latPlaceholder": {
+    "message": "Широта (від -90 до 90)",
+    "description": "Placeholder text in the latitude input."
+  },
+  "coords_lonPlaceholder": {
+    "message": "Довгота (від -180 до 180)",
+    "description": "Placeholder text in the longitude input."
+  },
+  "coords_setButton": {
+    "message": "Задати розташування",
+    "description": "Button that applies the manually entered coordinates."
+  },
+  "coords_pasteHint": {
+    "message": "Порада: вставте пару координат або геохеш",
+    "description": "Discovery hint under the coordinate inputs telling the user they can paste a lat/lon pair, DMS, or a geohash instead of typing."
+  },
+  "coords_pasteFailed": {
+    "message": "Не вдалося розпізнати координати — спробуйте вставити пару координат або геохеш",
+    "description": "Inline error shown under the coordinate inputs when a pasted string looked like a coordinate but could not be parsed."
+  },
+  "coords_invalidLat": {
+    "message": "Недійсна широта. Значення має бути від -90 до 90.",
+    "description": "Validation error shown when latitude is out of range."
+  },
+  "coords_invalidLon": {
+    "message": "Недійсна довгота. Значення має бути від -180 до 180.",
+    "description": "Validation error shown when longitude is out of range."
+  },
+  "warning_noLocationSet": {
+    "message": "⚠️ Захист увімкнено, але розташування не задано",
+    "description": "Warning shown when protection is on but no location is configured."
+  },
+  "warning_refreshPage": {
+    "message": "⚠️ Оновіть цю сторінку, щоб застосувати захист",
+    "description": "Warning shown when the active page must be reloaded for protection to apply."
+  },
+  "notice_restrictedPage": {
+    "message": "ℹ️ Розширення не можуть працювати на цій сторінці",
+    "description": "Notice shown on browser-internal pages where extensions cannot run."
+  },
+  "testLinks_verify": {
+    "message": "Перевірити захист",
+    "description": "Footer link to the hosted verification page that checks the user's protection."
+  },
+  "support_needHelp": {
+    "message": "Потрібна допомога?",
+    "description": "Footer link prompting the user to open the support page."
+  },
+  "support_review": {
+    "message": "Подобається GeoSpoof?",
+    "description": "Footer link that opens a short modal asking the user to leave a store review."
+  },
+  "iosPromo_text": {
+    "message": "Змінюйте справжнє GPS-розташування свого iPhone за допомогою GeoSpoof",
+    "description": "Footer cross-link to the GeoSpoof app on the App Store. Leads with what the app does - move the iPhone's real, system-level GPS - rather than with the product name, because the name alone does not say what you get. Names no desktop platform on purpose: the Mac and Windows companions are discovered on the store page, and leaving them out keeps the label on one line at the popup's 350px width."
+  },
+  "vpnPromo_text": {
+    "message": "Використовуйте разом із Proton VPN",
+    "description": "Footer cross-link inviting the user to pair GeoSpoof with Proton VPN (a disclosed affiliate recommendation); shown on non-Apple operating systems (Windows/Linux/Android/ChromeOS) in place of the Apple App Store link. Points at the on-site /vpn recommendation page."
+  },
+  "vpnPromo_ariaLabel": {
+    "message": "Використовувати разом із Proton VPN (реклама)",
+    "description": "Accessible label for the footer Proton VPN affiliate cross-link (the visible text sits next to a shield glyph)."
+  },
+  "vpnPromo_tag": {
+    "message": "Реклама",
+    "description": "Small inline marker disclosing that the adjacent Proton VPN link is an affiliate link."
+  },
+  "review_modal_title": {
+    "message": "Подобається GeoSpoof? ❤️",
+    "description": "Heading of the modal that asks the user to leave a review."
+  },
+  "review_modal_body1": {
+    "message": "GeoSpoof створено з турботою: без стеження й облікових записів. Я розробляю та підтримую його у вільний час.",
+    "description": "First paragraph of the review-request modal (desktop builds)."
+  },
+  "review_modal_body1_ios": {
+    "message": "GeoSpoof створено з любов’ю: без стеження й облікових записів. Я працюю над ним у вільний час, щоб ваше розташування залишалося приватним.",
+    "description": "First paragraph of the review-request modal on iOS, where the app is freemium so it does not claim to be free."
+  },
+  "review_modal_body2": {
+    "message": "Короткий відгук — найкращий спосіб підтримати проєкт. Це займе хвилину й допоможе більшій кількості людей дізнатися про GeoSpoof. Щиро дякую!",
+    "description": "Second paragraph of the review-request modal."
+  },
+  "review_modal_cta": {
+    "message": "Залишити відгук",
+    "description": "Primary button in the review modal that opens the store review page."
+  },
+  "review_modal_dismiss": {
+    "message": "Можливо, пізніше",
+    "description": "Secondary button that dismisses the review modal."
+  },
+  "webrtc_configFailed": {
+    "message": "Не вдалося налаштувати захист WebRTC. Перевірте дозволи розширення.",
+    "description": "Error toast shown when WebRTC protection cannot be configured."
+  },
+  "details_heading": {
+    "message": "Відомості про захист",
+    "description": "Heading for the protection-details panel."
+  },
+  "details_spoofedLocation": {
+    "message": "Підмінене розташування",
+    "description": "Section title for the spoofed-location details."
+  },
+  "details_spoofedTimezone": {
+    "message": "Підмінений часовий пояс",
+    "description": "Section title for the spoofed-timezone details."
+  },
+  "details_webrtcProtection": {
+    "message": "Захист WebRTC",
+    "description": "Section title for the WebRTC protection details."
+  },
+  "details_overriddenApis": {
+    "message": "Перевизначені API",
+    "description": "Section title for the list of overridden browser APIs."
+  },
+  "details_notConfigured": {
+    "message": "Не налаштовано",
+    "description": "Placeholder shown when a detail field has no value."
+  },
+  "details_none": {
+    "message": "Немає",
+    "description": "Shown when a detail field has no items."
+  },
+  "details_noneDisabled": {
+    "message": "Немає (захист вимкнено)",
+    "description": "Shown when a detail field is empty because protection is off."
+  },
+  "details_latitudeLabel": {
+    "message": "Широта",
+    "description": "Label for the latitude row in the location details."
+  },
+  "details_longitudeLabel": {
+    "message": "Довгота",
+    "description": "Label for the longitude row in the location details."
+  },
+  "details_accuracyLabel": {
+    "message": "Точність",
+    "description": "Label for the accuracy row in the location details."
+  },
+  "details_locationLabel": {
+    "message": "Розташування",
+    "description": "Label for the location-name row in the location details."
+  },
+  "details_identifierLabel": {
+    "message": "Ідентифікатор",
+    "description": "Label for the timezone-identifier row in the timezone details."
+  },
+  "details_offsetLabel": {
+    "message": "Зсув",
+    "description": "Label for the UTC-offset row in the timezone details."
+  },
+  "details_dstOffsetLabel": {
+    "message": "Зсув літнього часу",
+    "description": "Label for the DST-offset row in the timezone details."
+  },
+  "details_dstOffsetMinutes": {
+    "message": "$MINUTES$ хв",
+    "placeholders": {
+      "minutes": {
+        "content": "$1",
+        "example": "60"
+      }
+    },
+    "description": "Formatted DST offset in minutes. $MINUTES$ is the integer minute count."
+  },
+  "details_fallbackNote": {
+    "message": "⚠️ Орієнтовне значення (API недоступний)",
+    "description": "Inline note shown when timezone data is estimated rather than authoritative."
+  },
+  "details_webrtcActiveStatus": {
+    "message": "✓ Активний",
+    "description": "Status label shown in the WebRTC details when protection is active."
+  },
+  "details_webrtcInactiveStatus": {
+    "message": "✗ Неактивний",
+    "description": "Status label shown in the WebRTC details when protection is inactive."
+  },
+  "details_webrtcInactiveNote": {
+    "message": "WebRTC може розкрити вашу справжню IP-адресу навіть під час використання VPN.",
+    "description": "Caption shown under the WebRTC status when protection is inactive."
+  },
+  "details_section_geolocation": {
+    "message": "Геолокація",
+    "description": "Header for the geolocation overrides section."
+  },
+  "details_section_timezone": {
+    "message": "Часовий пояс",
+    "description": "Header for the timezone overrides section."
+  },
+  "details_section_webrtc": {
+    "message": "WebRTC",
+    "description": "Header for the WebRTC overrides section."
+  },
+  "details_section_dateTime": {
+    "message": "Дата й час",
+    "description": "Header for the date/time overrides section."
+  },
+  "details_section_temporal": {
+    "message": "Часові параметри",
+    "description": "Header for the Temporal API overrides section."
+  },
+  "details_section_xslt": {
+    "message": "XSLT / EXSLT",
+    "description": "Header for the XSLT/EXSLT overrides section."
+  },
+  "details_section_workers": {
+    "message": "Воркери",
+    "description": "Header for the worker timezone-propagation overrides section."
+  },
+  "details_section_antiFingerprinting": {
+    "message": "Захист від цифрового відбитка й структурний захист",
+    "description": "Header for the anti-fingerprinting and structural overrides section."
+  },
+  "details_keyOverrides": {
+    "message": "Перевизначення ключів (де доступно)",
+    "description": "Title of the summary line above the grouped list of overridden APIs."
+  },
+  "advanced_button": {
+    "message": "Додатково",
+    "description": "Button that opens the advanced-settings drawer."
+  },
+  "advanced_debugLogging": {
+    "message": "Журнал налагодження",
+    "description": "Label for the debug-logging toggle."
+  },
+  "advanced_earlyTz": {
+    "message": "Миттєвий захист часового поясу",
+    "description": "Label for the Firefox-only toggle that grants the userScripts permission to spoof synchronous timezone surfaces from the very first script on a page."
+  },
+  "earlyTz_infoAriaLabel": {
+    "message": "Докладніше про миттєвий захист часового поясу",
+    "description": "Accessible label on the Instant timezone protection info icon."
+  },
+  "earlyTz_tooltip": {
+    "message": "Запускає захист на самому початку завантаження сторінки, щоб сайти мали менше часу для зчитування вашого справжнього часового поясу. Потребує дозволу «userScripts» у Firefox.",
+    "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "advanced_debuggerMode": {
+    "message": "Підміна на рівні рушія",
+    "description": "Label for the Chrome-only toggle that spoofs the timezone in the browser engine (via the chrome.debugger API / Chrome DevTools Protocol) so it also covers background workers and cross-site frames, applied as early as Chrome allows."
+  },
+  "debuggerMode_infoAriaLabel": {
+    "message": "Докладніше про підміну на рівні рушія",
+    "description": "Accessible label on the Engine-level Spoofing info icon."
+  },
+  "debuggerMode_tooltip": {
+    "message": "Також встановлює ваш часовий пояс у рушії Chrome, що охоплює більше воркерів і фреймів сторінки, ніж стандартний захист. Поки функцію ввімкнено, Chrome показує панель налагодження.",
+    "description": "Shown when the ⓘ next to Engine-level Spoofing (Chrome only) is opened. Must stay within docs/API.md: it reaches more workers and frames than standard protection, not all of them."
+  },
+  "debuggerBannerHelp_text": {
+    "message": "Коли цю функцію ввімкнено, Chrome показує панель «GeoSpoof почав налагодження цього браузера». Щоб приховати її, запустіть Chrome із цим прапорцем:",
+    "description": "Intro text of the dismissible note shown when Engine-level Spoofing is enabled, explaining how to hide Chrome's debugging notification bar."
+  },
+  "debuggerBannerHelp_link": {
+    "message": "Як приховати панель →",
+    "description": "Link to the GeoSpoof help page explaining how to hide Chrome's debugging notification bar."
+  },
+  "debuggerBannerHelp_closeAria": {
+    "message": "Закрити",
+    "description": "Accessible label for the button that dismisses the debugging-bar help note."
+  },
+  "advanced_verbosityLevel": {
+    "message": "Рівень деталізації журналу",
+    "description": "Label for the log-verbosity selector."
+  },
+  "advanced_verbosity_error": {
+    "message": "Помилка",
+    "description": "Verbosity level: only error-level logs."
+  },
+  "advanced_verbosity_warn": {
+    "message": "Попередження",
+    "description": "Verbosity level: error and warning logs."
+  },
+  "advanced_verbosity_info": {
+    "message": "Інформація",
+    "description": "Verbosity level: only info-level logs."
+  },
+  "advanced_verbosity_debug": {
+    "message": "Налагодження",
+    "description": "Verbosity level: info and debug logs."
+  },
+  "advanced_verbosity_trace": {
+    "message": "Трасування",
+    "description": "Verbosity level: full trace including per-call logs."
+  },
+  "advanced_theme": {
+    "message": "Тема",
+    "description": "Label for the popup theme selector."
+  },
+  "advanced_theme_system": {
+    "message": "Системна",
+    "description": "Theme option that follows the OS appearance."
+  },
+  "advanced_theme_light": {
+    "message": "Світла",
+    "description": "Theme option that forces the light popup theme."
+  },
+  "advanced_theme_dark": {
+    "message": "Темна",
+    "description": "Theme option that forces the dark popup theme."
+  },
+  "advanced_accuracy": {
+    "message": "Точність геолокації",
+    "description": "Label for the accuracy selector that controls how the spoofed GeolocationCoordinates.accuracy value is produced."
+  },
+  "advanced_accuracy_realistic": {
+    "message": "Реалістична",
+    "description": "Accuracy option that picks a device-appropriate value automatically (auto mode)."
+  },
+  "advanced_accuracy_custom": {
+    "message": "Власна",
+    "description": "Accuracy option that reveals a numeric input for an exact meter value (fixed mode)."
+  },
+  "advanced_accuracy_customHint": {
+    "message": "Введіть значення від 1 до 10 000 метрів",
+    "description": "Inline hint shown when the custom accuracy value is out of the allowed range."
+  },
+  "advanced_accuracy_customSet": {
+    "message": "Застосувати",
+    "description": "Button that commits the typed custom accuracy value (fixed mode). The custom value is applied only when this button is clicked or Enter is pressed."
+  },
+  "advanced_accuracy_meters": {
+    "message": "Метри",
+    "description": "Visible label of the number field shown under Location Accuracy when Custom is selected; the field holds the accuracy in meters."
+  },
+  "randomize_title": {
+    "message": "Випадкове розташування",
+    "description": "Settings row label, and the title of the screen it opens, for the feature that reports a random point near the chosen location instead of the location itself (replaces 'Location Precision'). Keep it short: it shares a 350px row with a value such as '2 km · Hourly'."
+  },
+  "randomize_headingDistance": {
+    "message": "Відстань",
+    "description": "Section heading on the Randomize location screen, above the list of distances (Off, Within 100 m, Within 200 m, Within 500 m, Within 1 km, Within 2 km, Within 5 km, Within 10 km; in feet and miles in the US)."
+  },
+  "randomize_headingNewPoint": {
+    "message": "Нова точка",
+    "description": "Section heading on the Randomize location screen, above the 'Pick a new point' picker. Use the same words for 'new point' as advanced_precisionCadence."
+  },
+  "randomize_distance_exact": {
+    "message": "Вимкнено (точне)",
+    "description": "Distance option: no randomizing, sites get the exact chosen location (default). Use the same word for 'Off' as randomize_value_off."
+  },
+  "randomize_distance_within": {
+    "message": "У межах $DISTANCE$",
+    "placeholders": {
+      "distance": {
+        "content": "$1",
+        "example": "2 km"
+      }
+    },
+    "description": "Distance option on the Randomize location screen: sites get a random point within this distance of the chosen location. $DISTANCE$ is one of the randomize_value_ distances, such as '500 m', '2 km' or '330 ft'. Keep the wording of the earlier 'Within 2 km' option."
+  },
+  "randomize_value_off": {
+    "message": "Вимкнено",
+    "description": "Value shown on the Settings row 'Randomize location' when Distance is Off. Short."
+  },
+  "randomize_value_100m": {
+    "message": "100 м",
+    "description": "A distance, 100 meters, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_200m": {
+    "message": "200 м",
+    "description": "A distance, 200 meters, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_500m": {
+    "message": "500 м",
+    "description": "A distance, 500 meters, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_1km": {
+    "message": "1 км",
+    "description": "A distance, 1 kilometer, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_2km": {
+    "message": "2 км",
+    "description": "A distance, 2 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_5km": {
+    "message": "5 км",
+    "description": "A distance, 5 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_10km": {
+    "message": "10 км",
+    "description": "A distance, 10 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_100m_imperial": {
+    "message": "330 футів",
+    "description": "A distance, 330 feet: the label for 100 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_200m_imperial": {
+    "message": "660 футів",
+    "description": "A distance, 660 feet: the label for 200 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_500m_imperial": {
+    "message": "0,3 милі",
+    "description": "A distance, 0.3 miles: the label for 500 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_1km_imperial": {
+    "message": "0,6 милі",
+    "description": "A distance, 0.6 miles: the label for 1 kilometer where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_2km_imperial": {
+    "message": "1,2 милі",
+    "description": "A distance, 1.2 miles: the label for 2 kilometers where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_5km_imperial": {
+    "message": "3,1 милі",
+    "description": "A distance, 3.1 miles: the label for 5 kilometers where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_10km_imperial": {
+    "message": "6,2 милі",
+    "description": "A distance, 6.2 miles: the label for 10 kilometers where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
+  },
+  "randomize_value_session": {
+    "message": "Кожен сеанс",
+    "description": "Short form of advanced_precisionCadence_session, shown after the distance on the Settings row ('2 km · Each session')."
+  },
+  "randomize_value_hour": {
+    "message": "Щогодини",
+    "description": "Short form of advanced_precisionCadence_hour, shown after the distance on the Settings row ('2 km · Hourly')."
+  },
+  "randomize_value_day": {
+    "message": "Щодня",
+    "description": "Short form of advanced_precisionCadence_day, shown after the distance on the Settings row ('2 km · Daily')."
+  },
+  "randomize_caption": {
+    "message": "Сайти бачитимуть випадкову точку в межах цієї відстані від вибраного вами розташування. Нові точки ускладнюють розпізнавання під час наступних відвідувань, але дають сайтам більше даних для усереднення.",
+    "description": "Caption at the bottom of the Randomize location screen. The random point is around the location the user chose in GeoSpoof, never their real location. Second sentence: the trade-off of 'Pick a new point' (a changing point is harder to recognize across visits, but a site that collects several can average them)."
+  },
+  "advanced_precisionCadence": {
+    "message": "Створювати нову точку",
+    "description": "Label for the dropdown setting how often Approximate location picks a new random point in the same radius."
+  },
+  "advanced_precisionCadence_never": {
+    "message": "Ніколи",
+    "description": "Default. Keep the same point until the location or precision changes."
+  },
+  "advanced_precisionCadence_session": {
+    "message": "Під час кожного сеансу браузера",
+    "description": "A new point each time the browser starts."
+  },
+  "advanced_precisionCadence_hour": {
+    "message": "Щогодини",
+    "description": "A new point about once an hour. Open pages move too."
+  },
+  "advanced_precisionCadence_day": {
+    "message": "Щодня",
+    "description": "A new point about once a day. Open pages move too."
+  },
+  "advanced_coffee": {
+    "message": "☕ Пригостити мене кавою",
+    "description": "Footer link inviting the user to buy the maintainer a coffee."
+  },
+  "advanced_language": {
+    "message": "Мова",
+    "description": "Label for the popup UI language selector in Advanced settings."
+  },
+  "advanced_language_system": {
+    "message": "Системна (мова браузера)",
+    "description": "Language selector option that follows the browser's UI language instead of a fixed choice."
+  },
+  "advanced_locale": {
+    "message": "Мова для сайтів",
+    "description": "Label for the control that sets the language websites see (navigator.language, Intl formats, and the Accept-Language header). Deliberately distinct from 'Language', which sets GeoSpoof's own popup language."
+  },
+  "advanced_locale_off": {
+    "message": "Вимкнено (використовувати справжню)",
+    "description": "Reported Language option that leaves the browser's real language untouched (the default)."
+  },
+  "advanced_locale_match": {
+    "message": "Відповідно до мого розташування",
+    "description": "Reported Language option that derives the language automatically from the spoofed location."
+  },
+  "advanced_locale_custom": {
+    "message": "Вибрати мову…",
+    "description": "Reported Language option that reveals a text input for picking a specific language tag."
+  },
+  "advanced_locale_customTag": {
+    "message": "Мовний тег",
+    "description": "Accessible label for the text input where a BCP47 language tag such as fr-FR is entered."
+  },
+  "advanced_locale_customSet": {
+    "message": "Застосувати",
+    "description": "Button that commits the typed language tag. The value is applied only when this button is clicked or Enter is pressed."
+  },
+  "advanced_locale_customHint": {
+    "message": "Введіть мовний тег, який підтримує ваш браузер, наприклад fr-FR або ja",
+    "description": "Inline hint shown when the entered language tag is malformed or unsupported by the browser, so it was not applied."
+  },
+  "advanced_locale_warning": {
+    "message": "⚠️ Багато сайтів перемкнуть мову на цю. Вона надсилатиметься з кожним запитом.",
+    "description": "Caution shown while a reported language is active, explaining that sites will visibly change language and that the choice is also sent as an HTTP header."
+  },
+  "advanced_locale_hint": {
+    "message": "Визначає мову, а також формати дати й чисел, які бачитимуть сайти.",
+    "description": "Caption under the Reported Language card describing what it changes, in plain words."
+  },
+  "siteLocation_statusSite": {
+    "message": "На сайті $SITE$: $PLACE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "twitch.tv"
+      },
+      "place": {
+        "content": "$2",
+        "example": "Mexico City"
+      }
+    },
+    "description": "Compact line on the Main tab, shown only when a site location applies to the current tab. $SITE$ is the site's host name without a leading www., $PLACE$ the site location's name."
+  },
+  "siteLocation_useMain": {
+    "message": "Використовувати основне розташування",
+    "description": "Text button on the Main-tab site location line that stops using the site location for the current site, so it uses the main (global) location again. 'Main location' is the glossary term for the global location."
+  },
+  "siteLocation_addToAllowlist": {
+    "message": "Додати до списку дозволених",
+    "description": "Button on the This site card (and in the per-site editor's Filters hint) that adds the current site to the Allowlist. Uses filters_allowlistName's noun."
+  },
+  "siteLocation_hintVpn": {
+    "message": "Сайти й надалі бачитимуть IP-адресу вашого VPN. Інше розташування тут може виглядати непослідовно.",
+    "description": "Hint shown with Sync with VPN on, in the site location editor and under the Main-tab site location line, explaining that a site location doesn't change the IP address sites see."
+  },
+  "siteLocation_reloadHint": {
+    "message": "Перезавантажте відповідні сторінки, щоб застосувати зміни.",
+    "description": "Hint shown right after a site location change made from the popup, because already-open pages keep their old values until reloaded."
+  },
+  "siteLocation_sitesLabel": {
+    "message": "Сайти",
+    "description": "Label of the site location editor's text field listing the sites the location applies to."
+  },
+  "siteLocation_searchLabel": {
+    "message": "Розташування",
+    "description": "Label of the site location editor's location search field."
+  },
+  "siteLocation_favorites": {
+    "message": "Обране",
+    "description": "Heading above the user's saved favorites, listed as suggestions under the Location field of the per-site location editor."
+  },
+  "siteLocation_explain": {
+    "message": "Сторінки на сайтах $SITES$ бачитимуть розташування $PLACE$.",
+    "placeholders": {
+      "sites": {
+        "content": "$1",
+        "example": "chatgpt.com, openai.com"
+      },
+      "place": {
+        "content": "$2",
+        "example": "Dublin"
+      }
+    },
+    "description": "Plain-language summary in the site location editor. $SITES$ is the comma-separated site list, $PLACE$ the chosen location."
+  },
+  "siteLocation_save": {
+    "message": "Зберегти",
+    "description": "Button that saves the site location in the editor."
+  },
+  "siteLocation_cancel": {
+    "message": "Скасувати",
+    "description": "Button that closes the site location editor without saving."
+  },
+  "siteLocation_errorPattern": {
+    "message": "Вкажіть сайт, наприклад example.com, без шляху й не просто *.",
+    "description": "Error when a site in the Sites field isn't a valid site location pattern (paths and a bare * aren't allowed)."
+  },
+  "siteLocation_errorPatternLink": {
+    "message": "Вкажіть сайт, наприклад example.com, без шляху й не просто *. Щоб додати список за посиланням, почніть із list:",
+    "description": "Error when a site in the Sites field is an https link with a path, where lists from a link are available: the per-site pattern error plus how to add the link as a list. Keep example.com, *, and list: as is."
+  },
+  "siteLocation_errorInUse": {
+    "message": "Для $SITE$ уже використовується розташування $PLACE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "twitch.tv"
+      },
+      "place": {
+        "content": "$2",
+        "example": "Mexico City"
+      }
+    },
+    "description": "Error when a site already belongs to another entry in Per-site locations. $SITE$ is the site, $PLACE$ the name of the location it already uses."
+  },
+  "siteLocation_editOwner": {
+    "message": "Редагувати саме його",
+    "description": "Button next to the siteLocation_errorInUse error that opens the other entry for editing."
+  },
+  "siteLocation_errorCapacity": {
+    "message": "Тут можна мати не більше $MAX$ розташувань. Спершу вилучіть одне.",
+    "placeholders": {
+      "max": {
+        "content": "$1",
+        "example": "50"
+      }
+    },
+    "description": "Error when Per-site locations already holds the maximum number of entries. $MAX$ is the limit. 'here' means this list; avoid wording that reads as a limit per site."
+  },
+  "siteLocation_errorTooManySites": {
+    "message": "Одне розташування може охоплювати не більше ніж $MAX$ сайтів.",
+    "placeholders": {
+      "max": {
+        "content": "$1",
+        "example": "10"
+      }
+    },
+    "description": "Error when too many sites are listed for one location in Per-site locations. $MAX$ is the limit."
+  },
+  "siteLocation_errorTimezone": {
+    "message": "Не вдалося визначити часовий пояс цього місця. Перевірте з’єднання й спробуйте ще раз.",
+    "description": "Error when the time zone of the chosen place couldn't be determined, so the site location wasn't saved."
+  },
+  "siteLocation_errorNoLocation": {
+    "message": "Спершу виберіть розташування.",
+    "description": "Error when saving a site location before picking a location."
+  },
+  "siteLocation_sectionTitle": {
+    "message": "Розташування для окремих сайтів",
+    "description": "The Filters root's row and the title of the Per-site locations screen. 'Per-site locations' is the feature's glossary name: each site can have its own location. Keep it short, with no 'optional'."
+  },
+  "siteLocation_sectionDesc": {
+    "message": "Використовуйте інше розташування на вибраних сайтах.",
+    "description": "Caption under the Per-site locations screen's title on the Filters tab."
+  },
+  "siteLocation_add": {
+    "message": "Задати розташування для сайту",
+    "description": "Green button on the Per-site locations screen that opens the editor for a new entry with no site filled in (when the current tab's site already has one, or there's no site). The markup draws a ＋ before it. Worded so it can't be read as adding a filter."
+  },
+  "siteLocation_setForSite": {
+    "message": "Задати розташування для $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "twitch.tv"
+      }
+    },
+    "description": "Green button on the Per-site locations screen when the current tab's site has no entry of its own; opens the editor with the site filled in. The markup draws a ＋ before it. $SITE$ is the site without www."
+  },
+  "siteLocation_newLocation": {
+    "message": "Нове розташування для сайту",
+    "description": "Title of the per-site editor screen for a new entry."
+  },
+  "siteLocation_srcSite": {
+    "message": "Розташування для сайту",
+    "description": "Title of the per-site editor screen for an existing entry; also names where a site's place comes from. Glossary term, paired with 'Main location'."
+  },
+  "siteLocation_srcMain": {
+    "message": "Основне розташування",
+    "description": "Under the site on the This site card: the place shown comes from the main location. Glossary term, paired with 'Per-site location'."
+  },
+  "siteLocation_srcEntry": {
+    "message": "Розташування для сайту · $ENTRY$",
+    "placeholders": {
+      "entry": {
+        "content": "$1",
+        "example": "Google"
+      }
+    },
+    "description": "Under the site on the This site card: the place comes from a per-site location through an entry that isn't the site's own. $ENTRY$ is that entry as its list row shows it, for example Google or *.google.com."
+  },
+  "siteLocation_useHereAria": {
+    "message": "Використати інше розташування на сайті $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "chatgpt.com"
+      }
+    },
+    "description": "Screen-reader description of the This site card's row when the main location applies; opening it starts a new per-site location for $SITE$, the current site without www."
+  },
+  "siteLocation_changeAria": {
+    "message": "Змінити розташування для сайту $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    },
+    "description": "Screen-reader description of a row on the Per-site locations screen, which opens the editor. $SITE$ is the row's site or sites."
+  },
+  "siteLocation_countLocations": {
+    "message": "Розташувань: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    },
+    "description": "The Per-site locations row's value on the Filters root, for 2 or more entries. $COUNT$ is a formatted number."
+  },
+  "siteLocation_countLocationsOne": {
+    "message": "1 розташування",
+    "description": "The Per-site locations row's value with exactly one entry (WebExtension i18n has no plural forms)."
+  },
+  "siteLocation_noLocations": {
+    "message": "Немає",
+    "description": "The Per-site locations row's value on the Filters root with no entries. A status value."
+  },
+  "siteLocation_notUsed": {
+    "message": "Не використовується · Вимкнено в розділі «Сайти»",
+    "description": "Mark under a one-site entry on the Per-site locations screen, after a ⚠ drawn by the markup: the Sites tab's settings keep GeoSpoof off there, so its location isn't used. 'Sites' is the tab's name (tab_filters), inflected as the grammar needs and written the way the locale writes a UI element's name."
+  },
+  "siteLocation_notUsedOn": {
+    "message": "Не використовується на $SITES$ · Вимкнено в розділі «Сайти»",
+    "placeholders": {
+      "sites": {
+        "content": "$1",
+        "example": "twitch.tv"
+      }
+    },
+    "description": "As siteLocation_notUsed, for an entry with several sites, naming the ones Filters keep off. $SITES$ is up to two sites, or two and 'and N more' (siteLocation_sitesAndMore)."
+  },
+  "siteLocation_somePages": {
+    "message": "Використовується лише на деяких сторінках",
+    "description": "Mark under a one-site entry on the Per-site locations screen, after a ⚠ drawn by the markup: Filters cover only some pages of the site."
+  },
+  "siteLocation_somePagesOn": {
+    "message": "Використовується лише на деяких сторінках $SITES$",
+    "placeholders": {
+      "sites": {
+        "content": "$1",
+        "example": "twitch.tv"
+      }
+    },
+    "description": "As siteLocation_somePages, for an entry with several sites. $SITES$ names the sites as in siteLocation_notUsedOn."
+  },
+  "siteLocation_sitesAndMore": {
+    "message": "$SITES$ і ще $COUNT$",
+    "placeholders": {
+      "sites": {
+        "content": "$1",
+        "example": "twitch.tv, kick.com"
+      },
+      "count": {
+        "content": "$2",
+        "example": "3"
+      }
+    },
+    "description": "Names more than two sites in a mark: the first two, then how many more. $SITES$ is the first two joined by ', ', $COUNT$ a formatted number."
+  },
+  "siteLocation_edit": {
+    "message": "Редагувати",
+    "description": "Button on a site location row on the Filters tab, and on the Main-tab site location line, that opens the site location for editing."
+  },
+  "siteLocation_editAriaLabel": {
+    "message": "Редагувати розташування",
+    "description": "Accessible label prefix on the edit button of an entry in Per-site locations; the location's name follows (e.g. 'Edit location Dublin'), as with filters_removeAriaLabel."
+  },
+  "siteLocation_removeAriaLabel": {
+    "message": "Вилучити розташування",
+    "description": "Accessible label prefix on the remove button of an entry in Per-site locations; the location's name follows (e.g. 'Remove location Dublin'), as with filters_removeAriaLabel."
+  },
+  "siteLocation_listAriaLabel": {
+    "message": "Розташування для окремих сайтів",
+    "description": "Accessible label of the Per-site locations list on the Filters tab. Same text as siteLocation_sectionTitle."
+  },
+  "siteLocation_proNote": {
+    "message": "🔒 Списки дозволених і заблокованих сайтів та розташування для окремих сайтів доступні у GeoSpoof Pro. Перейдіть на Pro у застосунку GeoSpoof.",
+    "description": "Shown on the Filters tab in place of the mode sentence for non-Pro iOS users, whose Allowlist, Denylist and per-site location controls are locked; the locked Per-site locations row is described by it. Must contain siteLocation_sectionTitle's words."
+  },
+  "details_siteLocation": {
+    "message": "На цьому сайті",
+    "description": "Details tab heading for the location Per-site locations applies to the current tab; the value names the place, the site, and the time zone. Shown only when one applies."
+  },
+  "badge_titleSiteLocation": {
+    "message": "GeoSpoof: $PLACE$ на $SITE$",
+    "placeholders": {
+      "place": {
+        "content": "$1",
+        "example": "Dublin"
+      },
+      "site": {
+        "content": "$2",
+        "example": "chatgpt.com"
+      }
+    },
+    "description": "Toolbar button tooltip when a site location applies to the current tab. $PLACE$ is the site location's name, $SITE$ the host name."
+  },
+  "filters_typeSite": {
+    "message": "Сайт і його піддомени",
+    "description": "Second line of an add-field suggestion: the typed text as a site pattern such as example.com, which covers the site and all its subdomains."
+  },
+  "filters_typeExact": {
+    "message": "Лише точна адреса",
+    "description": "Second line of an add-field suggestion: the typed host matches only itself, not its subdomains. Also shown under an exact-address entry in the list."
+  },
+  "filters_typeSubdomains": {
+    "message": "Лише піддомени",
+    "description": "Second line of an add-field suggestion: the typed site's subdomains, not the site itself (stored as *.example.com)."
+  },
+  "filters_typeGroup": {
+    "message": "Група сайтів",
+    "description": "Second line of an add-field suggestion for a site group, a named list of a service's sites (for example all of Google's sites), before its size. Glossary term shared with the GeoSpoof app."
+  },
+  "filters_typeLink": {
+    "message": "Список за посиланням",
+    "description": "Second line of the add-field suggestion for a pasted link: download a list of sites from an https link (a .txt, .list, .conf or .yaml file). Glossary term shared with the GeoSpoof app."
+  },
+  "filters_errorExact": {
+    "message": "Введіть одну адресу, наприклад mail.example.com, без символу *",
+    "description": "Inline error when the text typed as an exact address isn't a single host (for example it contains a * wildcard)."
+  },
+  "filters_errorSiteOrGroup": {
+    "message": "Вкажіть сайт, наприклад example.com, або виберіть групу сайтів нижче.",
+    "description": "Error under the Filters add field when the typed text isn't a site (for example 'google'). The matching site groups stay listed below it to pick. Keep example.com unchanged."
+  },
+  "filters_errorSite": {
+    "message": "Вкажіть сайт, наприклад example.com.",
+    "description": "Error under the Filters add field when the typed text isn't a site, where site groups aren't available (Safari). Keep example.com unchanged."
+  },
+  "filters_syntaxExact": {
+    "message": "Лише ця точна адреса, без її піддоменів",
+    "description": "Explains the exact-address form (e.g. =mail.example.com) in the syntax reference."
+  },
+  "filters_syntaxGroup": {
+    "message": "Група сайтів: усі сайти Google",
+    "description": "Explains the site group form (e.g. geosite:google) in the syntax reference."
+  },
+  "filters_syntaxGroupTag": {
+    "message": "Лише сайти групи з цією позначкою",
+    "description": "Explains a site group with a tag (e.g. geosite:google@cn) in the syntax reference: only the group's sites that carry the tag."
+  },
+  "filters_syntaxLink": {
+    "message": "Список за посиланням, який оновлюється щотижня",
+    "description": "Explains the list-from-a-link form (an https link to a list file) in the syntax reference."
+  },
+  "filters_syntaxListPrefix": {
+    "message": "Будь-яке інше посилання на список доменів",
+    "description": "Explains the list: prefix form (list:https://… in front of any link) in the syntax reference: a list from a link whose address doesn't end in .txt, .list, .conf, .yaml or .yml. Keep list: and https://… as is."
+  },
+  "siteGroups_popular": {
+    "message": "Популярні",
+    "description": "Heading of the first section in the site group picker: commonly used services."
+  },
+  "siteGroups_allGroups": {
+    "message": "Усі групи сайтів",
+    "description": "Heading of the second section in the site group picker: every other site group."
+  },
+  "siteGroups_browseAll": {
+    "message": "Переглянути всі групи сайтів…",
+    "description": "Last row of the add field's suggestions. Opens the full list of site groups (Popular, then All site groups); the ellipsis says it shows more choices."
+  },
+  "siteGroups_noMatch": {
+    "message": "Немає груп сайтів, що відповідають запиту $QUERY$",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "googel"
+      }
+    },
+    "description": "Shown in the site group picker when the search finds nothing. $QUERY$ is what the user typed."
+  },
+  "siteGroups_listboxLabel": {
+    "message": "Групи сайтів",
+    "description": "Accessible name of the site group picker's list of choices."
+  },
+  "siteGroups_attribution": {
+    "message": "Групи сайтів походять зі списку доменів v2fly (ліцензія MIT).",
+    "description": "Footer of the site group picker crediting the data source. 'v2fly' is a project name; keep it."
+  },
+  "siteGroups_count": {
+    "message": "Сайтів: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "964"
+      }
+    },
+    "description": "How many sites a site group or list holds, under its name. $COUNT$ is a formatted number."
+  },
+  "siteGroups_countOne": {
+    "message": "1 сайт",
+    "description": "siteGroups_count when the site group or list holds exactly one site."
+  },
+  "siteGroups_fromHost": {
+    "message": "із $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1",
+        "example": "raw.githubusercontent.com"
+      }
+    },
+    "description": "Under a list from a link: where the list is downloaded from. $HOST$ is the link's host name."
+  },
+  "siteGroups_skipped": {
+    "message": "Пропущено правил: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    },
+    "description": "Under a site group or list: how many of its rules GeoSpoof can't use (regular expressions and keywords). $COUNT$ is a formatted number."
+  },
+  "siteGroups_skippedOne": {
+    "message": "Пропущено 1 правило",
+    "description": "siteGroups_skipped when exactly one rule is skipped."
+  },
+  "siteGroups_unavailable": {
+    "message": "Недоступно",
+    "description": "Under a site group or list whose data isn't on this device yet; it matches no sites until GeoSpoof downloads or rebuilds it."
+  },
+  "siteGroups_linkFailed": {
+    "message": "Не вдалося оновити цей список",
+    "description": "Under a list from a link whose last update failed; the last good copy is still used."
+  },
+  "siteGroups_statusFrom": {
+    "message": "Списки груп сайтів від $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Nov 4, 2026"
+      }
+    },
+    "description": "Status line under the Filters list: the date of the site group data in use. $DATE$ is a formatted date."
+  },
+  "siteGroups_statusFailed": {
+    "message": "Не вдалося оновити групи сайтів. Використовуються списки від $DATE$.",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Nov 4, 2026"
+      }
+    },
+    "description": "Status line when the last site group update failed; the older data stays in use. $DATE$ is its formatted date."
+  },
+  "siteGroups_statusUpdating": {
+    "message": "Оновлення груп сайтів…",
+    "description": "Status line while site group data is being updated."
+  },
+  "siteGroups_statusUpToDate": {
+    "message": "Групи сайтів актуальні (списки від $DATE$)",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Nov 4, 2026"
+      }
+    },
+    "description": "Status line after 'Update now' found no newer site group data. $DATE$ is the formatted date of the data in use."
+  },
+  "siteGroups_updateNow": {
+    "message": "Оновити зараз",
+    "description": "Button next to the site group status line that checks for newer site group data and lists right away."
+  },
+  "siteGroups_errorUnknown": {
+    "message": "Групи сайтів із назвою $NAME$ не існує.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "googel"
+      }
+    },
+    "description": "Error when adding a site group name that doesn't exist. $NAME$ is the name as typed."
+  },
+  "siteGroups_errorEmpty": {
+    "message": "У групі $NAME$ немає сайтів із цією позначкою.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Google"
+      }
+    },
+    "description": "Error when a site group with a tag (geosite:name@tag) leaves no sites. $NAME$ is the group's name."
+  },
+  "siteGroups_errorLinkInvalid": {
+    "message": "Введіть посилання, яке починається з https://",
+    "description": "Error when the text typed as a list from a link isn't an https link."
+  },
+  "siteGroups_errorLinkFailed": {
+    "message": "Не вдалося завантажити цей список. Перевірте посилання й спробуйте ще раз.",
+    "description": "Error when the list at a link couldn't be downloaded. Nothing is added."
+  },
+  "siteGroups_errorLinkEmpty": {
+    "message": "У цьому списку немає сайтів, які може використовувати GeoSpoof.",
+    "description": "Error when a downloaded list holds no usable sites (for example only regular expressions). Nothing is added."
+  },
+  "siteGroups_errorLinkTooLarge": {
+    "message": "Цей список завеликий. GeoSpoof підтримує не більше $MAX$ сайтів в одному списку.",
+    "placeholders": {
+      "max": {
+        "content": "$1",
+        "example": "250,000"
+      }
+    },
+    "description": "Error when a downloaded list is over the size limit. $MAX$ is the formatted limit. Nothing is added."
+  },
+  "siteGroups_errorStorageFull": {
+    "message": "Для груп сайтів бракує місця. Спершу вилучіть великий список.",
+    "description": "Error when the stored site group data would pass its storage limit. Nothing is added."
+  },
+  "siteGroups_downloading": {
+    "message": "Завантаження списку…",
+    "description": "Shown on the Add button while a list from a link downloads; the add box is disabled meanwhile."
+  },
+  "siteGroups_addedLink": {
+    "message": "Додано $NAME$: $SITES$.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "direct-list"
+      },
+      "sites": {
+        "content": "$2",
+        "example": "110,197 sites"
+      }
+    },
+    "description": "Screen reader confirmation after a list from a link is added. $NAME$ is the list's name (from its file name). $SITES$ is siteGroups_count or siteGroups_countOne, already translated."
+  },
+  "siteGroups_addedLinkSkipped": {
+    "message": "Додано $NAME$: $SITES$, $SKIPPED$.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "direct-list"
+      },
+      "sites": {
+        "content": "$2",
+        "example": "110,197 sites"
+      },
+      "skipped": {
+        "content": "$3",
+        "example": "8 rules skipped"
+      }
+    },
+    "description": "Screen reader confirmation after a list from a link is added and some of its rules can't be used. $NAME$ is the list's name. $SITES$ is siteGroups_count or siteGroups_countOne, and $SKIPPED$ is siteGroups_skipped or siteGroups_skippedOne, both already translated."
+  },
+  "siteGroups_nameAi": {
+    "message": "Сервіси ШІ",
+    "description": "Name of the featured site group of AI services (ChatGPT, Claude, Gemini and similar)."
+  },
+  "siteGroups_nameChina": {
+    "message": "Сайти Китаю",
+    "description": "Name of the featured site group of sites based in China. Glossary term shared with the GeoSpoof app."
+  },
+  "siteGroups_nameOutsideChina": {
+    "message": "Сайти за межами Китаю",
+    "description": "Name of the featured site group of sites not based in China. Glossary term shared with the GeoSpoof app."
+  }
+}
