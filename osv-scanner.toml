@@ -59,3 +59,48 @@ selectors on our own built extension HTML, which is shallow and trusted, \
 so the slow case needs input we control. Reviewed 2026-12-25; also \
 dismissed as tolerable_risk in Dependabot. Drop once addons-linter's \
 cheerio accepts domutils 4."""
+[[IgnoredVulns]]
+id = "GHSA-pvqx-4ghw-x6gp"
+ignoreUntil = 2027-02-19
+reason = """domutils: comparing positions of deeply nested nodes is quadratic (medium). Same domutils 3.2.2 path and reasoning as \
+GHSA-qx47-vpjg-465w above: dev tooling under addons-linter's cheerio 1.2.0, \
+fix only in domutils 4.1.0, input is our own built HTML. Reviewed \
+2026-12-25. Drop with that entry."""
+[[IgnoredVulns]]
+id = "GHSA-42h4-gpjh-8xhf"
+ignoreUntil = 2027-02-19
+reason = """domutils: removeSubsets() CPU use on deeply nested or wide documents (high). Same domutils 3.2.2 path and reasoning as \
+GHSA-qx47-vpjg-465w above: dev tooling under addons-linter's cheerio 1.2.0, \
+fix only in domutils 4.1.0, input is our own built HTML. Reviewed \
+2026-12-25. Drop with that entry."""
+[[IgnoredVulns]]
+id = "GHSA-5pwf-qwq7-cwxj"
+ignoreUntil = 2027-02-19
+reason = """domutils: findOne()/existsOne()/getElementById() stack overflow on deeply nested documents (medium). Same domutils 3.2.2 path and reasoning as \
+GHSA-qx47-vpjg-465w above: dev tooling under addons-linter's cheerio 1.2.0, \
+fix only in domutils 4.1.0, input is our own built HTML. Reviewed \
+2026-12-25. Drop with that entry."""
+[[IgnoredVulns]]
+id = "GHSA-f3vc-4w2g-4762"
+ignoreUntil = 2027-02-19
+reason = """domutils: text extraction stack overflow on deeply nested documents (medium). Same domutils 3.2.2 path and reasoning as \
+GHSA-qx47-vpjg-465w above: dev tooling under addons-linter's cheerio 1.2.0, \
+fix only in domutils 4.1.0, input is our own built HTML. Reviewed \
+2026-12-25. Drop with that entry."""
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr"
+ignoreUntil = 2027-02-19
+reason = """domutils: nested feed items multiply media objects in getFeed() (high); nothing here parses feeds. Same domutils 3.2.2 path and reasoning as \
+GHSA-qx47-vpjg-465w above: dev tooling under addons-linter's cheerio 1.2.0, \
+fix only in domutils 4.1.0, input is our own built HTML. Reviewed \
+2026-12-25. Drop with that entry."""
+[[IgnoredVulns]]
+id = "GHSA-wp8c-jm64-5g84"
+ignoreUntil = 2027-02-19
+reason = """parse5 7.3.0 DoS through incorrect low-surrogate pairing (high). \
+Dev tooling only: addons-linter -> cheerio 1.2.0 (and its \
+parse5-htmlparser2-tree-adapter and parse5-parser-stream 7), which ask for \
+parse5 ^7; the fix is only in 8.1.1, which jsdom 31.3.0 already uses. \
+cheerio parses only our own built extension HTML. Reviewed 2026-12-25 \
+(Dependabot auto-dismissed it). Drop once addons-linter's cheerio moves to \
+parse5 8."""
