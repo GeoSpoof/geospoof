@@ -47,3 +47,15 @@ needs optimizationLevel >= 2, which web-ext doesn't set (it passes only \
 windowsPathsNoEscape), and the patterns are web-ext's defaults and our own \
 config. Reviewed 2026-12-19; also dismissed as not_used in Dependabot. Drop \
 with the entry above."""
+[[IgnoredVulns]]
+id = "GHSA-qx47-vpjg-465w"
+ignoreUntil = 2027-02-19
+reason = """domutils 3.2.2 find()/findAll() take quadratic time on deeply \
+nested documents (medium). Dev tooling only, on the same path as css-what: \
+web-ext -> addons-linter -> cheerio 1.2.0 (the latest) and its \
+htmlparser2 10, cheerio-select 2.1.0 and css-select 5, which all ask for \
+domutils ^3; the fix is only in 4.1.0, a major. addons-linter runs those \
+selectors on our own built extension HTML, which is shallow and trusted, \
+so the slow case needs input we control. Reviewed 2026-12-25; also \
+dismissed as tolerable_risk in Dependabot. Drop once addons-linter's \
+cheerio accepts domutils 4."""
