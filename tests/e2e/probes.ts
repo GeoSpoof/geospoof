@@ -452,3 +452,97 @@ export async function webrtcProbe(): Promise<{
   pc.close();
   return result;
 }
+
+/**
+ * How every constructor GeoSpoof replaces behaves when a page constructs it:
+ * subclassed, with another `new.target`, without `new` and with no arguments
+ * (#311). Self-contained, because it is also serialised into iframes and inline
+ * workers. Constructors the realm doesn't have are left out.
+ */
+export function constructorProbe(): Record<string, Record<string, string>> {
+  type Ctor = new (...args: unknown[]) => object;
+  const g = globalThis as unknown as Record<string, unknown>;
+  const script = () => URL.createObjectURL(new Blob([""], { type: "text/javascript" }));
+  const cases: Array<[label: string, path: string, args: () => unknown[]]> = [
+    ["Worker blob:", "Worker", () => [script()]],
+    ["Worker data:", "Worker", () => ["data:text/javascript,"]],
+    ["Worker module", "Worker", () => [script(), { type: "module" }]],
+    ["SharedWorker blob:", "SharedWorker", () => [script()]],
+    ["SharedWorker data:", "SharedWorker", () => ["data:text/javascript,"]],
+    ["Date", "Date", () => [0]],
+    ["RTCPeerConnection", "RTCPeerConnection", () => []],
+    ["DateTimeFormat", "Intl.DateTimeFormat", () => []],
+    ["NumberFormat", "Intl.NumberFormat", () => []],
+    ["Collator", "Intl.Collator", () => []],
+    ["RelativeTimeFormat", "Intl.RelativeTimeFormat", () => []],
+    ["ListFormat", "Intl.ListFormat", () => []],
+    ["PluralRules", "Intl.PluralRules", () => []],
+    ["DisplayNames", "Intl.DisplayNames", () => ["en", { type: "region" }]],
+    ["Segmenter", "Intl.Segmenter", () => []],
+    ["DurationFormat", "Intl.DurationFormat", () => []],
+  ];
+  if (typeof document !== "undefined") {
+    cases.push(["Worker URL", "Worker", () => ["/worker.js"]]);
+    cases.push(["SharedWorker URL", "SharedWorker", () => ["/worker.js"]]);
+  }
+  const dispose = (value: unknown) => {
+    const v = value as { terminate?: () => void; close?: () => void } | undefined;
+    v?.terminate?.();
+    v?.close?.();
+  };
+  const attempt = (fn: () => unknown): string => {
+    try {
+      const value = fn();
+      const tag = Object.prototype.toString.call(value);
+      dispose(value);
+      return `returned ${tag}`;
+    } catch (e) {
+      return `threw ${(e as Error).name}: ${(e as Error).message}`;
+    }
+  };
+  const out: Record<string, Record<string, string>> = {};
+  for (const [label, path, args] of cases) {
+    const C = path.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], g) as
+      Ctor | undefined;
+    if (typeof C !== "function") continue;
+    out[label] = {
+      subclass: attempt(() => {
+        class Sub extends (C as Ctor) {
+          field = 7;
+          mine() {}
+        }
+        const x = new Sub(...args());
+        const facts = [
+          x instanceof Sub,
+          x instanceof C,
+          Object.getPrototypeOf(x) === Sub.prototype,
+          typeof x.mine,
+          x.field,
+        ].join(" ");
+        dispose(x);
+        if (facts !== "true true true function 7") throw new Error(facts);
+        return x;
+      }),
+      otherNewTarget: attempt(() => {
+        class Other {}
+        const x = Reflect.construct(C, args(), Other) as object;
+        const same = Object.getPrototypeOf(x) === Other.prototype;
+        if (!same) {
+          dispose(x);
+          throw new Error("prototype isn't new.target's");
+        }
+        return x;
+      }),
+      plain: attempt(() => {
+        const x = new C(...args()) as { constructor: unknown };
+        const facts = `${x instanceof C} ${x.constructor === C}`;
+        dispose(x);
+        if (facts !== "true true") throw new Error(facts);
+        return x;
+      }),
+      withoutNew: attempt(() => (C as unknown as (...a: unknown[]) => unknown)(...args())),
+      noArguments: attempt(() => new C()),
+    };
+  }
+  return out;
+}
