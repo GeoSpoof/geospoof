@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Start de bescherming helemaal aan het begin van het laden van pagina's, zodat sites minder tijd hebben om je echte tijdzone uit te lezen. Vraagt de “userScripts”-toestemming van Firefox aan.",
+    "message": "Past je tijdzone helemaal aan het begin van het laden van pagina's toe, zodat sites minder kans hebben om je echte tijdzone uit te lezen.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "Je sitelijsten zijn groot ($COUNT$ domeinen), dus dit gebruikt ongeveer $MB$ MB extra geheugen per geopende site.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Spoofing op engineniveau",

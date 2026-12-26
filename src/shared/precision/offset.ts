@@ -166,10 +166,9 @@ export function resolveReportedLocation(
  * unchanged so callers can pass `Settings.location` directly.
  *
  * This is the single entry point every page-bound builder uses (the per-tab
- * broadcast, the content-script `GET_SETTINGS` reply, and the Firefox
- * document_start bootstrap), so they all emit the identical Reported_Location
- * for the same settings — the determinism of {@link resolveReportedLocation}
- * guarantees the early bootstrap value and the authoritative async value match.
+ * broadcast and the content-script `GET_SETTINGS` reply), so they emit the
+ * identical Reported_Location for the same settings, by the determinism of
+ * {@link resolveReportedLocation}.
  */
 export function applyPrecisionOffset(
   location: Location | null,

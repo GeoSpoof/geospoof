@@ -10,15 +10,14 @@ import fc from "fast-check";
 import type { Settings, SiteLocation } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { parsePattern } from "@/shared/utils/scope";
-import { planBootstrapScripts, type BootstrapPlanItem } from "@/background/bootstrap-register";
-import { buildBootstrapPayload, buildPagePayload } from "@/background/page-payload";
-import { RESTRICTED_DOMAINS } from "@/background/restricted-url";
 import {
-  deferred,
-  flush,
-  installUserScriptsMock,
-  parseBootstrapPayload,
-} from "../../helpers/cadence";
+  earlyFilesFor,
+  planBootstrapScripts,
+  type BootstrapPlanItem,
+} from "@/background/bootstrap-register";
+import { buildPagePayload } from "@/background/page-payload";
+import { RESTRICTED_DOMAINS } from "@/background/restricted-url";
+import { deferred, flush, installScriptingMock, registeredValues } from "../../helpers/cadence";
 import { scriptMatchesUrl } from "../../helpers/match-pattern";
 import {
   DUBLIN,
@@ -514,11 +513,12 @@ describe("planBootstrapScripts: property", () => {
           expect(hits.length, `${url}: ${hits.map((h) => h.id).join(", ")}`).toBeLessThanOrEqual(1);
           if (hits.length === 0) continue;
           const page = await buildPagePayload(settings, url);
-          const boot = await buildBootstrapPayload(hits[0].settings);
+          const files = earlyFilesFor(hits[0].settings);
+          expect(files, url).not.toBeNull();
+          const early = registeredValues({ js: files!.map((f) => `/${f}`) });
           expect(page.enabled, url).toBe(true);
-          expect(boot.timezone, url).toEqual(page.timezone);
-          expect(boot.location, url).toEqual(page.location);
-          expect(boot.locale, url).toEqual(page.locale);
+          expect(early.zone, url).toBe(page.timezone?.identifier);
+          expect(early.locale, url).toBe(page.locale?.tag);
         }
       }),
       { numRuns: 300 }
@@ -534,7 +534,7 @@ describe("registerNow", () => {
     vi.resetModules();
   });
 
-  type Registration = Record<string, unknown> & { id: string; js: Array<{ code: string }> };
+  type Registration = Record<string, unknown> & { id: string; js: string[] };
 
   function batches(register: { mock: { calls: unknown[][] } }): Registration[][] {
     return register.mock.calls.map((c) => c[0] as Registration[]);
@@ -542,7 +542,7 @@ describe("registerNow", () => {
 
   test("one unfiltered unregister and one batched register per call, main first", async () => {
     vi.resetModules();
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       const s = makeSettings({
@@ -551,9 +551,9 @@ describe("registerNow", () => {
       await updateBootstrapRegistration(s);
       await updateBootstrapRegistration(s);
 
-      expect(userScripts.log).toEqual(["unregister", "register", "unregister", "register"]);
-      for (const call of userScripts.unregister.mock.calls) expect(call).toEqual([]);
-      const [batch] = batches(userScripts.register);
+      expect(scripting.log).toEqual(["unregister", "register", "unregister", "register"]);
+      for (const call of scripting.unregister.mock.calls) expect(call).toEqual([]);
+      const [batch] = batches(scripting.register);
       expect(batch.map((r) => r.id)).toEqual(["gs-tz-bootstrap", "gs-tz-bootstrap-site-0"]);
       for (const r of batch) {
         expect(r.runAt).toBe("document_start");
@@ -561,24 +561,28 @@ describe("registerNow", () => {
         expect(r.allFrames).toBe(false);
         expect(r).toHaveProperty("excludeMatches");
       }
-      expect(parseBootstrapPayload(batch[0].js[0].code).timezone).toEqual(TOKYO_TZ);
-      expect(parseBootstrapPayload(batch[1].js[0].code).timezone).toEqual(MEXICO_CITY_TZ);
+      expect(registeredValues(batch[0]).zone).toBe(TOKYO_TZ.identifier);
+      expect(registeredValues(batch[1]).zone).toBe(MEXICO_CITY_TZ.identifier);
+      for (const r of batch) {
+        expect(r.persistAcrossSessions).toBe(true);
+        for (const file of r.js) expect(file).toMatch(/^\/content\/early\//);
+      }
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
   test("nothing to seed: unregister only", async () => {
     vi.resetModules();
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       await updateBootstrapRegistration(makeSettings({ enabled: false }));
       await updateBootstrapRegistration(makeSettings({ timezone: null }));
-      expect(userScripts.log).toEqual(["unregister", "unregister"]);
-      expect(userScripts.register).not.toHaveBeenCalled();
+      expect(scripting.log).toEqual(["unregister", "unregister"]);
+      expect(scripting.register).not.toHaveBeenCalled();
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
@@ -588,22 +592,22 @@ describe("registerNow", () => {
       ...(await importOriginal<typeof import("@/background/restricted-url")>()),
       RESTRICTED_DOMAINS: [],
     }));
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       await updateBootstrapRegistration(makeSettings());
-      const [batch] = batches(userScripts.register);
+      const [batch] = batches(scripting.register);
       expect(batch).toHaveLength(1);
       expect(batch[0]).not.toHaveProperty("excludeMatches");
       expect(batch[0].matches).toEqual(HTTP_ALL);
       expect(batch[0].allFrames).toBe(true);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
   // Review F19: the scripts from older settings must not stay live while their
-  // replacements are built, and an overtaken call must not register.
+  // replacements are registered, and an overtaken call must not register.
   describe("replacing the live scripts", () => {
     const A = "https://a.test/";
     const MOVED = makeSettings({
@@ -614,28 +618,21 @@ describe("registerNow", () => {
     });
     const REMOVED = makeSettings({ siteLocations: [] });
 
-    let hold: Promise<void> | null = null;
-
-    afterEach(() => {
-      hold = null;
-      vi.doUnmock("@/background/page-payload");
-    });
-
-    /** The userScripts mock, plus the scripts registered right now. */
-    function liveUserScripts() {
-      const userScripts = installUserScriptsMock();
+    /** The scripting mock, plus the scripts registered right now. */
+    function liveScripting() {
+      const scripting = installScriptingMock();
       let live: Registration[] = [];
-      userScripts.register.mockImplementation((scripts: Array<Record<string, unknown>>) => {
-        userScripts.log.push("register");
+      scripting.register.mockImplementation((scripts: Array<Record<string, unknown>>) => {
+        scripting.log.push("register");
         live = [...live, ...(scripts as Registration[])];
         return Promise.resolve();
       });
-      userScripts.unregister.mockImplementation(() => {
-        userScripts.log.push("unregister");
+      scripting.unregister.mockImplementation(() => {
+        scripting.log.push("unregister");
         live = [];
         return Promise.resolve();
       });
-      return { userScripts, live: () => live };
+      return { scripting, live: () => live };
     }
 
     /** The zones the live scripts would seed on `url`. */
@@ -644,24 +641,11 @@ describe("registerNow", () => {
         .filter((r) =>
           scriptMatchesUrl(r as unknown as { matches: string[]; excludeMatches?: string[] }, url)
         )
-        .map(
-          (r) => (parseBootstrapPayload(r.js[0].code).timezone as { identifier: string }).identifier
-        );
+        .map((r) => registeredValues(r).zone);
     }
 
-    /** Import the registrar with `buildBootstrapPayload` waiting on `hold` when it's set. */
     async function importRegistrar() {
       vi.resetModules();
-      vi.doMock("@/background/page-payload", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/background/page-payload")>();
-        return {
-          ...actual,
-          buildBootstrapPayload: async (s: Settings) => {
-            if (hold) await hold;
-            return actual.buildBootstrapPayload(s);
-          },
-        };
-      });
       return import("@/background/bootstrap-register");
     }
 
@@ -669,51 +653,59 @@ describe("registerNow", () => {
       ["moving the pattern", MOVED],
       ["removing the entry", REMOVED],
     ] as const) {
-      test(`${label}: no stale script covers the old host while the new ones build`, async () => {
-        const { userScripts, live } = liveUserScripts();
+      test(`${label}: no stale script covers the old host while the new ones register`, async () => {
+        const { scripting, live } = liveScripting();
         try {
           const { updateBootstrapRegistration } = await importRegistrar();
           await updateBootstrapRegistration(START);
           expect(seededZones(live(), A)).toEqual([MEXICO_CITY_TZ.identifier]);
 
           const gate = deferred<void>();
-          hold = gate.promise;
+          const register = scripting.register.getMockImplementation() as (
+            s: unknown
+          ) => Promise<void>;
+          scripting.register.mockImplementationOnce(async (scripts: unknown) => {
+            await gate.promise;
+            return register(scripts);
+          });
           const refresh = updateBootstrapRegistration(next);
           await flush();
-          expect(seededZones(live(), A), "while building").toEqual([]);
-
+          expect(seededZones(live(), A), "while registering").toEqual([]);
           gate.resolve();
           await refresh;
           expect(seededZones(live(), A)).toEqual([TOKYO_TZ.identifier]);
         } finally {
-          userScripts.restore();
+          scripting.restore();
         }
       });
     }
 
-    test("a failed build leaves no scripts", async () => {
-      const { userScripts, live } = liveUserScripts();
+    test("a failed registration leaves no scripts", async () => {
+      const { scripting, live } = liveScripting();
       try {
         const { updateBootstrapRegistration } = await importRegistrar();
         await updateBootstrapRegistration(START);
-        hold = Promise.reject(new Error("build failed"));
-        hold.catch(() => undefined);
+        scripting.register.mockImplementationOnce(() => Promise.reject(new Error("rejected")));
         await updateBootstrapRegistration(MOVED);
         expect(live()).toEqual([]);
       } finally {
-        userScripts.restore();
+        scripting.restore();
       }
     });
 
     test("an overtaken call unregisters but never registers", async () => {
-      const { userScripts, live } = liveUserScripts();
+      const { scripting, live } = liveScripting();
       try {
         const { updateBootstrapRegistration } = await importRegistrar();
         await updateBootstrapRegistration(START);
-        userScripts.register.mockClear();
+        scripting.register.mockClear();
 
         const gate = deferred<void>();
-        hold = gate.promise;
+        const unregister = scripting.unregister.getMockImplementation() as () => Promise<void>;
+        scripting.unregister.mockImplementationOnce(async () => {
+          await gate.promise;
+          return unregister();
+        });
         const older = updateBootstrapRegistration(MOVED);
         await flush();
         const newer = updateBootstrapRegistration(REMOVED);
@@ -722,11 +714,11 @@ describe("registerNow", () => {
 
         // Only REMOVED's scripts were ever registered: none seeds b.test with
         // MOVED's entry.
-        expect(userScripts.register).toHaveBeenCalledTimes(1);
+        expect(scripting.register).toHaveBeenCalledTimes(1);
         expect(seededZones(live(), "https://b.test/")).toEqual([TOKYO_TZ.identifier]);
         expect(seededZones(live(), A)).toEqual([TOKYO_TZ.identifier]);
       } finally {
-        userScripts.restore();
+        scripting.restore();
       }
     });
   });

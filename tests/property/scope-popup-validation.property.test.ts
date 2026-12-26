@@ -27,6 +27,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     locationName: null,
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.1",
     lastUpdated: 0,

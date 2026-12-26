@@ -56,7 +56,7 @@ import {
   type LocalStore,
   type Route,
 } from "../../helpers/site-groups";
-import { flush, installUserScriptsMock, until, type UserScriptsMock } from "../../helpers/cadence";
+import { flush, installScriptingMock, until, type ScriptingMock } from "../../helpers/cadence";
 import { TOKYO, TOKYO_NAME, TOKYO_TZ } from "../../helpers/site-locations";
 
 const gate = vi.hoisted(() => ({ available: true }));
@@ -865,20 +865,20 @@ describe("the refresh alarm", () => {
 });
 
 describe("the Firefox early scripts around a group data change", () => {
-  let userScripts: UserScriptsMock;
+  let scripting: ScriptingMock;
 
   beforeEach(() => {
-    userScripts = installUserScriptsMock();
-    // Log each group data write in order with the userScripts calls.
+    scripting = installScriptingMock();
+    // Log each group data write in order with the scripting calls.
     const set = store.set.getMockImplementation()!;
     store.set.mockImplementation((obj: Record<string, unknown>) => {
-      if (SITE_GROUP_DATA_KEY in obj) userScripts.log.push("store group data");
+      if (SITE_GROUP_DATA_KEY in obj) scripting.log.push("store group data");
       return set(obj);
     });
   });
 
   afterEach(() => {
-    userScripts.restore();
+    scripting.restore();
   });
 
   function storeDenylist(denylist: string[]): void {
@@ -894,16 +894,16 @@ describe("the Firefox early scripts around a group data change", () => {
   /** Register the early scripts for the stored settings, then clear the log. */
   async function registerStored(): Promise<void> {
     await updateBootstrapRegistration(await loadSettings());
-    expect(userScripts.register).toHaveBeenCalledTimes(1);
-    userScripts.log.length = 0;
+    expect(scripting.register).toHaveBeenCalledTimes(1);
+    scripting.log.length = 0;
   }
 
-  /** The main script's code in the latest registration. */
-  function mainScriptCode(): string {
-    const calls = userScripts.register.mock.calls as Array<
-      [Array<{ id: string; js: Array<{ code: string }> }>]
+  /** The main script's excluded patterns in the latest registration. */
+  function mainExcludes(): string {
+    const calls = scripting.register.mock.calls as Array<
+      [Array<{ id: string; excludeMatches?: string[] }>]
     >;
-    return calls.at(-1)![0].find((r) => r.id === "gs-tz-bootstrap")!.js[0].code;
+    return JSON.stringify(calls.at(-1)![0].find((r) => r.id === "gs-tz-bootstrap")!.excludeMatches);
   }
 
   const REPLACED = ["unregister", "store group data", "unregister", "register"];
@@ -912,30 +912,30 @@ describe("the Firefox early scripts around a group data change", () => {
     storeDenylist([GOOGLE]);
     store.data[SITE_GROUP_DATA_KEY] = { v: 1, groups: { [GOOGLE]: storedGroup(["google.com"]) } };
     await registerStored();
-    expect(mainScriptCode()).not.toContain("google.de");
+    expect(mainExcludes()).not.toContain("google.de");
     routeFetch(await cdnRoutes(CATALOG_B));
 
     await refreshSiteGroups({ manual: false });
-    await until(() => userScripts.register.mock.calls.length === 2, "the new early scripts");
+    await until(() => scripting.register.mock.calls.length === 2, "the new early scripts");
 
     // A page that loads before the new scripts gets no seed, not the old gate's.
-    expect(userScripts.log).toEqual(REPLACED);
-    expect(mainScriptCode()).toContain("google.de");
+    expect(scripting.log).toEqual(REPLACED);
+    expect(mainExcludes()).toContain("google.de");
   });
 
   test("an add that builds data for a token another entry already uses removes the old scripts first", async () => {
     storeDenylist([GOOGLE]);
     await registerStored();
-    // Without data the deny group matches nothing, so the main script has no gate.
-    expect(mainScriptCode().startsWith("try{")).toBe(true);
+    // Without data the deny group matches nothing, so none of its hosts are excluded.
+    expect(mainExcludes()).not.toContain('"*://*.google.com/*"');
 
     expect(await withSiteGroupData([GOOGLE], () => Promise.resolve("ok"))).toMatchObject({
       ok: true,
     });
-    await until(() => userScripts.register.mock.calls.length === 2, "the new early scripts");
+    await until(() => scripting.register.mock.calls.length === 2, "the new early scripts");
 
-    expect(userScripts.log).toEqual(REPLACED);
-    expect(mainScriptCode()).toContain("google.com");
+    expect(scripting.log).toEqual(REPLACED);
+    expect(mainExcludes()).toContain("google.com");
   });
 
   test("a refresh that changes no entries leaves the early scripts alone", async () => {
@@ -947,7 +947,7 @@ describe("the Firefox early scripts around a group data change", () => {
     await refreshSiteGroups({ manual: false });
     await flush();
 
-    expect(userScripts.log).toEqual([]);
+    expect(scripting.log).toEqual([]);
   });
 });
 

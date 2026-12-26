@@ -191,8 +191,8 @@ export async function loadSettings(preloaded?: Settings): Promise<void> {
     restoreLocaleControl(settings.localeSpoofing, proLocked);
 
     // Firefox-only: reveal the "Instant timezone protection" toggle and sync it
-    // to whether the optional userScripts permission is currently granted.
-    void reflectEarlyProtectionState();
+    // to the stored setting.
+    void reflectEarlyProtectionState(settings.earlyProtection);
 
     // Chrome-only: reveal the "Browser-level spoofing" toggle and sync it to the
     // persisted debuggerModeEnabled setting.

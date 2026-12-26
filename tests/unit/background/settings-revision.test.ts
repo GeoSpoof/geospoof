@@ -18,7 +18,7 @@ import fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import type { Message, UpdateSettingsMessage } from "@/shared/types/messages";
-import { installUserScriptsMock } from "../../helpers/cadence";
+import { installScriptingMock } from "../../helpers/cadence";
 import { TOKYO, TOKYO_NAME, TOKYO_TZ } from "../../helpers/site-locations";
 
 type SettingsModule = typeof import("@/background/settings");
@@ -392,7 +392,7 @@ describe("initialize after a failed migration save", () => {
         },
       };
     });
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const bg = await import("@/background");
       await bg.initialize();
@@ -407,11 +407,11 @@ describe("initialize after a failed migration save", () => {
 
       // What the rollover does: a refresh from storage registers.
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
-      userScripts.register.mockClear();
+      scripting.register.mockClear();
       await updateBootstrapRegistration(await bg.loadSettings());
-      expect.soft(userScripts.register, "bootstrap refresh registered").toHaveBeenCalledTimes(1);
+      expect.soft(scripting.register, "bootstrap refresh registered").toHaveBeenCalledTimes(1);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 });

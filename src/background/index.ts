@@ -270,10 +270,9 @@ async function initialize(): Promise<void> {
   setDebugEnabled(settings.debugLogging);
   setVerbosityLevel(settings.verbosityLevel);
 
-  // Firefox: (re-)register the document_start bootstrap user script from the
-  // persisted settings so the synchronous-timezone cold-start race is closed
-  // on the very next navigation, even when nothing has changed this session
-  // (registrations may not survive a browser restart). No-op elsewhere.
+  // Firefox: (re-)register the early files from the persisted settings. An
+  // extension update clears registrations, and this runs on onInstalled. No-op
+  // elsewhere.
   if (__FIREFOX__) {
     await updateBootstrapRegistration(settings);
   }
@@ -493,7 +492,7 @@ export { onAlarm };
  * Location-precision cadence rollover (the `precision-rollover` alarm, or a
  * spawn that finds that alarm well overdue). Under an hour/day cadence, moves
  * the held bucket to the clock's and, when it changed, pushes the new point to
- * every tab and the Firefox bootstrap. Always reschedules the next alarm.
+ * every tab. Always reschedules the next alarm.
  *
  * The handler never rejects, so both `void` call sites (the alarm listener and
  * the spawn check) are total: `loadSettings` returns defaults on a failed read,
@@ -507,7 +506,7 @@ export async function onPrecisionRolloverAlarm(): Promise<void> {
     const changed = await advanceHeldBucketToClock(c, initial.precisionSeed);
     // Re-read AFTER the last await: a save (SET_LOCATION, VPN resync,
     // SET_PRECISION…) that completed during the advance has already pushed; a
-    // stale snapshot here would revert tabs and the bootstrap.
+    // stale snapshot here would revert tabs.
     const settings = await loadSettings();
     const effective = computeEffectiveLocationPrecision(
       settings.locationPrecision,
@@ -523,17 +522,12 @@ export async function onPrecisionRolloverAlarm(): Promise<void> {
       (settings.location || hasEffectiveSiteLocations(settings)) &&
       effective.mode === "approximate"
     ) {
-      // allSettled, not all: wait for both pushes to finish even when one
-      // fails, so the reschedule below runs after them. broadcastSettingsToTabs
-      // can reject (tabs.query); the bootstrap registration never does.
-      const results = await Promise.allSettled([
-        updateBootstrapRegistration(settings),
-        broadcastSettingsToTabs(settings),
-      ]);
-      for (const r of results) {
-        if (r.status === "rejected") {
-          logger.warn("[cadence] rollover push failed:", r.reason as unknown);
-        }
+      // The early files carry no location, so only the open tabs need the new
+      // point. A failed push must not stop the reschedule below.
+      try {
+        await broadcastSettingsToTabs(settings);
+      } catch (error) {
+        logger.warn("[cadence] rollover push failed:", error);
       }
     }
   }
@@ -629,27 +623,6 @@ browser.alarms.onAlarm.addListener((alarm: Alarms.Alarm) => {
   }
   void onAlarm(alarm);
 });
-
-// Firefox only: the synchronous-timezone cold-start fix relies on the
-// `userScripts` API, which is an *optional-only* permission the user grants at
-// runtime via the popup. React to grant/revoke so the document_start bootstrap
-// script is (re)registered the instant the permission is added and torn down
-// when it's removed — without needing the popup to round-trip a message.
-if (__FIREFOX__ && browser.permissions) {
-  const refreshBootstrap = (perms: { permissions?: string[] }): void => {
-    if (!perms.permissions || !perms.permissions.includes("userScripts")) return;
-    void (async () => {
-      try {
-        const settings = await loadSettings();
-        await updateBootstrapRegistration(settings);
-      } catch (error) {
-        logger.warn("[bootstrap] failed to refresh registration on permission change:", error);
-      }
-    })();
-  };
-  browser.permissions.onAdded?.addListener(refreshBootstrap);
-  browser.permissions.onRemoved?.addListener(refreshBootstrap);
-}
 
 if (browser.tabs && browser.tabs.onCreated) {
   browser.tabs.onCreated.addListener((tab: Tabs.Tab) => {

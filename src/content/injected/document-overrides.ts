@@ -45,7 +45,6 @@ import {
   engineTimezoneData,
 } from "./state";
 import { installScrubbedAccessor } from "./function-masking";
-import { seedFromBootstrap } from "./bootstrap";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -258,10 +257,6 @@ export function installLastModifiedOverride(documentProto: object): void {
   // prototype / [[Construct]], and strips our injected frames from any thrown
   // error), so we don't repeat that plumbing here.
   function spoofedLastModified(this: Document): string {
-    // Close the document_start race for `document.lastModified` (and the
-    // DOMParser / parseHTMLUnsafe / iframe variants that share this getter):
-    // seed from the early bootstrap global if it hasn't been consumed yet.
-    seedFromBootstrap();
     const native = originalGet.call(this) as string;
     // Where the engine owns Date/Intl (Engine-level Spoofing), `timezoneData`
     // is null but this getter still has to follow the page's zone.

@@ -6,9 +6,8 @@
  * Temporal is unavailable.
  *
  * Exposes two entry points:
- *   - `installTemporalOverrides()` — installs on the top-level realm,
- *     closing the document_start race via the bootstrap seed hook.
- *   - `installTemporalOverridesOn(temporalNs, opts)` — realm-parameterized
+ *   - `installTemporalOverrides()` — installs on the top-level realm.
+ *   - `installTemporalOverridesOn(temporalNs)` — realm-parameterized
  *     installer. The iframe patcher calls this against each same-origin
  *     iframe realm, so the top-level and iframe realms share ONE
  *     implementation and cannot drift apart.
@@ -16,7 +15,6 @@
 
 import { spoofingEnabled, timezoneData } from "./state";
 import { installOverride, installScrubbedAccessor } from "./function-masking";
-import { seedFromBootstrap } from "./bootstrap";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -31,18 +29,8 @@ const logger = createLogger("INJ");
  * `ZonedDateTime.prototype` offset getters are passthroughs kept for
  * function masking (toString returns `[native code]`) and wrapped so a
  * foreign-`this` brand-check throw has our injected frames scrubbed.
- *
- * `opts.seed` is an optional per-call hook run at the top of each `Now`
- * method — the top-level realm passes `seedFromBootstrap` to close the
- * document_start race; iframe realms are patched after bootstrap so they
- * omit it (behavior-preserving for that aspect).
  */
-export function installTemporalOverridesOn(
-  temporalNs: NonNullable<typeof Temporal>,
-  opts?: { seed?: () => void }
-): void {
-  const seed = opts?.seed;
-
+export function installTemporalOverridesOn(temporalNs: NonNullable<typeof Temporal>): void {
   try {
     // Temporal is feature-detected at runtime; cast through unknown to satisfy
     // strict type-checking since the eslint TS parser cannot resolve the ambient
@@ -59,7 +47,6 @@ export function installTemporalOverridesOn(
     const temporalNowObj = TemporalNow as unknown as object;
 
     installOverride(temporalNowObj, "timeZoneId", function (): string {
-      seed?.();
       if (spoofingEnabled && timezoneData) {
         logger.debug("Temporal.Now.timeZoneId: returning spoofed", timezoneData.identifier);
         return timezoneData.identifier;
@@ -71,7 +58,6 @@ export function installTemporalOverridesOn(
       temporalNowObj,
       "plainDateTimeISO",
       function (tzLike?: string): TemporalPlainDateTime {
-        seed?.();
         if (spoofingEnabled && timezoneData && tzLike === undefined) {
           logger.debug("Temporal.Now.plainDateTimeISO: using spoofed tz", timezoneData.identifier);
           return originalPlainDateTimeISO(timezoneData.identifier);
@@ -81,7 +67,6 @@ export function installTemporalOverridesOn(
     );
 
     installOverride(temporalNowObj, "plainDateISO", function (tzLike?: string): TemporalPlainDate {
-      seed?.();
       if (spoofingEnabled && timezoneData && tzLike === undefined) {
         logger.debug("Temporal.Now.plainDateISO: using spoofed tz", timezoneData.identifier);
         return originalPlainDateISO(timezoneData.identifier);
@@ -90,7 +75,6 @@ export function installTemporalOverridesOn(
     });
 
     installOverride(temporalNowObj, "plainTimeISO", function (tzLike?: string): TemporalPlainTime {
-      seed?.();
       if (spoofingEnabled && timezoneData && tzLike === undefined) {
         logger.debug("Temporal.Now.plainTimeISO: using spoofed tz", timezoneData.identifier);
         return originalPlainTimeISO(timezoneData.identifier);
@@ -102,7 +86,6 @@ export function installTemporalOverridesOn(
       temporalNowObj,
       "zonedDateTimeISO",
       function (tzLike?: string): TemporalZonedDateTime {
-        seed?.();
         if (spoofingEnabled && timezoneData && tzLike === undefined) {
           logger.debug("Temporal.Now.zonedDateTimeISO: using spoofed tz", timezoneData.identifier);
           return originalZonedDateTimeISO(timezoneData.identifier);
@@ -159,7 +142,5 @@ export function installTemporalOverrides(): void {
   if (typeof Temporal === "undefined") {
     return;
   }
-  installTemporalOverridesOn(Temporal, {
-    seed: seedFromBootstrap,
-  });
+  installTemporalOverridesOn(Temporal);
 }

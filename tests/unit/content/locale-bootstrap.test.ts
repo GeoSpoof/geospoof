@@ -1,28 +1,18 @@
 /**
- * Instant locale protection via the Firefox document_start bootstrap.
+ * Instant locale protection via the Firefox packaged early files.
  * Feature: locale-spoofing — Requirements 6.1, 5.2
  *
- * The timezone surfaces get "instant protection" on Firefox: the background
- * registers a MAIN-world userScript that inlines the last-saved settings, and the
- * injected script consumes that global synchronously, so a page reading
- * `Intl...timeZone` in its very first `<script>` already sees the spoofed zone.
+ * The locale surfaces have to ride the same mechanism as the timezone ones, or
+ * they lag by a settings round-trip and a page reading early would catch a
+ * spoofed timezone next to the user's real language. That is both a leak and an
+ * internal inconsistency, so it's worse than either surface being unspoofed.
  *
- * The locale surfaces have to ride the SAME mechanism, or they lag the timezone
- * surfaces by a settings round-trip — and a page reading early would catch a
- * spoofed timezone sitting next to the user's REAL language. That is both a leak
- * and a glaring internal inconsistency, so it's worse than either surface being
- * unspoofed.
- *
- * Note `src/content/injected/bootstrap.ts` cannot be imported here: its
- * dependency `state.ts` captures `navigator.geolocation.getCurrentPosition` at
- * import time, which jsdom doesn't provide. That's why the existing content tests
- * replicate logic. So this file tests the two ends that ARE reachable — the real
- * validator, and the real background payload — plus structural guards on the
- * page-side wiring in between.
+ * This file covers which locale file the background registers;
+ * `early-values.test.ts` covers the page applying it.
  */
-
-import { describe, test, expect, vi, beforeEach } from "vitest";
+import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { validateLocaleData } from "@/content/injected/locale-helpers";
+import { installScriptingMock, registeredValues } from "../../helpers/cadence";
 
 describe("validateLocaleData (the real validator the bootstrap uses)", () => {
   test("accepts a well-formed payload", () => {
@@ -57,34 +47,23 @@ describe("validateLocaleData (the real validator the bootstrap uses)", () => {
   });
 });
 
-describe("the background inlines the resolved locale into the bootstrap payload", () => {
-  /** Captured `userScripts.register` calls. */
-  let registered: Array<Record<string, unknown>>;
+describe("the background registers the resolved locale's file", () => {
+  let scripting: ReturnType<typeof installScriptingMock>;
 
   beforeEach(() => {
     vi.resetModules();
-    registered = [];
-    // Minimal MV3 userScripts stand-in. The real API is Firefox-only and absent
-    // in jsdom, and the module feature-detects it, so without this the
-    // registration silently no-ops and the test would vacuously pass.
-    (browser as unknown as { userScripts?: unknown }).userScripts = {
-      register: (scripts: Array<Record<string, unknown>>) => {
-        registered.push(...scripts);
-        return Promise.resolve();
-      },
-      unregister: () => Promise.resolve(),
-      getScripts: () => Promise.resolve([]),
-    };
+    scripting = installScriptingMock();
   });
 
-  /** Pull the inlined JSON payload back out of the generated bootstrap code. */
-  function inlinedPayload(): Record<string, unknown> {
-    expect(registered.length, "no bootstrap script was registered").toBeGreaterThan(0);
-    const js = registered[0].js as Array<{ code: string }>;
-    const code = js[0].code;
-    const match = /\{value:(\{.*?\}),configurable:true/s.exec(code);
-    expect(match, `could not extract payload from: ${code.slice(0, 200)}`).not.toBeNull();
-    return JSON.parse(match![1]) as Record<string, unknown>;
+  afterEach(() => {
+    scripting.restore();
+  });
+
+  /** The locale tag of the file in the main script, if there is one. */
+  function registeredLocale(): string | undefined {
+    expect(scripting.register, "no bootstrap script was registered").toHaveBeenCalled();
+    const [batch] = scripting.register.mock.calls[0] as [Array<{ js: string[] }>];
+    return registeredValues(batch[0]).locale;
   }
 
   const BASE = {
@@ -94,6 +73,7 @@ describe("the background inlines the resolved locale into the bootstrap payload"
     locationName: null,
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.2",
     lastUpdated: Date.now(),
@@ -117,55 +97,40 @@ describe("the background inlines the resolved locale into the bootstrap payload"
     siteLocations: [],
   };
 
-  test("a custom locale is inlined so it applies before the page's first script", async () => {
+  test("a custom locale has its file, so it applies before the page's first script", async () => {
     const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
     await updateBootstrapRegistration({
       ...BASE,
       localeSpoofing: { mode: "custom", locale: "fr-FR" },
     });
-
-    expect(inlinedPayload().locale).toEqual({ tag: "fr-FR", languages: ["fr-FR", "fr"] });
+    expect(registeredLocale()).toBe("fr-FR");
   });
 
-  test("match mode inlines the locale derived from the spoofed timezone", async () => {
+  test("match mode registers the locale derived from the spoofed timezone", async () => {
     const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
     await updateBootstrapRegistration({ ...BASE, localeSpoofing: { mode: "match" } });
-
     // Europe/Paris -> FR -> fr-FR
-    expect(inlinedPayload().locale).toEqual({ tag: "fr-FR", languages: ["fr-FR", "fr"] });
+    expect(registeredLocale()).toBe("fr-FR");
   });
 
-  test("off mode inlines null, so nothing is seeded", async () => {
+  test("off mode registers no locale file", async () => {
     const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
     await updateBootstrapRegistration({ ...BASE, localeSpoofing: { mode: "off" } });
-
-    expect(inlinedPayload().locale).toBeNull();
+    expect(registeredLocale()).toBeUndefined();
   });
 
-  test("the inlined locale matches what the async path delivers", async () => {
-    // The whole premise of the bootstrap is that it's a *preview* of the
-    // authoritative value. If the two could differ, an early read would show one
-    // locale and a later read another — a visible flip mid-page-load.
-    const settings = { ...BASE, localeSpoofing: { mode: "match" as const } };
+  test("a typed tag with no packaged file is left to the async path", async () => {
     const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
-    await updateBootstrapRegistration(settings);
-
-    const { resolvePageLocale } = await import("@/shared/locale/resolver");
-    const asyncValue = resolvePageLocale(
-      settings.localeSpoofing,
-      settings.timezone.identifier,
-      settings.proFeaturesBlocked
-    );
-
-    expect(inlinedPayload().locale).toEqual(asyncValue);
+    await updateBootstrapRegistration({
+      ...BASE,
+      localeSpoofing: { mode: "custom", locale: "cy-GB" },
+    });
+    expect(registeredLocale()).toBeUndefined();
   });
 });
 
 describe("page-side wiring guards", () => {
-  // The behavioural half can't run here (see the file header), so these pin the
-  // wiring that makes the inlined value actually take effect. Without the first
-  // two, the background would inline the locale and the page would drop it on the
-  // floor — which is exactly the bug this change fixed.
+  // Structural guards on the page side of the locale value.
   test("bootstrap.ts consumes the inlined locale", async () => {
     const fs = await import("node:fs");
     const src = fs.readFileSync("src/content/injected/bootstrap.ts", "utf8");
@@ -175,20 +140,8 @@ describe("page-side wiring guards", () => {
     expect(src).toMatch(/locale\?:\s*unknown/);
   });
 
-  test("the locale overrides seed from the bootstrap on their hot path", async () => {
-    const fs = await import("node:fs");
-    const src = fs.readFileSync("src/content/injected/locale-overrides.ts", "utf8");
-    expect(src).toContain("seedFromBootstrap");
-    // Both accessors must seed: navigator.languages is read as early as
-    // navigator.language, so it must not lag behind it.
-    expect(src).toMatch(/function activeTag\(\)[\s\S]{0,120}seedFromBootstrap\(\)/);
-    expect(src).toMatch(/function activeLanguages\(\)[\s\S]{0,200}seedFromBootstrap\(\)/);
-  });
-
   test("validateLocaleData lives in a neutral module to avoid an import cycle", async () => {
-    // bootstrap.ts needs the validator and locale-overrides.ts needs the seed.
-    // If the validator lived in locale-overrides.ts those two would import each
-    // other. Mirrors why validateTimezoneData sits in timezone-helpers.ts.
+    // bootstrap.ts needs the validator; it must not pull in the overrides.
     const fs = await import("node:fs");
     const helpers = fs.readFileSync("src/content/injected/locale-helpers.ts", "utf8");
     expect(helpers).toContain("export function validateLocaleData");

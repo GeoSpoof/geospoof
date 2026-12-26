@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { defineConfig, loadEnv, type Plugin } from "vite";
-import { resolve } from "path";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "fs";
+import { dirname, resolve } from "path";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { build as esbuild } from "esbuild";
 import {
   generateManifest,
@@ -9,6 +9,7 @@ import {
   resolveManifestVersion,
   type BrowserTarget,
 } from "./src/build/manifest.ts";
+import { earlyFiles } from "./src/shared/early-files.ts";
 
 // Vite 8's forthcoming native config loader does not inject the CommonJS
 // `__dirname`. Derive it from `import.meta.dirname` (Node >= 20.11, which both
@@ -23,10 +24,11 @@ const __dirname = import.meta.dirname;
  * - Sets the __CHROMIUM__ build-time define
  * - Generates the correct manifest.json for the target
  * - Copies static assets (HTML, CSS, icons) to dist/
+ * - For Firefox: writes the packaged early-value files
  * - For Chromium: re-bundles content scripts as IIFE (service worker and
  *   popup load as ES modules, but content scripts run as classic scripts)
  */
-function browserTargetPlugin(target: BrowserTarget): Plugin {
+function browserTargetPlugin(target: BrowserTarget, eventName: string): Plugin {
   /** Entry point file paths that need the polyfill on Chromium builds. */
   const entryPointPatterns = [
     /src[/\\]background[/\\]index\.ts$/,
@@ -145,6 +147,17 @@ function browserTargetPlugin(target: BrowserTarget): Plugin {
         });
       }
 
+      // Firefox: the files the background registers as document_start scripts
+      // so a page's first script already sees the spoofed values. `_b` matches
+      // `BOOT_KEY` in content/injected/bootstrap.ts.
+      if (target === "firefox") {
+        for (const file of earlyFiles(`${eventName}_b`)) {
+          const path = resolve(__dirname, "dist", file.path);
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, file.source);
+        }
+      }
+
       // Firefox and Safari: re-bundle content scripts as IIFE.
       if (target === "firefox" || target === "safari") {
         const contentScripts = ["content/content.js", "content/injected.js"];
@@ -219,6 +232,8 @@ export default defineConfig(({ mode }) => {
   // Resolve browser target from BROWSER env var (default: "firefox")
   const browserTarget = resolveBrowserTarget(process.env.BROWSER || env.BROWSER);
 
+  const eventName = env.EVENT_NAME || "__x_evt";
+
   return {
     build: {
       outDir: "dist",
@@ -243,7 +258,7 @@ export default defineConfig(({ mode }) => {
       },
     },
 
-    plugins: [browserTargetPlugin(browserTarget)],
+    plugins: [browserTargetPlugin(browserTarget, eventName)],
 
     resolve: {
       alias: {
@@ -256,7 +271,7 @@ export default defineConfig(({ mode }) => {
     },
 
     define: {
-      "process.env.EVENT_NAME": JSON.stringify(env.EVENT_NAME || "__x_evt"),
+      "process.env.EVENT_NAME": JSON.stringify(eventName),
       "process.env.NODE_ENV": JSON.stringify(mode),
       "process.env.DEBUG": JSON.stringify(env.DEBUG || "false"),
     },

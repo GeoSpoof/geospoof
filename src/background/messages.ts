@@ -9,6 +9,7 @@ import type {
   SetProtectionStatusPayload,
   SetWebRTCProtectionPayload,
   SetPreserveGeoPromptPayload,
+  SetEarlyProtectionPayload,
   SetDebuggerModePayload,
   AnnounceWorkerFetchPayload,
   GeocodeQueryPayload,
@@ -96,7 +97,7 @@ import { syncVpnLocation, clearIpGeoCache, clearEndpointCooldowns } from "./vpn-
 import { adoptPendingSettingsFromApp } from "./app-bridge";
 import { allowlistWorkerUrl, isSameOriginWorker, tabPageUrlCache } from "./worker-request-filter";
 import { beforePageDelivery, syncDebuggerSpoofing } from "./debugger-spoof";
-import { updateBootstrapRegistration } from "./bootstrap-register";
+import { earlyGroupPatternCount } from "./bootstrap-register";
 import { adoptClockBucket, reschedulePrecisionRollover } from "./precision-cadence";
 import {
   isSiteLocationEntrySuperseded,
@@ -244,6 +245,13 @@ export async function handleMessage(
         logger.debug("Setting preserve-geolocation-prompt:", message.payload);
         await handleSetPreserveGeoPrompt(message.payload as SetPreserveGeoPromptPayload);
         return { success: true };
+
+      case "SET_EARLY_PROTECTION":
+        await handleSetEarlyProtection(message.payload as SetEarlyProtectionPayload);
+        return { success: true };
+
+      case "GET_EARLY_PROTECTION_COST":
+        return { groupPatterns: await earlyGroupPatternCount(await loadSettings()) };
 
       case "SET_DEBUGGER_MODE":
         logger.debug("Setting debugger mode:", message.payload);
@@ -618,6 +626,14 @@ export async function handleSetPreserveGeoPrompt(
   await broadcastSettingsToTabs(settings);
 }
 
+/**
+ * Turn "Instant timezone protection" on or off. The save's write window
+ * re-registers or removes the early files; pages already open don't change.
+ */
+export async function handleSetEarlyProtection(payload: SetEarlyProtectionPayload): Promise<void> {
+  await updateSettings({ earlyProtection: payload.enabled === true });
+}
+
 export async function handleCompleteOnboarding(): Promise<void> {
   await updateSettings({ onboardingCompleted: true });
   logger.info("Onboarding completed");
@@ -907,8 +923,7 @@ export async function handleSetPrecision(
  * rollover alarm.
  *
  * Repairs the cadence (anything invalid becomes "never"), persists it, then
- * re-registers the Firefox bootstrap, broadcasts, and schedules or clears the
- * rollover alarm. A non-Never cadence also persists a valid `precisionSeed`
+ * broadcasts and schedules or clears the rollover alarm. A non-Never cadence also persists a valid `precisionSeed`
  * when none is stored. `locationPrecision` is never touched.
  *
  * Resolves `{ error: "STORAGE_ERROR" }` when the save fails, with nothing
@@ -953,13 +968,7 @@ export async function applyPrecisionCadence(
       : undefined;
 
   try {
-    // saveSettings' fire-and-forget registration may have resolved the old
-    // period; this one queues after it, so the bootstrap ends on the new one.
-    await Promise.all([
-      adopted,
-      updateBootstrapRegistration(settings),
-      broadcastSettingsToTabs(settings),
-    ]);
+    await Promise.all([adopted, broadcastSettingsToTabs(settings)]);
   } finally {
     // The save succeeded, so the alarm must follow the persisted cadence even
     // if the broadcast rejected. Never rejects, so it can't mask that error.
@@ -1041,8 +1050,8 @@ function newSiteLocationId(list: readonly SiteLocation[]): string {
  * names the place, then RE-LOADS settings and re-checks conflicts and capacity
  * before writing, because a concurrent save, VPN resync, or app adoption may
  * have landed during the awaits. Broadcasts, re-badges, and re-syncs CDP after
- * a successful save (`saveSettings` already pushes REGION_UPDATE and the
- * bootstrap). The re-load through delivery runs in the site-location queue
+ * a successful save (`saveSettings` already pushes REGION_UPDATE and
+ * re-registers the early files). The re-load through delivery runs in the site-location queue
  * (`site-location-queue.ts`), so overlapping list changes can't erase each
  * other. An edit whose entry was written meanwhile by a remove or save that
  * arrived after it, or changed or removed by an app action newer than it,

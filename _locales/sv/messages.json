@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Kör skyddet allra först vid sidladdningar, så att webbplatser får mindre tid att läsa din riktiga tidszon. Begär Firefox-behörigheten ”userScripts”.",
+    "message": "Tillämpar din tidszon allra först vid sidladdningar, så att webbplatser får mindre chans att läsa din riktiga.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "Dina webbplatslistor är stora ($COUNT$ domäner), så detta använder cirka $MB$ MB mer minne för varje öppen webbplats.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Förfalskning på motornivå",

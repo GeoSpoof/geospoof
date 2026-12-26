@@ -24,7 +24,6 @@ import {
   mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
-import { seedFromBootstrap } from "./bootstrap";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -34,17 +33,12 @@ const logger = createLogger("INJ");
  * property gets replaced (`globalThis` for the top-level realm, the iframe
  * window for iframe realms); `originalDate` is that realm's native `Date`
  * constructor captured before the swap; `functionProto` is that realm's
- * `Function.prototype` (so `Object.getPrototypeOf(Date)` matches native);
- * `seed` is an optional per-call hook run at the top of the constructor —
- * the top-level realm passes `seedFromBootstrap` to close the
- * document_start race, iframe realms are patched after bootstrap so they
- * omit it.
+ * `Function.prototype` (so `Object.getPrototypeOf(Date)` matches native).
  */
 export interface DateConstructorRealm {
   target: object;
   originalDate: DateConstructor;
   functionProto: object;
-  seed?: () => void;
 }
 
 /**
@@ -55,7 +49,6 @@ export interface DateConstructorRealm {
  */
 export function installDateConstructorOn(realm: DateConstructorRealm): void {
   const { target, functionProto } = realm;
-  const seed = realm.seed;
   // The realm's native Date + Date.parse, captured before the swap. Named
   // `OriginalDate` locally so the shared body below reads identically for
   // every realm.
@@ -77,12 +70,6 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
     // raw constructor bypasses the stripConstruct scrub net (a constructor can't
     // be a method-shorthand), so the scrub lives inline here.
     try {
-      // Close the document_start race for `new Date()` snapshots taken in the
-      // page's first script — seed from the early bootstrap global if present
-      // (Firefox). No-op once seeded or once the settings event has arrived.
-      // Iframe realms pass no seed (patched after bootstrap).
-      seed?.();
-
       // Capture new.target so subclassing / Reflect.construct preserve the
       // caller's prototype (native fidelity). Undefined ⇒ called without `new`.
       const nt: AnyFunction | undefined = new.target as AnyFunction | undefined;
@@ -299,14 +286,12 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
 
 /**
  * Install the Date constructor + Date.parse overrides on the top-level
- * realm (`globalThis`), passing the bootstrap seed hook to close the
- * document_start race.
+ * realm (`globalThis`).
  */
 export function installDateConstructor(): void {
   installDateConstructorOn({
     target: globalThis,
     originalDate: CapturedOriginalDate,
     functionProto: Function.prototype,
-    seed: seedFromBootstrap,
   });
 }

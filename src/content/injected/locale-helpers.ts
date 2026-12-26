@@ -12,7 +12,7 @@ import type { LocaleData } from "./types";
 
 /**
  * Structural check on locale data arriving from the content script or from the
- * document_start bootstrap global.
+ * packaged early files.
  *
  * The background already validated the tag and confirmed the engine supports it,
  * so this guards only against a malformed or truncated message — but it must be

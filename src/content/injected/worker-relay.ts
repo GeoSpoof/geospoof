@@ -476,9 +476,9 @@ function pageUsesTrustedTypes(scriptURL: unknown): boolean {
  * Whether a dedicated inline classic worker created now should be held: no
  * settings yet, the give-up latch isn't set, the payload isn't already
  * known, and the document is under the held-worker cap (Firefox only).
- * Before the settings event, only the Firefox bootstrap seed can set the
- * state in the third term, and a seed's values are safe to bake into a
- * worker, so those pages keep the direct, patched path.
+ * Before the settings event, only Firefox's early values can set the state in
+ * the third term, and they're safe to bake into a worker, so those pages keep
+ * the direct, patched path.
  */
 export function relayApplies(): boolean {
   return (
