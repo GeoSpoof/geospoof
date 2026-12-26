@@ -306,15 +306,26 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
   const Native = container[name] as IntlCtor | undefined;
   if (typeof Native !== "function") return; // not implemented on this engine
 
+  // ECMA-402 lets a page call only these (and DateTimeFormat) without `new`.
+  const callableWithoutNew = name === "NumberFormat" || name === "Collator";
   try {
     const Override = function (
       this: unknown,
       locales?: string | string[],
       options?: unknown
     ): object {
+      // Without `new`, the others throw: let the native do it (#311).
+      if (!new.target && !callableWithoutNew) {
+        try {
+          return Reflect.apply(Native as unknown as (...a: unknown[]) => object, this, []);
+        } catch (err) {
+          stripExtensionFramesFromStack(err);
+          throw err;
+        }
+      }
       // Honor new.target so `class X extends Intl.NumberFormat {}` and
       // Reflect.construct keep the subclass prototype. Called without `new`,
-      // these constructors still return an instance, so fall back to Native.
+      // NumberFormat and Collator still return an instance, so fall back to Native.
       const newTarget = (new.target ?? Native) as unknown as new (...a: unknown[]) => object;
       // Typed alias rather than `Native as never`, so `Reflect.construct` resolves
       // to its generic overload and yields `object` — no assertion needed on the

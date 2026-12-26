@@ -1055,7 +1055,11 @@ if (__locale && __locale.tag) {
           var Native = Intl[name];
           if (typeof Native !== "function") return; // not on this engine
           var nativeProto = Native.prototype;
+          // ECMA-402 lets a page call only these (and DateTimeFormat) without new.
+          var callableWithoutNew = name === "NumberFormat" || name === "Collator";
           function SpoofedIntlCtor() {
+            // The others throw without new: let the native do it.
+            if (!new.target && !callableWithoutNew) return Reflect.apply(Native, this, []);
             var args = Array.prototype.slice.call(arguments);
             var nt = new.target || Native;
             // Inject only when the caller requested no locale; an explicit

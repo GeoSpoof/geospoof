@@ -617,6 +617,48 @@ describe("Worker wrapper: early inline workers are relayed", () => {
   });
 });
 
+describe("Worker wrapper: subclasses and misuse (#311)", () => {
+  const subclass = (seen: unknown[]) =>
+    class Sub extends PageWorker() {
+      mine(): void {}
+      override postMessage(...args: unknown[]): void {
+        seen.push(args);
+      }
+    };
+
+  test("a relayed early worker keeps the page's class and never calls its methods", async () => {
+    const loaded = await load();
+    const seen: unknown[] = [];
+    const Sub = subclass(seen);
+    const w = new Sub(trackedBlobUrl());
+    expect(w).toBeInstanceOf(Sub);
+    expect(w.url).toBe(loaded.relayBlobUrl);
+    dispatchSettings(loaded.state);
+    // The init and the go went through the native postMessage, so the page's
+    // override saw neither of them, nor the relay key they carry.
+    expect(w.posts).toHaveLength(2);
+    expect(seen).toEqual([]);
+  });
+
+  test("a worker patched after settings keeps the page's class", async () => {
+    const loaded = await load();
+    dispatchSettings(loaded.state);
+    const Sub = subclass([]);
+    const w = new Sub(trackedBlobUrl());
+    expect(w).toBeInstanceOf(Sub);
+    expect(typeof w.mine).toBe("function");
+    await expectDirectPatched(w, loaded);
+  });
+
+  test("calling without new throws and constructs nothing", async () => {
+    await load();
+    const created = workerInstances.length;
+    const call = window.Worker as unknown as (url: string) => unknown;
+    expect(() => call(trackedBlobUrl())).toThrow(TypeError);
+    expect(workerInstances).toHaveLength(created);
+  });
+});
+
 describe("Worker wrapper: what the page can observe", () => {
   /** True when the nearest caller frame with a file location is GeoSpoof source. */
   const GEOSPOOF_FRAME = /[\\/]src[\\/](content|shared)[\\/]/;
