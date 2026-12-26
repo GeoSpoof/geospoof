@@ -46,6 +46,19 @@ import { createLogger } from "@/shared/utils/debug-logger";
 const logger = createLogger("INJ");
 
 /**
+ * The children of `node` when it's a DocumentFragment (they move out on
+ * insertion, so they're read first), else null. Never throws: a missing or
+ * non-Node argument reaches the native, which throws its own error.
+ */
+function fragmentChildren(node: unknown): Node[] | null {
+  try {
+    return nodeTypeOf(node) === 11 ? ArrayFrom(childNodesOf(node)) : null; // DOCUMENT_FRAGMENT_NODE
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Install DOM insertion method wrappers and MutationObserver fallback.
  * Called by index.ts during initialization.
  */
@@ -54,11 +67,10 @@ export function installDomInsertionWrapping(): void {
   // When a DocumentFragment is appended, its children move to the parent
   // and the fragment becomes empty. We snapshot children before insertion.
   installOverride(Node.prototype, "appendChild", function <T extends Node>(this: Node, node: T): T {
-    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
-    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
+    const children = fragmentChildren(node);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
     const result = callNative<any>(originalAppendChild, this, arguments);
-    if (isFragment) {
+    if (children) {
       logger.trace("DOM insertion (appendChild): DocumentFragment, scanning children");
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
@@ -75,11 +87,10 @@ export function installDomInsertionWrapping(): void {
   installOverride(Node.prototype, "insertBefore", function <
     T extends Node,
   >(this: Node, node: T, _ref: Node | null): T {
-    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
-    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
+    const children = fragmentChildren(node);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
     const result = callNative<any>(originalInsertBefore, this, arguments);
-    if (isFragment) {
+    if (children) {
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         scanAndPatchIframes(child);
@@ -95,11 +106,10 @@ export function installDomInsertionWrapping(): void {
   installOverride(Node.prototype, "replaceChild", function <
     T extends Node,
   >(this: Node, node: Node, _old: T): T {
-    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
-    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
+    const children = fragmentChildren(node);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
     const result = callNative<any>(originalReplaceChild, this, arguments);
-    if (isFragment) {
+    if (children) {
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         scanAndPatchIframes(child);

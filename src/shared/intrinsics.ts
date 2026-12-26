@@ -424,6 +424,11 @@ export const addedNodesOf = getter<NodeList>(
   typeof MutationRecord === "function" ? MutationRecord.prototype : undefined,
   "addedNodes"
 );
+/** A Blob's `type`, read with the native getter (`worklet-patching.ts` checks a module's MIME type). */
+export const blobTypeOf = getter<string>(
+  typeof Blob === "function" ? Blob.prototype : undefined,
+  "type"
+);
 export const urlHref = getter<string>(
   typeof URL === "function" ? URL.prototype : undefined,
   "href"

@@ -29,6 +29,12 @@ describe("DOM insertion overrides", () => {
     Reflect.apply((host as unknown as Record<string, (...a: unknown[]) => unknown>)[method], host, [
       arg,
     ]);
+  const callN = (host: HTMLElement, method: string, args: unknown[]): unknown =>
+    Reflect.apply(
+      (host as unknown as Record<string, (...a: unknown[]) => unknown>)[method],
+      host,
+      args
+    );
   const calls: Array<[string, (host: HTMLElement) => unknown]> = [
     [
       "insertBefore with one argument",
@@ -43,6 +49,32 @@ describe("DOM insertion overrides", () => {
       (h) => call1(h, "insertAdjacentElement", "beforeend"),
     ],
     ["insertAdjacentHTML with one argument", (h) => call1(h, "insertAdjacentHTML", "beforeend")],
+    // The fragment check reads the argument before the native runs; it must
+    // not throw first, with an error of its own.
+    ...(["appendChild", "insertBefore", "replaceChild"] as const).flatMap(
+      (method): Array<[string, (host: HTMLElement) => unknown]> => [
+        [`${method} with no argument`, (h) => callN(h, method, [])],
+        [`${method} with a non-Node argument`, (h) => callN(h, method, [{}, null])],
+        [
+          `${method} on a non-Node receiver with no argument`,
+          () =>
+            Reflect.apply(
+              Node.prototype[method] as (...a: unknown[]) => unknown,
+              Object.create(null),
+              []
+            ),
+        ],
+        [
+          `${method} on a non-Node receiver`,
+          () =>
+            Reflect.apply(
+              Node.prototype[method] as (...a: unknown[]) => unknown,
+              Object.create(null),
+              [document.createElement("i"), null]
+            ),
+        ],
+      ]
+    ),
   ];
   const expected: Record<string, string> = {};
 

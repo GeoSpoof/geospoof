@@ -120,6 +120,61 @@ test.describe("default settings", () => {
     ).toEqual([]);
   });
 
+  test("a module that isn't a JavaScript MIME type fails as it does natively", async ({
+    context,
+    server,
+    reference,
+  }) => {
+    // Browsers refuse a module worker or worklet module of any other type.
+    // Re-emitting it as JavaScript would make the load succeed only with the
+    // extension, which identifies it.
+    const probe = async () => {
+      const out: Record<string, string> = {};
+      const worker = (url: string) =>
+        new Promise<string>((resolve) => {
+          const w = new Worker(url, { type: "module" });
+          w.onmessage = () => resolve("ok");
+          w.onerror = () => resolve("error");
+          setTimeout(() => resolve("timeout"), 3000);
+        });
+      const worklet = async (url: string) => {
+        try {
+          await new OfflineAudioContext(1, 128, 44100).audioWorklet.addModule(url);
+          return "ok";
+        } catch (e) {
+          return `fail:${(e as Error).name}`;
+        }
+      };
+      const workerSource = "postMessage(1)";
+      const workletSource = `registerProcessor("p", class extends AudioWorkletProcessor { process() { return false } })`;
+      for (const type of ["", "text/plain", "text/javascript"]) {
+        out[`worker blob "${type}"`] = await worker(
+          URL.createObjectURL(new Blob([workerSource], { type }))
+        );
+        out[`worklet blob "${type}"`] = await worklet(
+          URL.createObjectURL(new Blob([workletSource], { type }))
+        );
+      }
+      for (const type of ["text/plain", ""]) {
+        out[`worker data "${type}"`] = await worker(
+          `data:${type},${encodeURIComponent(workerSource)}`
+        );
+        out[`worklet data "${type}"`] = await worklet(
+          `data:${type},${encodeURIComponent(workletSource)}`
+        );
+      }
+      return out;
+    };
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await native.evaluate(probe);
+    expect(expected['worker blob "text/plain"']).not.toBe("ok");
+    expect(expected['worker blob "text/javascript"']).toBe("ok");
+    expect(await page.evaluate(probe)).toEqual(expected);
+    await native.close();
+  });
   test("addModule keeps its native shape", async ({ context, server, reference }) => {
     const probe = () => {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- only inspected

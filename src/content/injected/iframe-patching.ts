@@ -757,6 +757,19 @@ function installIframeOverrides(iframeWindow: Window): void {
         replaceChild: (n: Node, o: Node) => Node;
       };
 
+      // A DocumentFragment's children, read before they move; null for
+      // anything else. Never throws, so a missing or non-Node argument
+      // reaches the native, which throws its own error.
+      const fragmentChildrenHere = (node: unknown): Array<Node> | null => {
+        try {
+          return iframeDocumentFragmentCtor !== undefined &&
+            node instanceof iframeDocumentFragmentCtor
+            ? ArrayFrom(childNodesOf(node))
+            : null;
+        } catch {
+          return null;
+        }
+      };
       const origAppendChild = nodeProto.appendChild;
 
       const origInsertBefore = nodeProto.insertBefore;
@@ -764,11 +777,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       const origReplaceChild = nodeProto.replaceChild;
 
       installOverride(nodeProto, "appendChild", function <T extends Node>(this: Node, node: T): T {
-        const isFrag =
-          iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
+        const children = fragmentChildrenHere(node);
         const result = callNative<T>(origAppendChild, this, arguments);
-        if (isFrag) {
+        if (children) {
           for (let i = 0; i < children.length; i++) {
             const c = children[i];
             scanAndPatchIframesHere(c);
@@ -782,11 +793,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       installOverride(nodeProto, "insertBefore", function <
         T extends Node,
       >(this: Node, node: T, _ref: Node | null): T {
-        const isFrag =
-          iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
+        const children = fragmentChildrenHere(node);
         const result = callNative<T>(origInsertBefore, this, arguments);
-        if (isFrag) {
+        if (children) {
           for (let i = 0; i < children.length; i++) {
             const c = children[i];
             scanAndPatchIframesHere(c);
@@ -800,11 +809,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       installOverride(nodeProto, "replaceChild", function <
         T extends Node,
       >(this: Node, node: Node, _old: T): T {
-        const isFrag =
-          iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
+        const children = fragmentChildrenHere(node);
         const result = callNative<T>(origReplaceChild, this, arguments);
-        if (isFrag) {
+        if (children) {
           for (let i = 0; i < children.length; i++) {
             const c = children[i];
             scanAndPatchIframesHere(c);

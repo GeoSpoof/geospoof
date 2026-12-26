@@ -26,6 +26,12 @@
  * stop the worker. The cost is that modules the page's code imports
  * statically run before the payload (Known Limitations #1).
  *
+ * Only a module that would load natively is patched: one whose `blob:` Blob
+ * type or `data:` MIME type is a JavaScript MIME type. Browsers refuse a
+ * module of any other type, so re-emitting it as JavaScript would make a load
+ * succeed that fails without the extension. The composed `blob:` keeps the
+ * page's Blob type.
+ *
  * Left unpatched: worklet and module-worker modules from http(s) URLs (on
  * Firefox, the response filter patches module workers but not worklets),
  * `blob:` URLs minted before GeoSpoof's script ran or revoked, and module
@@ -45,9 +51,12 @@ import {
   NativeBlob,
   NativePromise,
   NativeURL,
+  blobTypeOf,
   nativeBind,
   nativeCreateObjectURL,
   promiseThen,
+  stringCharCodeAt,
+  stringIndexOf,
   stringSlice,
   stringToLowerCase,
 } from "@/shared/intrinsics";
@@ -106,6 +115,66 @@ function schemeOf(url: string): "blob" | "data" | null {
 
 const MODULE_TYPE = "text/javascript";
 
+// The WHATWG MIME Sniffing standard's JavaScript MIME type essences, the only
+// types a browser runs as a module script.
+const JS_MIME_ESSENCES = [
+  "application/ecmascript",
+  "application/javascript",
+  "application/x-ecmascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "text/javascript",
+  "text/javascript1.0",
+  "text/javascript1.1",
+  "text/javascript1.2",
+  "text/javascript1.3",
+  "text/javascript1.4",
+  "text/javascript1.5",
+  "text/jscript",
+  "text/livescript",
+  "text/x-ecmascript",
+  "text/x-javascript",
+];
+
+/** Tab, LF, FF, CR, space: what the MIME and data: URL parsers strip. */
+function isStrippable(code: number): boolean {
+  return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
+}
+
+/**
+ * Whether a MIME type string (a Blob's `type`, or a `data:` URL's type
+ * before the comma) names a JavaScript MIME type. Its essence is the part
+ * before any `;`, without surrounding whitespace, compared case-insensitively.
+ */
+export function isJavaScriptMimeType(type: string): boolean {
+  const semi = stringIndexOf(type, ";");
+  let end = semi === -1 ? type.length : semi;
+  let start = 0;
+  while (start < end && isStrippable(stringCharCodeAt(type, start))) start++;
+  while (end > start && isStrippable(stringCharCodeAt(type, end - 1))) end--;
+  const essence = stringToLowerCase(stringSlice(type, start, end));
+  for (let i = 0; i < JS_MIME_ESSENCES.length; i++) {
+    if (JS_MIME_ESSENCES[i] === essence) return true;
+  }
+  return false;
+}
+
+/** The Blob's type when it names JavaScript, else null (leave the module alone). */
+function javaScriptBlobType(blob: Blob): string | null {
+  try {
+    const type = blobTypeOf(blob);
+    return typeof type === "string" && isJavaScriptMimeType(type) ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a `data:` URL's MIME type (before the comma) names JavaScript. */
+function isJavaScriptDataUrl(url: string): boolean {
+  const comma = stringIndexOf(url, ",");
+  return comma !== -1 && isJavaScriptMimeType(stringSlice(url, 5, comma));
+}
+
 interface Composed {
   url: string;
   /** Release the URLs we minted, once the module has loaded (or failed). */
@@ -114,7 +183,8 @@ interface Composed {
 
 /**
  * The page's worklet module behind an import of the payload module, in a URL
- * of the page's scheme. Null when the source can't be reached.
+ * of the page's scheme. Null when the source can't be reached or isn't a
+ * JavaScript MIME type.
  */
 function composeWorkletModule(
   url: string,
@@ -126,9 +196,11 @@ function composeWorkletModule(
   if (scheme === "blob") {
     const original = lookupBlob(url);
     if (!original) return null;
+    const type = javaScriptBlobType(original);
+    if (type === null) return null;
     const payloadUrl = nativeCreateObjectURL(new NativeBlob([payload], { type: MODULE_TYPE }));
     const composedUrl = nativeCreateObjectURL(
-      new NativeBlob([`import ${JSONStringify(payloadUrl)};\n`, original], { type: MODULE_TYPE })
+      new NativeBlob([`import ${JSONStringify(payloadUrl)};\n`, original], { type })
     );
     return {
       url: composedUrl,
@@ -139,6 +211,7 @@ function composeWorkletModule(
     };
   }
   if (scheme === "data") {
+    if (!isJavaScriptDataUrl(url)) return null;
     const source = decodeData(url);
     if (source === null) return null;
     const payloadUrl = `data:${MODULE_TYPE};charset=utf-8,${encode(payload)}`;
@@ -152,8 +225,8 @@ function composeWorkletModule(
 
 /**
  * A module worker's source with the payload prepended, in a URL of the page's
- * scheme, or null to leave the worker as it is (nothing to apply yet, or the
- * source can't be reached). The caller constructs with it.
+ * scheme, or null to leave the worker as it is (nothing to apply yet, the
+ * source can't be reached, or it isn't a JavaScript MIME type). The caller constructs with it.
  */
 export function patchedModuleWorkerUrl(
   url: string,
@@ -168,9 +241,12 @@ export function patchedModuleWorkerUrl(
     if (scheme === "blob") {
       const original = lookupBlob(url);
       if (!original) return null;
-      return nativeCreateObjectURL(new NativeBlob([payload, original], { type: MODULE_TYPE }));
+      const type = javaScriptBlobType(original);
+      if (type === null) return null;
+      return nativeCreateObjectURL(new NativeBlob([payload, original], { type }));
     }
     if (scheme === "data") {
+      if (!isJavaScriptDataUrl(url)) return null;
       const source = decodeData(url);
       if (source === null) return null;
       return `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
