@@ -36,6 +36,16 @@ Prevents websites from detecting your real IP address through WebRTC, even when 
 
 Automatically adjusts your browser's timezone to match your spoofed location for consistency.
 
+<a id="instant-timezone-protection"></a>
+
+#### Instant timezone protection (Firefox)
+
+GeoSpoof's settings reach a page just after it starts loading. A site that reads your timezone in that moment gets your real one, and may keep showing it, even though the same check in the console a few seconds later shows the spoofed one.
+
+To get ahead of that on Firefox, open **Settings (the ⚙ gear in the popup header)**, and under **Advanced** turn on **Instant timezone protection**. Firefox asks you to allow the `userScripts` permission. Then reload your open tabs.
+
+It's off until you turn it on because Firefox only grants that permission when you ask for it. Some pages still don't get the early value, mostly when you use Filters or per-site locations; those behave as they would with the setting off. Chrome and Safari don't have this setting.
+
 <a id="location-precision"></a>
 
 ### Randomize location
