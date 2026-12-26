@@ -40,7 +40,7 @@ Automatically adjusts your browser's timezone to match your spoofed location for
 
 #### Instant timezone protection (Firefox)
 
-GeoSpoof's settings reach a page just after it starts loading. A site that reads your timezone in that moment gets your real one, and may keep showing it, even though the same check in the console a few seconds later shows the spoofed one.
+GeoSpoof's settings reach a page just after it starts loading. On Firefox and Chrome, GeoSpoof also gives most pages, and the frames inside them, their time zone and language before the page's first script runs. Some pages still get them a moment later, mostly when you use Filters or per-site locations. A site that reads your timezone in that moment gets your real one, and may keep showing it, even though the same check in the console a few seconds later shows the spoofed one.
 
 To get ahead of that on Firefox, open **Settings (the ⚙ gear in the popup header)**, and under **Advanced** turn on **Instant timezone protection**. Firefox asks you to allow the `userScripts` permission. Then reload your open tabs.
 

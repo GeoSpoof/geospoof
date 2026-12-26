@@ -55,11 +55,13 @@
 //
 // 5. Extension initialization race — Overrides install at
 //    document_start, but spoofing settings arrive asynchronously
-//    (50-250ms on cold page loads). A fingerprinting script that
-//    reads timezone synchronously in <head> can win that race and
-//    learn the real zone. Fundamental MV3 limitation. Dedicated inline
-//    workers created in this window are held until settings arrive
-//    (worker-relay.ts); the page's own early reads are not.
+//    (50-250ms on cold page loads). On Firefox and Chromium the static
+//    early seeds (seed.ts) hand most pages and frames their zone,
+//    language and WebRTC flag before their first script; where no seed
+//    applies (some Filters and per-site location setups, Safari), a
+//    script that reads timezone synchronously in <head> can still win
+//    that race. Dedicated inline workers created in this window are
+//    held until settings arrive (worker-relay.ts).
 //
 // 6. IP geolocation mismatch — The extension does not mask the
 //    user's IP address. Fingerprinting scripts cross-check public
@@ -87,6 +89,16 @@
 //
 // ────────────────────────────────────────────────────────────────────
 
+// 0. Frames the parent already patched. With `match_origin_as_fallback` the
+//    browser runs this script in same-origin `about:blank` and `about:srcdoc`
+//    frames too, which the parent's iframe patching (step 12) already covers.
+//    Installing a second set of overrides there stacks one `Date` wrapper on
+//    another and shifts local-time construction twice, so nothing below runs
+//    in such a frame (see `content/frame-guard.ts`).
+//    Not Safari, whose manifest doesn't set the key and is unchanged.
+import { isParentPatchedFrame } from "@/content/frame-guard";
+const active = __SAFARI__ || !isParentPatchedFrame();
+
 // 1. Settings listener — MUST be installed first so the window is ready
 //    to receive the CustomEvent from the content script as early as
 //    possible. Content script and injected script both run at
@@ -99,13 +111,13 @@
 //    script's module init gives us the widest possible window to
 //    catch the first dispatch on the first try.
 import { installSettingsListener } from "./settings-listener";
-installSettingsListener();
+if (active) installSettingsListener();
 
 // 2. Function masking infrastructure — toString masking must be installed
 //    before any of the behaviour-modifying overrides so that every
 //    subsequent override is indistinguishable from native code.
 import { initFunctionMasking } from "./function-masking";
-initFunctionMasking();
+if (active) initFunctionMasking();
 
 // 2b. Error-report sanitizer — installed right after function masking (so the
 //     self-URL is captured) and BEFORE any behaviour override can throw. Closes
@@ -115,7 +127,7 @@ initFunctionMasking();
 //     in every frame, including cross-origin) because Date/Intl overrides throw
 //     there too. A no-op on engines that anonymize content-script frames.
 import { installErrorReportSanitizer } from "./error-report-sanitizer";
-installErrorReportSanitizer();
+if (active) installErrorReportSanitizer();
 
 // 3. State module loads eagerly — original API references are captured at
 //    import time, before any overrides replace them.
@@ -129,20 +141,28 @@ import "./state";
 //     Chrome/Safari (no such global) and harmless if it runs before the
 //     bootstrap (the override hot paths re-attempt the seed lazily).
 import { seedFromBootstrap } from "./bootstrap";
-seedFromBootstrap();
+if (active) seedFromBootstrap();
+
+// 3c. Static early seeds (Firefox, Chromium). The background registers
+//     document_start MAIN-world content scripts, one file per value, that run
+//     right after this script and dispatch the zone, Reported Language and
+//     WebRTC flag on a per-build event. The listener applies them
+//     synchronously, before the page's first script (issue #295).
+import { installSeedListener } from "./seed";
+if (active && !__SAFARI__) installSeedListener();
 
 // 4. Date constructor override — must precede other Date-related overrides
 //    so the global Date is replaced before anything else uses it.
 import { installDateConstructor } from "./date-constructor";
-installDateConstructor();
+if (active) installDateConstructor();
 
 // 5. Geolocation overrides
 import { installGeolocationOverrides } from "./geolocation";
-installGeolocationOverrides();
+if (active) installGeolocationOverrides();
 
 // 6. Permissions override
 import { installPermissionsOverride } from "./permissions";
-installPermissionsOverride();
+if (active) installPermissionsOverride();
 
 // 6b. Locale overrides (navigator.language/languages, the Intl constructors
 //     other than DateTimeFormat, and the toLocale*/localeCompare family).
@@ -151,30 +171,30 @@ installPermissionsOverride();
 //     get their locale injection inside their EXISTING timezone-aware wrappers
 //     (steps 7 and 8) rather than being wrapped a second time here.
 import { installLocaleOverrides } from "./locale-overrides";
-installLocaleOverrides();
+if (active) installLocaleOverrides();
 
 // 7. Timezone overrides (getTimezoneOffset and Intl.DateTimeFormat)
 import { installTimezoneOverrides } from "./timezone-overrides";
-installTimezoneOverrides();
+if (active) installTimezoneOverrides();
 
 // 8. Date formatting overrides (toString, toDateString, toTimeString, toLocale*)
 import { installDateFormattingOverrides } from "./date-formatting";
-installDateFormattingOverrides();
+if (active) installDateFormattingOverrides();
 
 // 9. Date getter overrides (getHours, getMinutes, getDate, etc.)
 import { installDateGetterOverrides } from "./date-getters";
-installDateGetterOverrides();
+if (active) installDateGetterOverrides();
 
 // 10. Date setter overrides (setHours, setMinutes, setDate, etc.)
 //     Installed AFTER the getters so multi-argument setters that
 //     preserve omitted components read through the spoofed getters
 //     when they fall back to "current" values.
 import { installDateSetterOverrides } from "./date-setters";
-installDateSetterOverrides();
+if (active) installDateSetterOverrides();
 
 // 11. Temporal API overrides (feature-detected, no-ops if unavailable)
 import { installTemporalOverrides } from "./temporal";
-installTemporalOverrides();
+if (active) installTemporalOverrides();
 
 // ── Frame context detection ──────────────────────────────────────────
 // Determine whether this script is running in a cross-origin frame.
@@ -194,18 +214,27 @@ const isCrossOriginFrame = (() => {
   }
 })();
 
+// A document the page wrote itself (`data:` or `srcdoc`, e.g. TZP's probe
+// frame) that is cross-origin only because it's opaque: sandboxed, or `data:`.
+// Its workers would keep the real zone, and it isn't a third-party widget,
+// so worker patching (step 15) installs there. Third-party http frames keep
+// the skip, and so do opaque documents inside them: every ancestor with an
+// origin must be the top page's (see `isPageAuthoredOpaqueDocument`).
+import { isPageAuthoredOpaqueDocument as pageAuthoredOpaque } from "./frame-context";
+const isPageAuthoredOpaqueDocument = !__SAFARI__ && isCrossOriginFrame && pageAuthoredOpaque();
+
 // 12. Iframe patching (contentWindow/contentDocument getter overrides)
 import { installIframePatching } from "./iframe-patching";
-if (!isCrossOriginFrame) installIframePatching();
+if (active && !isCrossOriginFrame) installIframePatching();
 
 // 13. DOM insertion wrapping and MutationObserver fallback
 import { installDomInsertionWrapping } from "./dom-insertion";
-if (!isCrossOriginFrame) installDomInsertionWrapping();
+if (active && !isCrossOriginFrame) installDomInsertionWrapping();
 
 // 14. Document-level overrides (lastModified — ground-truth timezone
 //     surface used by TZP and similar fingerprinters)
 import { installDocumentOverrides } from "./document-overrides";
-installDocumentOverrides();
+if (active) installDocumentOverrides();
 
 // 15. Worker constructor interception. Wraps window.Worker and
 //     window.SharedWorker so that classic Workers get a timezone
@@ -220,7 +249,7 @@ installDocumentOverrides();
 //     inside third-party iframes (e.g. Cloudflare Turnstile) causes
 //     those scripts to detect tampering and break.
 import { installWorkerPatching } from "./worker-patching";
-if (!isCrossOriginFrame) installWorkerPatching();
+if (active && (!isCrossOriginFrame || isPageAuthoredOpaqueDocument)) installWorkerPatching();
 
 // 16. WebRTC IP-leak protection. Wraps RTCPeerConnection so no ICE
 //     candidates ever gather when the user enables WebRTC Protection
@@ -230,7 +259,7 @@ if (!isCrossOriginFrame) installWorkerPatching();
 //     constructor/getStats call so toggling the protection in the
 //     popup takes effect for new peer connections without a reload.
 import { installWebRTCOverride } from "./webrtc";
-installWebRTCOverride();
+if (active) installWebRTCOverride();
 
 // 18. XSLT / EXSLT date-time override. Wraps XSLTProcessor's transform
 //     methods so EXSLT's date:date-time() — which emits the real system
@@ -238,13 +267,13 @@ installWebRTCOverride();
 //     rewritten into the spoofed zone. Gecko-only in effect (Chromium/WebKit
 //     don't ship the EXSLT date extension); a harmless no-op elsewhere.
 import { installXsltOverrides } from "./xslt-overrides";
-installXsltOverrides();
+if (active) installXsltOverrides();
 
 import { createLogger } from "@/shared/utils/debug-logger";
 import { installActivationResponder } from "@/content/activation-responder";
 import { settingsReceived, spoofedLocation, spoofingEnabled } from "./state";
 const logger = createLogger("INJ");
-logger.info("Geolocation API overrides installed");
+if (active) logger.info("Geolocation API overrides installed");
 
 // The activation page must be acknowledged by the MAIN-world engine, not the
 // isolated relay. Installing this only after every override above has returned
@@ -252,7 +281,9 @@ logger.info("Geolocation API overrides installed");
 // the live state bindings also keep it silent until real, enabled settings with
 // a selected location have arrived. The responder discloses no settings or
 // coordinates and is restricted to the dedicated first-party top-level route.
-installActivationResponder(
-  () => settingsReceived && spoofingEnabled && spoofedLocation !== null,
-  (message) => logger.debug(message)
-);
+if (active) {
+  installActivationResponder(
+    () => settingsReceived && spoofingEnabled && spoofedLocation !== null,
+    (message) => logger.debug(message)
+  );
+}

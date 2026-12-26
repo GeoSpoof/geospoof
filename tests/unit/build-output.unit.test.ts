@@ -374,3 +374,28 @@ describe("Safari manifest version (GEOSPOOF_APP_VERSION)", () => {
     }
   );
 });
+
+describe("match_origin_as_fallback (issue #295)", () => {
+  type Entry = Record<string, unknown>;
+  const entries = (m: Record<string, unknown>) => m.content_scripts as Entry[];
+
+  test("Firefox and Chromium run both content scripts in opaque frames", () => {
+    for (const m of [firefoxManifest(), chromiumManifest()]) {
+      const cs = entries(m);
+      expect(cs.map((e) => e.js)).toEqual([["content/content.js"], ["content/injected.js"]]);
+      for (const e of cs) expect(e.match_origin_as_fallback).toBe(true);
+    }
+  });
+
+  test("Safari is unchanged: no entry carries the key", () => {
+    for (const e of entries(safariManifest())) {
+      expect(e).not.toHaveProperty("match_origin_as_fallback");
+    }
+  });
+
+  test("the key needs every match pattern's path to be *", () => {
+    for (const m of [firefoxManifest(), chromiumManifest()]) {
+      for (const e of entries(m)) expect(e.matches).toEqual(["<all_urls>"]);
+    }
+  });
+});

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { resolve } from "path";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { build as esbuild } from "esbuild";
 import {
   generateManifest,
@@ -9,6 +9,7 @@ import {
   resolveManifestVersion,
   type BrowserTarget,
 } from "./src/build/manifest.ts";
+import { buildSeedFiles } from "./src/shared/seed/catalog.ts";
 
 // Vite 8's forthcoming native config loader does not inject the CommonJS
 // `__dirname`. Derive it from `import.meta.dirname` (Node >= 20.11, which both
@@ -25,8 +26,9 @@ const __dirname = import.meta.dirname;
  * - Copies static assets (HTML, CSS, icons) to dist/
  * - For Chromium: re-bundles content scripts as IIFE (service worker and
  *   popup load as ES modules, but content scripts run as classic scripts)
+ * - For Firefox and Chromium: writes the early-seed files under seed/
  */
-function browserTargetPlugin(target: BrowserTarget): Plugin {
+function browserTargetPlugin(target: BrowserTarget, eventName: string): Plugin {
   /** Entry point file paths that need the polyfill on Chromium builds. */
   const entryPointPatterns = [
     /src[/\\]background[/\\]index\.ts$/,
@@ -124,6 +126,17 @@ function browserTargetPlugin(target: BrowserTarget): Plugin {
         cpSync(siteGroupsSrc, resolve(__dirname, "dist/site-groups"), { recursive: true });
       }
 
+      // Early seeds (issue #295): one static file per time zone, Reported
+      // Language tag and WebRTC flag, which the background registers as
+      // MAIN-world content scripts (src/shared/seed/catalog.ts). Not Safari:
+      // its registration and match_origin_as_fallback behaviour are unmeasured.
+      if (target === "firefox" || target === "chromium") {
+        for (const [file, source] of buildSeedFiles(eventName)) {
+          const out = resolve(__dirname, "dist", file);
+          mkdirSync(resolve(out, ".."), { recursive: true });
+          writeFileSync(out, source);
+        }
+      }
       // Copy icons directory
       const iconsSrc = resolve(__dirname, "icons");
       if (existsSync(iconsSrc)) {
@@ -218,6 +231,7 @@ export default defineConfig(({ mode }) => {
 
   // Resolve browser target from BROWSER env var (default: "firefox")
   const browserTarget = resolveBrowserTarget(process.env.BROWSER || env.BROWSER);
+  const eventName = env.EVENT_NAME || "__x_evt";
 
   return {
     build: {
@@ -243,7 +257,7 @@ export default defineConfig(({ mode }) => {
       },
     },
 
-    plugins: [browserTargetPlugin(browserTarget)],
+    plugins: [browserTargetPlugin(browserTarget, eventName)],
 
     resolve: {
       alias: {
@@ -256,7 +270,7 @@ export default defineConfig(({ mode }) => {
     },
 
     define: {
-      "process.env.EVENT_NAME": JSON.stringify(env.EVENT_NAME || "__x_evt"),
+      "process.env.EVENT_NAME": JSON.stringify(eventName),
       "process.env.NODE_ENV": JSON.stringify(mode),
       "process.env.DEBUG": JSON.stringify(env.DEBUG || "false"),
     },

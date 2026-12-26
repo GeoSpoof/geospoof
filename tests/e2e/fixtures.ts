@@ -72,6 +72,33 @@ window.__earlySubclass = new Promise((resolve) => {
 early.postMessage(null);
 </script></head><body></body></html>`;
 
+/**
+ * Runs in a probed frame: the zone its first script reads, the zone a second
+ * later, and the zone a blob: worker started then reads, posted to the top
+ * window with the tag from the query or the frame's name.
+ */
+export const FRAME_PROBE = `(() => {
+  const read = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const r = { first: read() };
+  const tag = self.__tag || new URLSearchParams(location.search).get("tag") || window.name;
+  setTimeout(() => {
+    r.later = read();
+    let w;
+    try {
+      w = new Worker(URL.createObjectURL(new Blob(
+        ["postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)"],
+        { type: "text/javascript" })));
+    } catch (e) { r.worker = "error " + e.name; top.postMessage({ tag, r }, "*"); return; }
+    w.onmessage = (e) => { r.worker = e.data; top.postMessage({ tag, r }, "*"); };
+    w.onerror = () => { r.worker = "worker error"; top.postMessage({ tag, r }, "*"); };
+  }, 1000);
+})()`;
+
+/** A frame document whose first script is {@link FRAME_PROBE}, reporting as `tag` when given. */
+export const probeDocument = (tag?: string): string =>
+  `<!doctype html><html><body><script>${tag ? `var __tag = ${JSON.stringify(tag)};` : ""}` +
+  `${FRAME_PROBE}</script></body></html>`;
+
 function handler(otherOrigin: () => string) {
   return (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -84,6 +111,18 @@ function handler(otherOrigin: () => string) {
         return send("text/html", EARLY);
       case "/early-subclass":
         return send("text/html", EARLY_SUBCLASS);
+      case "/frame-probe":
+        return send("text/html", probeDocument());
+      case "/makes-data-frame": {
+        // A frame that creates its own data: frame, which reports with the tag.
+        const child = JSON.stringify("data:text/html," + encodeURIComponent(probeDocument()));
+        return send(
+          "text/html",
+          `<!doctype html><html><body><script>const f = document.createElement("iframe");` +
+            `f.name = new URLSearchParams(location.search).get("tag");` +
+            `f.src = ${child}; document.body.append(f);</script></body></html>`
+        );
+      }
       case "/worker.js":
         return send("text/javascript", WORKER_JS);
       case "/with-cross-origin-frame":
@@ -121,6 +160,7 @@ export interface ExtensionHandle {
   setUpSpoof(options?: {
     webrtcProtection?: boolean;
     localeSpoofing?: Settings["localeSpoofing"];
+    siteLocations?: Settings["siteLocations"];
   }): Promise<void>;
 }
 
@@ -179,7 +219,8 @@ export const test = base.extend<
     // local test servers. The extension's service worker isn't covered by this
     // route, so the setup stores the location instead of searching for one,
     // which is what would make it call the geocoder and the geo-tz CDN.
-    await context.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, (route) => route.abort());
+    // `localhost` reaches the same servers as a second site.
+    await context.route(/^https?:\/\/(?!(?:127\.0\.0\.1|localhost)[:/])/, (route) => route.abort());
     await use(context);
     await context.close();
   },
@@ -210,6 +251,7 @@ export const test = base.extend<
         // Fixed, so pages can be checked for an exact accuracy (auto derives one).
         accuracySetting: { mode: "fixed", meters: SPOOF.accuracy },
         localeSpoofing: options.localeSpoofing ?? DEFAULT_SETTINGS.localeSpoofing,
+        siteLocations: options.siteLocations ?? DEFAULT_SETTINGS.siteLocations,
         lastUpdated: Date.now(),
       };
       await serviceWorker.evaluate(async (s) => {

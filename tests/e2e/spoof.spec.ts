@@ -157,11 +157,8 @@ test("timezone: a page's first synchronous script sees the spoofed zone", async 
   context,
   server,
 }) => {
-  test.info().annotations.push({
-    type: "known limitation",
-    description: `#3 Extension initialization race: settings arrive after the page's first scripts. ${KNOWN_LIMITATIONS}`,
-  });
-  test.fail();
+  // The early seed (issue #295) applies the zone before the page's first
+  // script; Known Limitation #3 now covers geolocation and some Filters setups.
   const page = await context.newPage();
   await page.goto(`${server.origin}/early`);
   const early = await page.evaluate(
