@@ -419,7 +419,7 @@ function requestSettings(reason: SettingsRequestReason): void {
 
 // A page restored from the back/forward cache keeps this content script, but
 // it was cached while pushes couldn't reach it, so it asks again when shown.
-// A refresh dispatches once on the same per-build event (the document_start
+// A refresh dispatches once on the same per-document event (the document_start
 // retries ran on the first dispatch), and unchanged settings re-apply
 // identical state. Registered with addEventListener in the isolated world:
 // never `window.onpageshow`, which the page could read.
