@@ -354,6 +354,8 @@ function installIframeOverrides(iframeWindow: Window): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
     const iframePermsCtor = (iframeWindow as any).Permissions as { prototype: object } | undefined;
     if (!iframePerms?.query || !iframePermsCtor?.prototype) break permissionsSection;
+    // No geolocation API: leave the native answer (see installPermissionsOverride).
+    if (!iframeWindow.navigator.geolocation) break permissionsSection;
 
     const iframeOrigQuery = iframePerms.query.bind(iframePerms);
 

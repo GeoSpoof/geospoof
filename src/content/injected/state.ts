@@ -81,28 +81,35 @@ export const originalCall = Function.prototype.call;
 export const OriginalDate = Date;
 export const OriginalDateParse = Date.parse;
 
-// Geolocation originals (bound to navigator.geolocation)
-export const originalGetCurrentPosition = navigator.geolocation.getCurrentPosition.bind(
-  navigator.geolocation
-);
-export const originalWatchPosition = navigator.geolocation.watchPosition.bind(
-  navigator.geolocation
-);
-export const originalClearWatch = navigator.geolocation.clearWatch.bind(navigator.geolocation);
+// Geolocation originals. Null when the browser has no geolocation API
+// (Firefox's `geo.enabled=false`); nothing geolocation-related is overridden
+// then. Reading through the missing object would throw while this module loads,
+// and the whole injected script, timezone overrides included, would never run.
+//
+// The `orig*` refs are bound to `navigator.geolocation`. The `native*` refs are
+// unbound, and are invoked via `Reflect.apply(fn, self, args)` so the browser
+// performs its own WebIDL brand check and argument coercion against an arbitrary
+// `this` — reproducing the exact native TypeError (correct type, per-engine
+// message, native stack) when the override is called with a foreign `this` or
+// invalid arguments. See `reproduceNativeGeoError` in geolocation.ts. Reading the
+// property off the instance yields the same function object as
+// `Geolocation.prototype.<method>`.
+function captureGeolocationOriginals() {
+  const geolocation = navigator.geolocation as Geolocation | undefined;
+  if (!geolocation) return null;
+  /* eslint-disable @typescript-eslint/unbound-method */
+  return {
+    origGetCurrentPosition: geolocation.getCurrentPosition.bind(geolocation),
+    origWatchPosition: geolocation.watchPosition.bind(geolocation),
+    origClearWatch: geolocation.clearWatch.bind(geolocation),
+    nativeGetCurrentPosition: geolocation.getCurrentPosition,
+    nativeWatchPosition: geolocation.watchPosition,
+    nativeClearWatch: geolocation.clearWatch,
+  };
+  /* eslint-enable @typescript-eslint/unbound-method */
+}
 
-// Unbound native geolocation methods, captured before overrides are applied.
-// Unlike the bound `original*` refs above, these are invoked via
-// `Reflect.apply(fn, self, args)` so the browser performs its own WebIDL
-// brand check and argument coercion against an arbitrary `this` — reproducing
-// the exact native TypeError (correct type, per-engine message, native stack)
-// when the override is called with a foreign `this` or invalid arguments.
-// See `reproduceNativeGeoError` in geolocation.ts. Reading the property off the
-// instance yields the same function object as `Geolocation.prototype.<method>`.
-/* eslint-disable @typescript-eslint/unbound-method */
-export const nativeGetCurrentPosition = navigator.geolocation.getCurrentPosition;
-export const nativeWatchPosition = navigator.geolocation.watchPosition;
-export const nativeClearWatch = navigator.geolocation.clearWatch;
-/* eslint-enable @typescript-eslint/unbound-method */
+export const geolocationOriginals = captureGeolocationOriginals();
 
 // Date prototype originals
 // These are intentionally detached and always re-bound at call sites via `.call(this)`.
