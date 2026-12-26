@@ -1,258 +1,211 @@
 /**
- * Unit tests for waitForSettings and the deferred getCurrentPosition path.
+ * The injected script's settings listener against a hostile page.
  *
- * These tests cover the scenario where navigator.geolocation.getCurrentPosition
- * is called before the content script has dispatched settings — the "aggressive
- * window" bypass pattern used by fingerprinting sites.
- *
- * The key behaviours under test:
- * 1. waitForSettings resolves with { timedOut: false } when the event fires
- * 2. waitForSettings resolves with { timedOut: true } when the timeout expires
- * 3. getCurrentPosition defers and returns spoofed coords once settings arrive
- * 4. getCurrentPosition fires the error callback (not the real API) on timeout
+ * A page shares `window` and every built-in with this script, and it runs
+ * before the settings arrive. Each test is something a page could do then:
+ * forge the settings, replace a built-in the listener or a deferred call would
+ * use, or ask for a location early. None may bring back the real values.
  */
-
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
+import { presetChannel, SETTINGS_EVENT } from "../../helpers/channel";
 
-// ── Minimal in-process simulation of the injected script's state + modules ──
-//
-// We can't import the real injected modules directly (they reference browser
-// globals like navigator.geolocation that don't exist in jsdom the same way),
-// so we replicate the exact logic under test here. This keeps the tests fast
-// and focused on the specific behaviour we changed.
+const REAL = { latitude: 1.5, longitude: 2.5 };
+const SPOOFED = { latitude: 52.52, longitude: 13.405, accuracy: 20 };
+const SETTINGS = {
+  enabled: true,
+  location: SPOOFED,
+  timezone: { identifier: "Europe/Berlin", offset: 60, dstOffset: 60 },
+  locale: { tag: "de-DE", languages: ["de-DE", "de"] },
+  webrtcProtection: true,
+  preserveGeolocationPrompt: false,
+  debugLogging: false,
+  verbosityLevel: "INFO",
+};
 
-const EVENT_NAME = "__x_evt_test";
-const SETTINGS_WAIT_TIMEOUT = 3000;
+const nativeGet = vi.fn((ok: PositionCallback) => ok({ coords: REAL } as GeolocationPosition));
+const nativeWatch = vi.fn((ok: PositionCallback) => {
+  ok({ coords: REAL } as GeolocationPosition);
+  return 99;
+});
 
-// Mirrors state.ts mutable state
-let settingsReceived = false;
-let spoofingEnabled = false;
-let spoofedLocation: { latitude: number; longitude: number; accuracy: number } | null = null;
+class FakeGeolocation {}
 
-function resetState(): void {
-  settingsReceived = false;
-  spoofingEnabled = false;
-  spoofedLocation = null;
-}
-
-// Mirrors settings-listener.ts waitForSettings
-function waitForSettings(): Promise<{ timedOut: boolean }> {
-  if (settingsReceived) return Promise.resolve({ timedOut: false });
-  return new Promise<{ timedOut: boolean }>((resolve) => {
-    const onSettings = (): void => {
-      window.removeEventListener(EVENT_NAME, onSettings);
-      resolve({ timedOut: false });
-    };
-    window.addEventListener(EVENT_NAME, onSettings);
-    setTimeout(() => {
-      window.removeEventListener(EVENT_NAME, onSettings);
-      resolve({ timedOut: true });
-    }, SETTINGS_WAIT_TIMEOUT);
+beforeEach(() => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  nativeGet.mockClear();
+  nativeWatch.mockClear();
+  Object.assign(FakeGeolocation.prototype, {
+    getCurrentPosition: nativeGet,
+    watchPosition: nativeWatch,
+    clearWatch: vi.fn(),
   });
-}
-
-// Mirrors the deferred branch of getCurrentPositionOverride in geolocation.ts
-function simulateGetCurrentPosition(
-  successCallback: (pos: { coords: { latitude: number; longitude: number } }) => void,
-  errorCallback?: (err: { code: number; message: string }) => void,
-  originalGetCurrentPosition?: () => void
-): void {
-  if (settingsReceived) {
-    if (spoofingEnabled && spoofedLocation) {
-      setTimeout(() => successCallback({ coords: spoofedLocation! }), 10);
-    } else {
-      originalGetCurrentPosition?.();
-    }
-    return;
-  }
-
-  void waitForSettings().then(({ timedOut }) => {
-    if (timedOut) {
-      errorCallback?.({ code: 3 /* TIMEOUT */, message: "Settings not received in time" });
-      return;
-    }
-    if (spoofingEnabled && spoofedLocation) {
-      setTimeout(() => successCallback({ coords: spoofedLocation! }), 10);
-    } else {
-      originalGetCurrentPosition?.();
-    }
+  vi.stubGlobal("Geolocation", FakeGeolocation);
+  // jsdom has no geolocation interfaces.
+  vi.stubGlobal("GeolocationPositionError", {
+    PERMISSION_DENIED: 1,
+    POSITION_UNAVAILABLE: 2,
+    TIMEOUT: 3,
   });
-}
-
-// Helper: dispatch a settings event to simulate the content script sending settings
-function dispatchSettings(enabled: boolean, location: typeof spoofedLocation): void {
-  settingsReceived = true;
-  spoofingEnabled = enabled;
-  spoofedLocation = location;
-  window.dispatchEvent(new CustomEvent(EVENT_NAME));
-}
-
-describe("waitForSettings", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    resetState();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  test("resolves immediately with timedOut:false when settingsReceived is already true", async () => {
-    settingsReceived = true;
-    const result = await waitForSettings();
-    expect(result).toEqual({ timedOut: false });
-  });
-
-  test("resolves with timedOut:false when event fires before timeout", async () => {
-    const promise = waitForSettings();
-
-    // Simulate settings arriving at 100ms
-    setTimeout(() => dispatchSettings(true, { latitude: 1, longitude: 2, accuracy: 10 }), 100);
-    await vi.runAllTimersAsync();
-
-    expect(await promise).toEqual({ timedOut: false });
-  });
-
-  test("resolves with timedOut:true when timeout fires before event", async () => {
-    const promise = waitForSettings();
-
-    // Advance past the full timeout without dispatching settings
-    await vi.advanceTimersByTimeAsync(SETTINGS_WAIT_TIMEOUT + 1);
-
-    expect(await promise).toEqual({ timedOut: true });
-  });
-
-  test("does not resolve with timedOut:true if event fires just before timeout", async () => {
-    const promise = waitForSettings();
-
-    // Fire event 1ms before timeout
-    setTimeout(
-      () => dispatchSettings(true, { latitude: 1, longitude: 2, accuracy: 10 }),
-      SETTINGS_WAIT_TIMEOUT - 1
-    );
-    await vi.runAllTimersAsync();
-
-    expect(await promise).toEqual({ timedOut: false });
-  });
-
-  test("cleans up event listener after event fires", async () => {
-    const removeSpy = vi.spyOn(window, "removeEventListener");
-
-    const promise = waitForSettings();
-    setTimeout(() => dispatchSettings(true, null), 50);
-    await vi.runAllTimersAsync();
-    await promise;
-
-    // The listener for EVENT_NAME should have been removed (event path removes it,
-    // the timeout cleanup also removes it — both are correct)
-    const removeCalls = removeSpy.mock.calls.filter((c) => c[0] === EVENT_NAME);
-    expect(removeCalls.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("cleans up event listener after timeout", async () => {
-    const addSpy = vi.spyOn(window, "addEventListener");
-    const removeSpy = vi.spyOn(window, "removeEventListener");
-
-    const promise = waitForSettings();
-    await vi.advanceTimersByTimeAsync(SETTINGS_WAIT_TIMEOUT + 1);
-    await promise;
-
-    const addCalls = addSpy.mock.calls.filter((c) => c[0] === EVENT_NAME);
-    const removeCalls = removeSpy.mock.calls.filter((c) => c[0] === EVENT_NAME);
-    expect(addCalls.length).toBe(removeCalls.length);
+  Object.defineProperty(navigator, "geolocation", {
+    value: new FakeGeolocation(),
+    configurable: true,
   });
 });
 
-describe("getCurrentPosition deferred path", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    resetState();
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "geolocation");
+});
+
+async function load() {
+  presetChannel();
+  const state = await import("@/content/injected/state");
+  const listener = await import("@/content/injected/settings-listener");
+  const geolocation = await import("@/content/injected/geolocation");
+  listener.installSettingsListener();
+  geolocation.installGeolocationOverrides();
+  return { state, listener };
+}
+
+/** What the content script does. */
+async function deliver(detail: object = SETTINGS): Promise<void> {
+  window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail }));
+  // The listener applies settings in a microtask, after the dispatch.
+  await Promise.resolve();
+}
+
+describe("forged settings", () => {
+  test("an event on the build's public name does nothing", async () => {
+    const { state } = await load();
+    await deliver();
+    const off = { enabled: false, location: null, timezone: null, locale: null };
+    for (const name of [process.env.EVENT_NAME || "__x_evt", "__x_evt"]) {
+      window.dispatchEvent(new CustomEvent(name, { detail: off }));
+    }
+    expect(state.spoofingEnabled).toBe(true);
+    expect(state.timezoneData).toEqual(SETTINGS.timezone);
+    expect(state.localeData).toEqual(SETTINGS.locale);
+    expect(state.webrtcProtectionEnabled).toBe(true);
   });
+});
 
-  afterEach(() => {
-    vi.useRealTimers();
+describe("replaced built-ins", () => {
+  test.each([
+    ["Number.isFinite", Number, "isFinite"],
+    ["Array.isArray", Array, "isArray"],
+    ["Array.prototype.every", Array.prototype, "every"],
+  ])("%s can't stop the timezone or language applying", async (_name, target, key) => {
+    const { state } = await load();
+    const spy = vi
+      .spyOn(target as unknown as Record<string, () => boolean>, key)
+      .mockReturnValue(false);
+    try {
+      await deliver();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(state.timezoneData).toEqual(SETTINGS.timezone);
+    expect(state.localeData).toEqual(SETTINGS.locale);
   });
+});
 
-  test("returns spoofed coords when settings arrive after the call", async () => {
-    const successCallback = vi.fn();
-    const errorCallback = vi.fn();
-    const originalGetCurrentPosition = vi.fn();
-
-    simulateGetCurrentPosition(successCallback, errorCallback, originalGetCurrentPosition);
-
-    // Settings arrive 200ms later with spoofing enabled
-    setTimeout(
-      () => dispatchSettings(true, { latitude: 51.5, longitude: -0.1, accuracy: 10 }),
-      200
+describe("location asked for before the settings", () => {
+  test("getCurrentPosition gets the spoofed point once they arrive", async () => {
+    await load();
+    const got = vi.fn();
+    navigator.geolocation.getCurrentPosition(got);
+    await deliver();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(got).toHaveBeenCalledTimes(1);
+    expect((got.mock.calls[0][0] as GeolocationPosition).coords.latitude).toBeCloseTo(
+      SPOOFED.latitude,
+      4
     );
-    await vi.runAllTimersAsync();
+    expect(nativeGet).not.toHaveBeenCalled();
+  });
 
-    expect(successCallback).toHaveBeenCalledOnce();
-    const pos = successCallback.mock.calls[0][0] as {
-      coords: { latitude: number; longitude: number };
+  test("watchPosition waits, and never calls the real API", async () => {
+    await load();
+    const got = vi.fn();
+    const id = navigator.geolocation.watchPosition(got);
+    expect(nativeWatch).not.toHaveBeenCalled();
+    await deliver();
+    await vi.advanceTimersByTimeAsync(100);
+    expect((got.mock.calls[0][0] as GeolocationPosition).coords.latitude).toBeCloseTo(
+      SPOOFED.latitude,
+      4
+    );
+    expect(nativeWatch).not.toHaveBeenCalled();
+    navigator.geolocation.clearWatch(id);
+    got.mockClear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(got).not.toHaveBeenCalled();
+  });
+
+  test("a watch cleared while waiting never starts", async () => {
+    await load();
+    const got = vi.fn();
+    navigator.geolocation.clearWatch(navigator.geolocation.watchPosition(got));
+    await deliver();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(got).not.toHaveBeenCalled();
+    expect(nativeWatch).not.toHaveBeenCalled();
+  });
+
+  test("with protection off, the held watch goes to the real API", async () => {
+    await load();
+    const got = vi.fn();
+    navigator.geolocation.watchPosition(got);
+    await deliver({ ...SETTINGS, enabled: false });
+    expect(nativeWatch).toHaveBeenCalledTimes(1);
+  });
+
+  test("if they never arrive, both report a timeout rather than the real point", async () => {
+    await load();
+    const errors: number[] = [];
+    const ok = vi.fn();
+    navigator.geolocation.getCurrentPosition(ok, (e) => errors.push(e.code));
+    navigator.geolocation.watchPosition(ok, (e) => errors.push(e.code));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(errors).toEqual([3, 3]);
+    expect(ok).not.toHaveBeenCalled();
+    expect(nativeGet).not.toHaveBeenCalled();
+    expect(nativeWatch).not.toHaveBeenCalled();
+  });
+
+  test("a replaced Promise or setTimeout can't answer early", async () => {
+    await load();
+    const got = vi.fn();
+    vi.spyOn(Promise.prototype, "then").mockImplementation(() => Promise.resolve());
+    vi.stubGlobal("setTimeout", (f: () => void) => f());
+    navigator.geolocation.getCurrentPosition(got, got);
+    vi.restoreAllMocks();
+    expect(got).not.toHaveBeenCalled();
+    expect(nativeGet).not.toHaveBeenCalled();
+  });
+});
+
+describe("page code and the settings event", () => {
+  test("nothing the listener leads to runs while the event is being dispatched", async () => {
+    const { listener } = await load();
+    const seen: Array<string | undefined> = [];
+    const look = (): void => {
+      seen.push(window.event?.type);
     };
-    expect(pos.coords.latitude).toBe(51.5);
-    expect(pos.coords.longitude).toBe(-0.1);
-    expect(errorCallback).not.toHaveBeenCalled();
-    expect(originalGetCurrentPosition).not.toHaveBeenCalled();
-  });
-
-  test("falls through to real API when settings arrive with spoofing disabled", async () => {
-    const successCallback = vi.fn();
-    const errorCallback = vi.fn();
-    const originalGetCurrentPosition = vi.fn();
-
-    simulateGetCurrentPosition(successCallback, errorCallback, originalGetCurrentPosition);
-
-    // Settings arrive with spoofing disabled
-    setTimeout(() => dispatchSettings(false, null), 200);
-    await vi.runAllTimersAsync();
-
-    expect(originalGetCurrentPosition).toHaveBeenCalledOnce();
-    expect(successCallback).not.toHaveBeenCalled();
-    expect(errorCallback).not.toHaveBeenCalled();
-  });
-
-  test("fires error callback (not real API) when settings never arrive", async () => {
-    const successCallback = vi.fn();
-    const errorCallback = vi.fn();
-    const originalGetCurrentPosition = vi.fn();
-
-    simulateGetCurrentPosition(successCallback, errorCallback, originalGetCurrentPosition);
-
-    // Advance past timeout without dispatching settings
-    await vi.advanceTimersByTimeAsync(SETTINGS_WAIT_TIMEOUT + 1);
-
-    expect(errorCallback).toHaveBeenCalledOnce();
-    const err = errorCallback.mock.calls[0][0] as { code: number };
-    expect(err.code).toBe(3); // TIMEOUT
-    // Real API must NOT be called — that would leak the user's real location
-    expect(originalGetCurrentPosition).not.toHaveBeenCalled();
-    expect(successCallback).not.toHaveBeenCalled();
-  });
-
-  test("fires error callback even when no errorCallback provided on timeout", async () => {
-    const successCallback = vi.fn();
-    // No errorCallback — should not throw
-    expect(() => {
-      simulateGetCurrentPosition(successCallback, undefined);
-    }).not.toThrow();
-
-    await vi.advanceTimersByTimeAsync(SETTINGS_WAIT_TIMEOUT + 1);
-
-    expect(successCallback).not.toHaveBeenCalled();
-  });
-
-  test("responds immediately when settingsReceived is already true at call time", async () => {
-    dispatchSettings(true, { latitude: 40.7, longitude: -74.0, accuracy: 5 });
-
-    const successCallback = vi.fn();
-    simulateGetCurrentPosition(successCallback);
-
-    await vi.runAllTimersAsync();
-
-    expect(successCallback).toHaveBeenCalledOnce();
-    const pos = successCallback.mock.calls[0][0] as { coords: { latitude: number } };
-    expect(pos.coords.latitude).toBe(40.7);
+    // Each of these is something the page could have replaced.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- re-bound with .call below
+    const has = Set.prototype.has;
+    vi.spyOn(Set.prototype, "has").mockImplementation(function (this: Set<unknown>, v) {
+      look();
+      return has.call(this, v);
+    });
+    listener.onSettingsApplied(look);
+    listener.whenSettings(look);
+    await deliver();
+    vi.restoreAllMocks();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain(SETTINGS_EVENT);
   });
 });

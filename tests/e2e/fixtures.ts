@@ -54,6 +54,38 @@ window.__early = {
 };
 </script></head><body></body></html>`;
 
+/**
+ * A page that tries to identify GeoSpoof from its first script (issue #295
+ * verification, P1 and P2): it looks for the channel comment, then dispatches
+ * forged seeds and forged settings on every name a shipped build could use, and
+ * reads the zone and languages before and after. A second round a second later
+ * forges settings again, after the real ones have arrived.
+ */
+export const FORGE_NAMES = ["_gsu", "__x_evt", "__geospoof_settings_update"] as const;
+const FORGE = `<!doctype html><html><head><title>forge</title><script>
+(() => {
+  const read = () => Intl.DateTimeFormat().resolvedOptions().timeZone + " " +
+    new Date().getTimezoneOffset() + " " + navigator.languages.join(",");
+  const names = ${JSON.stringify(FORGE_NAMES)};
+  const r = { before: read(), comments: 0 };
+  for (const n of document.documentElement.childNodes) if (n.nodeType === 8) r.comments++;
+  const seeds = ["s:a", "z:Asia/Kolkata", "l:fr-FR|fr-FR,fr", "w:1"];
+  for (const name of names) for (const d of seeds) dispatchEvent(new CustomEvent(name + "_s", { detail: d }));
+  r.afterSeeds = read();
+  const forged = { enabled: true, location: null, locale: { tag: "fr-FR", languages: ["fr-FR", "fr"] },
+    timezone: { identifier: "Pacific/Kiritimati", offset: 840, dstOffset: 0 } };
+  for (const name of names) dispatchEvent(new CustomEvent(name, { detail: forged }));
+  Promise.resolve().then(() => {
+    r.afterSettings = read();
+    setTimeout(() => {
+      r.later = read();
+      for (const name of names) dispatchEvent(new CustomEvent(name, { detail: forged }));
+      setTimeout(() => { r.afterLateSettings = read(); window.__forge = r; }, 50);
+    }, 1000);
+  });
+})();
+</script></head><body></body></html>`;
+
 const WORKER_JS = `self.onmessage = () => postMessage({
   tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
   offset: new Date().getTimezoneOffset(),
@@ -123,6 +155,8 @@ function handler(otherOrigin: () => string) {
             `f.src = ${child}; document.body.append(f);</script></body></html>`
         );
       }
+      case "/forge":
+        return send("text/html", FORGE);
       case "/worker.js":
         return send("text/javascript", WORKER_JS);
       case "/with-cross-origin-frame":

@@ -10,6 +10,7 @@
  * already reports this zone".
  */
 import { describe, test, expect, vi } from "vitest";
+import { deliverSettings, presetChannel } from "../../helpers/channel";
 
 type State = typeof import("@/content/injected/state");
 type Helpers = typeof import("@/content/injected/timezone-helpers");
@@ -30,6 +31,7 @@ function polyfillGeolocation(): void {
 
 async function load(): Promise<{ state: State; helpers: Helpers }> {
   vi.resetModules();
+  presetChannel();
   polyfillGeolocation();
   const state = await import("@/content/injected/state");
   const helpers = await import("@/content/injected/timezone-helpers");
@@ -42,12 +44,12 @@ const HOST_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** A zone whose current offset differs from the host's. */
 const OTHER_ZONE = new Date().getTimezoneOffset() === -540 ? "America/Los_Angeles" : "Asia/Tokyo";
 
-function dispatch(
-  state: State,
+async function dispatch(
+  _state: State,
   identifier: string,
   engineTimezone?: boolean,
   engineTimezoneSettled?: boolean
-): void {
+): Promise<void> {
   const detail: Record<string, unknown> = {
     enabled: true,
     location: null,
@@ -60,13 +62,13 @@ function dispatch(
   };
   if (engineTimezone !== undefined) detail.engineTimezone = engineTimezone;
   if (engineTimezoneSettled !== undefined) detail.engineTimezoneSettled = engineTimezoneSettled;
-  window.dispatchEvent(new CustomEvent(state.EVENT_NAME, { detail }));
+  await deliverSettings(detail);
 }
 
 describe("Engine-level Spoofing: per-realm ownership of the zone", () => {
   test("the engine already reports the zone: Date/Intl stay native", async () => {
     const { state } = await load();
-    dispatch(state, HOST_ZONE, true);
+    await dispatch(state, HOST_ZONE, true);
     expect(state.timezoneData).toBeNull();
     expect(state.engineTimezoneMode).toBe(true);
     // document.lastModified sits below the engine, so it still gets the zone.
@@ -75,7 +77,7 @@ describe("Engine-level Spoofing: per-realm ownership of the zone", () => {
 
   test("the engine reports another zone: the injected overrides take the page's zone", async () => {
     const { state } = await load();
-    dispatch(state, OTHER_ZONE, true);
+    await dispatch(state, OTHER_ZONE, true);
     expect(state.timezoneData?.identifier).toBe(OTHER_ZONE);
     expect(state.engineTimezoneMode).toBe(true);
     expect(state.engineTimezoneData).toBeNull();
@@ -83,38 +85,38 @@ describe("Engine-level Spoofing: per-realm ownership of the zone", () => {
 
   test("an older zone command can still land: the injected overrides take the zone, even the engine's own, in engine mode", async () => {
     const { state } = await load();
-    dispatch(state, HOST_ZONE, true, false);
+    await dispatch(state, HOST_ZONE, true, false);
     expect(state.timezoneData?.identifier).toBe(HOST_ZONE);
     // Still engine mode, so the workers this realm starts re-check the real zone.
     expect(state.engineTimezoneMode).toBe(true);
     expect(state.engineTimezoneData).toBeNull();
     // The next settled delivery checks the engine again.
-    dispatch(state, HOST_ZONE, true, true);
+    await dispatch(state, HOST_ZONE, true, true);
     expect(state.timezoneData).toBeNull();
     expect(state.engineTimezoneData?.identifier).toBe(HOST_ZONE);
   });
 
   test("without the flag, the zone is installed as before, even the engine's own", async () => {
     const { state } = await load();
-    dispatch(state, HOST_ZONE);
+    await dispatch(state, HOST_ZONE);
     expect(state.timezoneData?.identifier).toBe(HOST_ZONE);
     expect(state.engineTimezoneMode).toBe(false);
   });
 
   test("re-checked on every settings event", async () => {
     const { state } = await load();
-    dispatch(state, OTHER_ZONE, true);
+    await dispatch(state, OTHER_ZONE, true);
     expect(state.timezoneData?.identifier).toBe(OTHER_ZONE);
-    dispatch(state, HOST_ZONE, true);
+    await dispatch(state, HOST_ZONE, true);
     expect(state.timezoneData).toBeNull();
-    dispatch(state, HOST_ZONE, false);
+    await dispatch(state, HOST_ZONE, false);
     expect(state.timezoneData?.identifier).toBe(HOST_ZONE);
     expect(state.engineTimezoneMode).toBe(false);
   });
 
   test("an invalid zone disables timezone spoofing, lastModified included", async () => {
     const { state } = await load();
-    dispatch(state, "", true);
+    await dispatch(state, "", true);
     expect(state.timezoneData).toBeNull();
     expect(state.engineTimezoneData).toBeNull();
   });

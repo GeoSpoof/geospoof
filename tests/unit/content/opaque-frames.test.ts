@@ -12,6 +12,7 @@ import {
   seedScopeApplies,
   topScopedSeedApplies,
 } from "@/content/injected/frame-context";
+import { presetChannel, SEED_EVENT } from "../../helpers/channel";
 
 const SECURITY_ERROR = () => {
   throw new DOMException("Blocked a frame", "SecurityError");
@@ -208,6 +209,7 @@ describe("applySeedMessage", () => {
   });
 
   async function load() {
+    presetChannel();
     const state = await import("@/content/injected/state");
     const seed = await import("@/content/injected/seed");
     return { state, seed };
@@ -285,13 +287,30 @@ describe("applySeedMessage", () => {
     expect(state.spoofingEnabled).toBe(true);
   });
 
-  test("the listener takes the per-build seed event", async () => {
+  test("the listener takes seeds on the document's private seed name only", async () => {
     const { state, seed } = await load();
     seed.installSeedListener();
-    const name = `${state.EVENT_NAME}_s`;
-    window.dispatchEvent(new CustomEvent(name, { detail: "s:a" }));
-    window.dispatchEvent(new CustomEvent(name, { detail: "z:Asia/Tokyo" }));
+    // The build's public names, which every shipped copy carries (P1).
+    for (const name of ["_gsu_s", "__x_evt_s", "_gsu", "__x_evt"]) {
+      window.dispatchEvent(new CustomEvent(name, { detail: "s:a" }));
+      window.dispatchEvent(new CustomEvent(name, { detail: "z:Asia/Kolkata" }));
+    }
+    expect(state.timezoneData).toBeNull();
+    window.dispatchEvent(new CustomEvent(SEED_EVENT, { detail: "s:a" }));
+    window.dispatchEvent(new CustomEvent(SEED_EVENT, { detail: "z:Asia/Tokyo" }));
     expect(state.timezoneData?.identifier).toBe("Asia/Tokyo");
+  });
+
+  test("the listener closes before the page's first script", async () => {
+    const { state, seed } = await load();
+    seed.installSeedListener();
+    // jsdom's document already has its <head>, so any parser mutation counts.
+    document.body.appendChild(document.createElement("script"));
+    await Promise.resolve();
+    window.dispatchEvent(new CustomEvent(SEED_EVENT, { detail: "s:a" }));
+    window.dispatchEvent(new CustomEvent(SEED_EVENT, { detail: "z:Asia/Tokyo" }));
+    expect(state.timezoneData).toBeNull();
+    expect(state.spoofingEnabled).toBe(false);
   });
 });
 

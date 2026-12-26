@@ -11,8 +11,10 @@
  * browser runs them synchronously at document_start, after the manifest's
  * `injected.js`, without a network request, so page CSP, Permissions-Policy
  * and resource timing never see them. Each file dispatches one event on
- * `window`; the injected script applies it synchronously and nothing stays
- * behind on the page (`content/injected/seed.ts`).
+ * `window`, named by the document's private channel (`shared/channel.ts`); the
+ * injected script applies it synchronously and nothing stays behind on the page
+ * (`content/injected/seed.ts`). Where there is no channel comment (Safari, a
+ * frame GeoSpoof leaves alone), a file does nothing.
  *
  * Files are static, one per value, because registered content scripts can only
  * name files (Firefox's inline `code` is limited to `userScripts`, an optional
@@ -24,9 +26,9 @@
  * to write the files.
  */
 import { SEED_LOCALES, SEED_ZONES } from "./catalog-data";
-import { seedEventName } from "./event";
+import { seedChannelMark } from "./event";
 
-export { SEED_EVENT_SUFFIX, seedEventName } from "./event";
+export { seedChannelMark } from "./event";
 
 /**
  * Where a registration's seeds may apply, always the first file it names:
@@ -85,11 +87,18 @@ export const seedMessage = {
   webrtc: (): string => "w:1",
 };
 
-/** A file's source: dispatch `message` on `window` as the seed event. */
+/**
+ * A file's source: find the document's channel comment (marked with the
+ * build's `eventName`) on the root element, and dispatch `message` on `window`
+ * on its seed name. Block-scoped, so nothing is left on `window`.
+ */
 export function seedFileSource(eventName: string, message: string): string {
+  const mark = JSON.stringify(seedChannelMark(eventName));
   return (
-    `try{window.dispatchEvent(new CustomEvent(${JSON.stringify(seedEventName(eventName))},` +
-    `{detail:${JSON.stringify(message)}}))}catch(e){}\n`
+    `try{for(let n=document.documentElement.firstChild;n;n=n.nextSibling){` +
+    `if(n.nodeType!==8||n.data.indexOf(${mark})!==0)continue;` +
+    `const s=n.data.slice(${mark}.length).split(" ")[2];` +
+    `if(s)window.dispatchEvent(new CustomEvent(s,{detail:${JSON.stringify(message)}}));break}}catch(e){}\n`
   );
 }
 

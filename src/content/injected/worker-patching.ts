@@ -77,7 +77,6 @@ import {
   JSONStringify,
   NativeAtob,
   NativeBlob,
-  NativeCustomEvent,
   NativeDecodeURIComponent,
   NativeMap,
   NativeString,
@@ -86,7 +85,6 @@ import {
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
-  eventTargetDispatchEvent,
   mapDelete,
   mapGet,
   mapSet,
@@ -107,7 +105,6 @@ import {
   spoofingEnabled,
   nativeFractionalOffset,
   engineTimezoneMode,
-  ANNOUNCE_EVENT_NAME,
 } from "./state";
 import {
   registerOverride,
@@ -125,6 +122,7 @@ import {
 } from "./worker-relay";
 import { COMPOSE_DATA_SOURCE } from "./worker-data-url";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
+import { announceFetch } from "./channel";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -150,8 +148,7 @@ const logger = createLogger("INJ");
  */
 function announceWorkerFetch(url: string): void {
   try {
-    const event = new NativeCustomEvent(ANNOUNCE_EVENT_NAME, { detail: { url } });
-    eventTargetDispatchEvent(window, event);
+    announceFetch(url);
   } catch (err) {
     logger.debug("[worker-patching] announceWorkerFetch failed:", err);
   }

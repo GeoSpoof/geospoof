@@ -30,6 +30,7 @@ import {
   TOKYO_TZ,
   makeSiteLocation,
 } from "../helpers/site-locations";
+import { presetChannel, SETTINGS_EVENT } from "../helpers/channel";
 
 const lookups = vi.hoisted(() => ({
   timezone: vi.fn<(lat: number, lon: number, hint?: string) => Promise<Timezone>>(),
@@ -40,8 +41,8 @@ vi.mock("@/background/timezone", async (importOriginal) => ({
   getTimezoneForCoordinates: lookups.timezone,
 }));
 
-// Must match `EVENT_NAME` in src/content/index.ts (process.env.EVENT_NAME || "__x_evt").
-const EVENT_NAME = "__x_evt";
+// The settings name the content script takes from the channel comment.
+const EVENT_NAME = SETTINGS_EVENT;
 const PAGE = "https://a.test/";
 const SESSION_KEY = "cache:precisionCadence:session";
 const BODY = "/*worker body*/";
@@ -269,6 +270,7 @@ async function loadContent(): Promise<void> {
   window.addEventListener(EVENT_NAME, onDispatch);
   const spy = vi.spyOn(browser.runtime.onMessage, "addListener");
   spy.mockClear();
+  presetChannel();
   await import("@/content/index");
   contentListener = spy.mock.calls.at(-1)?.[0] as ContentListener | undefined;
   spy.mockRestore();

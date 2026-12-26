@@ -25,6 +25,7 @@ import { describe, test, expect, vi, beforeAll, afterAll, afterEach } from "vite
 import vm from "node:vm";
 import { Blob as NodeBlob, atob as nodeAtob } from "node:buffer";
 import { URL as NodeURL } from "node:url";
+import { deliverSettings, presetChannel } from "../../helpers/channel";
 
 type StateModule = typeof import("@/content/injected/state");
 type SettingsModule = typeof import("@/content/injected/settings-listener");
@@ -190,6 +191,7 @@ async function load(opts: LoadOptions = {}): Promise<Loaded> {
   URL.createObjectURL = createObjectURL;
   URL.revokeObjectURL = revokeObjectURL;
   vi.resetModules();
+  presetChannel();
 
   const sabDesc = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer");
   const coiDesc = Object.getOwnPropertyDescriptor(globalThis, "crossOriginIsolated");
@@ -260,8 +262,11 @@ function settingsDetail(overrides: Record<string, unknown> = {}): Record<string,
   };
 }
 
-function dispatchSettings(state: StateModule, overrides: Record<string, unknown> = {}): void {
-  window.dispatchEvent(new CustomEvent(state.EVENT_NAME, { detail: settingsDetail(overrides) }));
+async function dispatchSettings(
+  _state: StateModule,
+  overrides: Record<string, unknown> = {}
+): Promise<void> {
+  await deliverSettings(settingsDetail(overrides));
 }
 
 interface InitMessage {
@@ -354,7 +359,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
       const w1 = new (PageWorker())(url);
       const w2 = new (PageWorker())("data:application/javascript,postMessage(2)");
       coreCalls = 0;
-      dispatchSettings(loaded.state);
+      await dispatchSettings(loaded.state);
       expect(coreCalls).toBe(1);
       for (const w of [w1, w2]) {
         expect(w.posts).toHaveLength(2);
@@ -397,7 +402,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
       // The base is captured at construction, so a later move doesn't change it.
       window.history.pushState(null, "", "/moved-again");
       coreCalls = 0;
-      dispatchSettings(loaded.state);
+      await dispatchSettings(loaded.state);
       expect(coreCalls).toBe(2);
       expect(goOf(w1).payload).toContain(`var __gsScriptBase = ${JSON.stringify(PAGE_URL)};`);
       expect(goOf(w2).payload).toContain(`var __gsScriptBase = ${JSON.stringify(movedUrl)};`);
@@ -409,7 +414,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
   test("4. settings with enabled: false post go with an empty payload", async () => {
     const loaded = await load();
     const w = new (PageWorker())(trackedBlobUrl());
-    dispatchSettings(loaded.state, { enabled: false });
+    await dispatchSettings(loaded.state, { enabled: false });
     expect(goOf(w).payload).toBe("");
   });
 
@@ -429,7 +434,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
 
   test("6. after settings, the direct path (no relay)", async () => {
     const loaded = await load();
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     const w = new (PageWorker())(trackedBlobUrl());
     await expectDirectPatched(w, loaded);
   });
@@ -557,7 +562,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     // The failed entry was removed: the next early worker is held, and only it gets a go.
     const next = new (PageWorker())(url);
     expect(next.url).toBe(loaded.relayBlobUrl);
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     expect(relay.posts).toHaveLength(1);
     expect(next.posts).toHaveLength(2);
   });
@@ -597,7 +602,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const dataUrl = "data:application/javascript,postMessage(9)";
     expectDirectUnpatched(new (PageWorker())(dataUrl), dataUrl);
 
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     for (const w of held) expect(goOf(w).payload).toContain('"Asia/Tokyo"');
     expect(ninth.posts).toEqual([]);
   });
@@ -609,7 +614,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
       const workers: StubWorker[] = [];
       for (let i = 0; i < 30; i++) workers.push(new (PageWorker())(trackedBlobUrl()));
       for (const w of workers) expect(w.url).toBe(loaded.relayBlobUrl);
-      dispatchSettings(loaded.state);
+      await dispatchSettings(loaded.state);
       for (const w of workers) expect(goOf(w).payload).toContain('"Asia/Tokyo"');
     } finally {
       vi.unstubAllGlobals();
@@ -633,7 +638,7 @@ describe("Worker wrapper: subclasses and misuse (#311)", () => {
     const w = new Sub(trackedBlobUrl());
     expect(w).toBeInstanceOf(Sub);
     expect(w.url).toBe(loaded.relayBlobUrl);
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     // The init and the go went through the native postMessage, so the page's
     // override saw neither of them, nor the relay key they carry.
     expect(w.posts).toHaveLength(2);
@@ -642,7 +647,7 @@ describe("Worker wrapper: subclasses and misuse (#311)", () => {
 
   test("a worker patched after settings keeps the page's class", async () => {
     const loaded = await load();
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     const Sub = subclass([]);
     const w = new Sub(trackedBlobUrl());
     expect(w).toBeInstanceOf(Sub);
@@ -795,7 +800,7 @@ describe("Worker wrapper: what the page can observe", () => {
       armed = true;
       ops.init[0] = new (PageWorker())(blobUrl);
       ops.init[1] = new (PageWorker())(dataUrl);
-      dispatchSettings(loaded.state);
+      await dispatchSettings(loaded.state);
       armed = false;
     } finally {
       armed = false;
@@ -837,7 +842,7 @@ describe("Worker wrapper: what the page can observe", () => {
     const early = new (PageWorker())(trackedBlobUrl());
     expect(early.url).toBe(loaded.relayBlobUrl);
     expect(early instanceof W).toBe(true);
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     expect(new (PageWorker())(trackedBlobUrl()) instanceof W).toBe(true);
   });
 
@@ -874,7 +879,7 @@ describe("Worker wrapper: what the page can observe", () => {
     try {
       // Registered by installWorkerPatching, after the throwing listener.
       const w = new (PageWorker())(trackedBlobUrl());
-      dispatchSettings(loaded.state);
+      await dispatchSettings(loaded.state);
       expect(order).toEqual(["throws", "reads"]);
       expect(seenZone).toBe("Asia/Tokyo");
       expect(goOf(w).payload).toContain('"Asia/Tokyo"');
@@ -933,7 +938,7 @@ describe("Nested data: workers inside held data: workers", () => {
     const loaded = await load();
     const w = new (PageWorker())("data:application/javascript,postMessage(0)");
     expect(w.url).toBe(loaded.relay.DATA_RELAY_URL);
-    dispatchSettings(loaded.state);
+    await dispatchSettings(loaded.state);
     return goOf(w).payload;
   }
 

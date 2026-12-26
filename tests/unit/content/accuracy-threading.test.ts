@@ -1,113 +1,72 @@
 /**
- * Verifies that the accuracy resolution inputs threaded onto the injected
- * `SpoofedLocation` actually drive the resolved `GeolocationCoordinates.
- * accuracy`. This is the behavioral contract the wiring fix restores: the
- * injected geolocation override (src/content/injected/geolocation.ts) and the
- * iframe patcher (src/content/injected/iframe-patching.ts) both resolve via
- *
- *   resolveAccuracy({
- *     setting: location.accuracySetting ?? DEFAULT_ACCURACY_SETTING,
- *     deviceClass: detectDeviceClass(navigator),
- *     seed: location.accuracySeed ?? 0,
- *     latitude: location.latitude,
- *     longitude: location.longitude,
- *   })
- *
- * so a `fixed` setting threaded through `location` must yield exactly the
- * chosen metres on the page, and `auto` must use the real seed (matching the
- * popup's Details panel). Before the fix, `location.accuracySetting` /
- * `location.accuracySeed` were always undefined, so the page always resolved
- * in auto mode with seed 0.
+ * The accuracy a page reports comes from the user's setting and a per-install
+ * seed. The content script resolves it, in the isolated world, and hands the
+ * page only the number: a page that saw the seed could recognize this install
+ * on every site.
  */
-
-import { describe, test, expect } from "vitest";
-import fc from "fast-check";
+import { describe, test, expect, vi, type Mock } from "vitest";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
-import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
-import type { SpoofedLocation } from "@/content/injected/types";
+import type { AccuracySetting } from "@/shared/types/settings";
+import { presetChannel, SETTINGS_EVENT } from "../../helpers/channel";
 
-/** Replicates exactly the resolution call the injected scripts make. */
-function resolveForLocation(location: SpoofedLocation): number {
-  return resolveAccuracy({
-    setting: location.accuracySetting ?? DEFAULT_ACCURACY_SETTING,
-    deviceClass: detectDeviceClass(navigator),
-    seed: location.accuracySeed ?? 0,
-    latitude: location.latitude,
-    longitude: location.longitude,
+const POINT = { latitude: 51.5074, longitude: -0.1278 };
+const SEED = 987654;
+
+/** Load the content script, push these settings, and return what the page gets. */
+async function delivered(setting: AccuracySetting): Promise<Record<string, unknown>> {
+  vi.resetModules();
+  presetChannel();
+  const runtime = browser.runtime as unknown as {
+    sendMessage: Mock;
+    onMessage: { addListener: Mock };
+  };
+  runtime.sendMessage.mockReturnValue(new Promise<never>(() => {}));
+  runtime.onMessage.addListener.mockClear();
+  await import("@/content/index");
+  const push = runtime.onMessage.addListener.mock.calls.at(-1)![0] as (m: unknown) => void;
+
+  let detail: Record<string, unknown> | undefined;
+  const capture = (event: Event): void => {
+    detail = (event as CustomEvent<Record<string, unknown>>).detail;
+  };
+  window.addEventListener(SETTINGS_EVENT, capture);
+  push({
+    type: "UPDATE_SETTINGS",
+    payload: {
+      enabled: true,
+      location: { ...POINT, accuracy: 10 },
+      timezone: null,
+      debugLogging: false,
+      verbosityLevel: "INFO",
+      accuracySetting: setting,
+      accuracySeed: SEED,
+    },
   });
+  window.removeEventListener(SETTINGS_EVENT, capture);
+  return detail!;
 }
 
-describe("injected accuracy resolution threaded through location", () => {
-  test("a fixed-mode setting yields exactly the chosen metres", () => {
-    const location: SpoofedLocation = {
-      latitude: 37.7749,
-      longitude: -122.4194,
-      accuracySetting: { mode: "fixed", meters: 250 },
-      accuracySeed: 123456,
-    };
-    expect(resolveForLocation(location)).toBe(250);
+describe("accuracy delivered to the page", () => {
+  test("a fixed setting arrives as exactly those metres", async () => {
+    const detail = await delivered({ mode: "fixed", meters: 250 });
+    expect(detail.location).toEqual({ ...POINT, accuracy: 250 });
   });
 
-  test("Property: any in-range fixed metres resolves to exactly that integer", () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 1, max: 10000 }),
-        fc.double({ min: -90, max: 90, noNaN: true }),
-        fc.double({ min: -180, max: 180, noNaN: true }),
-        fc.integer({ min: 0, max: 2 ** 31 }),
-        (meters, latitude, longitude, accuracySeed) => {
-          const location: SpoofedLocation = {
-            latitude,
-            longitude,
-            accuracySetting: { mode: "fixed", meters },
-            accuracySeed,
-          };
-          expect(resolveForLocation(location)).toBe(meters);
-        }
-      ),
-      { numRuns: 200 }
-    );
-  });
-
-  test("auto mode uses the real threaded seed (matches the popup Details value)", () => {
-    const latitude = 51.5074;
-    const longitude = -0.1278;
-    const seed = 987654;
-
-    // Page-side resolution with the threaded seed.
-    const pageValue = resolveForLocation({
-      latitude,
-      longitude,
-      accuracySetting: { mode: "auto" },
-      accuracySeed: seed,
-    });
-
-    // The popup Details panel resolves with the same real seed/device class.
-    const popupValue = resolveAccuracy({
+  test("auto resolves with the real seed, matching the popup's Details", async () => {
+    const detail = await delivered({ mode: "auto" });
+    const popup = resolveAccuracy({
       setting: { mode: "auto" },
       deviceClass: detectDeviceClass(navigator),
-      seed,
-      latitude,
-      longitude,
+      seed: SEED,
+      ...POINT,
     });
-
-    expect(pageValue).toBe(popupValue);
+    expect(detail.location).toEqual({ ...POINT, accuracy: popup });
   });
 
-  test("missing accuracySetting/seed falls back to auto + seed 0 (pre-fix behavior)", () => {
-    const latitude = 48.8566;
-    const longitude = 2.3522;
-    const location: SpoofedLocation = { latitude, longitude };
-
-    const fallback = resolveAccuracy({
-      setting: DEFAULT_ACCURACY_SETTING,
-      deviceClass: detectDeviceClass(navigator),
-      seed: 0,
-      latitude,
-      longitude,
-    });
-
-    expect(resolveForLocation(location)).toBe(fallback);
+  test("neither the seed nor the setting reaches the page", async () => {
+    const detail = await delivered({ mode: "auto" });
+    expect(JSON.stringify(detail)).not.toContain(String(SEED));
+    expect(JSON.stringify(detail)).not.toContain("accuracyS");
   });
 });

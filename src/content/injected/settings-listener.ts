@@ -1,26 +1,15 @@
 /**
- * Settings event listener and waitForSettings utility.
+ * Settings listener and whenSettings utility.
  *
- * Registers a CustomEvent listener on `window` that receives spoofing
- * settings from the content script and updates shared state accordingly.
- * Also provides `waitForSettings()` for modules that need to defer
- * until settings have arrived.
+ * Receives spoofing settings from the content script over the document's
+ * private channel (`channel.ts`, `shared/channel.ts`) and updates shared
+ * state. `whenSettings()` lets modules defer until settings have arrived.
  */
 
-import {
-  NativePromise,
-  NativeSetTimeout,
-  NativeString,
-  ObjectCreate,
-  PromiseResolve,
-  customEventDetail,
-  eventTargetAddEventListener,
-  eventTargetRemoveEventListener,
-  numberToFixed,
-} from "@/shared/intrinsics";
+import { NativeSetTimeout, NativeString, ObjectCreate, numberToFixed } from "@/shared/intrinsics";
 import type { SettingsEventDetail } from "./types";
+import { openSettingsChannel } from "./channel";
 import {
-  EVENT_NAME,
   SETTINGS_WAIT_TIMEOUT,
   settingsReceived,
   setSpoofingEnabled,
@@ -61,6 +50,10 @@ export function onSettingsApplied(listener: () => void): void {
   appliedListeners[appliedCount++] = listener;
 }
 
+// Callbacks waiting for the first settings, held the same way.
+let waiters = ObjectCreate(null) as Record<number, () => void>;
+let waiterCount = 0;
+
 function runSettingsApplied(): void {
   for (let i = 0; i < appliedCount; i++) {
     try {
@@ -69,50 +62,61 @@ function runSettingsApplied(): void {
       logger.debug("onSettingsApplied listener threw:", err);
     }
   }
+  const due = waiters;
+  const count = waiterCount;
+  waiters = ObjectCreate(null) as Record<number, () => void>;
+  waiterCount = 0;
+  for (let i = 0; i < count; i++) {
+    try {
+      due[i]();
+    } catch (err) {
+      logger.debug("whenSettings callback threw:", err);
+    }
+  }
 }
 
 /**
- * Returns a promise that resolves when settings arrive, or rejects if the
- * timeout expires before settings are received.
+ * Call `callback` once settings have arrived, or with `timedOut: true` if they
+ * don't within the timeout. It runs at once if they're already here.
  *
- * Callers that need to fall through to the real API when spoofing is
- * disabled should check `spoofingEnabled` after the promise resolves.
- * Callers must NOT fall through to the real API on rejection (timeout) —
- * that would leak the user's real location to pages that call the
- * geolocation API early (e.g. in a <head> script) before the content
- * script has had a chance to dispatch settings.
+ * A callback, not a promise or an event listener. Resolving a promise with an
+ * object reads its `then`, which a page can define on `Object.prototype` to
+ * choose the outcome, and a listener on the settings event would run while the
+ * page can read the channel's name from `window.event`.
+ *
+ * Callers that fall through to the real API when spoofing is off must NOT do so
+ * on a timeout: that would leak the user's real location.
  */
-export function waitForSettings(): Promise<{ timedOut: boolean }> {
-  if (settingsReceived) return PromiseResolve({ timedOut: false });
-  return new NativePromise<{ timedOut: boolean }>((resolve) => {
-    const waitStart = now();
-    const onSettings = (): void => {
-      eventTargetRemoveEventListener(window, EVENT_NAME, onSettings);
-      logger.debug(
-        `waitForSettings resolved via event after ${numberToFixed(now() - waitStart, 1)}ms`
-      );
-      resolve({ timedOut: false });
-    };
-    eventTargetAddEventListener(window, EVENT_NAME, onSettings);
-    NativeSetTimeout(() => {
-      eventTargetRemoveEventListener(window, EVENT_NAME, onSettings);
-      logger.warn(
-        `waitForSettings timed out after ${numberToFixed(now() - waitStart, 1)}ms — settings never arrived`
-      );
-      resolve({ timedOut: true });
-    }, SETTINGS_WAIT_TIMEOUT);
-  });
+export function whenSettings(callback: (timedOut: boolean) => void): void {
+  if (settingsReceived) {
+    callback(false);
+    return;
+  }
+  const waitStart = now();
+  let done = false;
+  const finish = (timedOut: boolean): void => {
+    if (done) return;
+    done = true;
+    const waited = numberToFixed(now() - waitStart, 1);
+    if (timedOut) logger.warn(`Settings didn't arrive within ${waited}ms`);
+    else logger.debug(`Settings arrived after ${waited}ms`);
+    callback(timedOut);
+  };
+  waiters[waiterCount++] = () => finish(false);
+  NativeSetTimeout(() => finish(true), SETTINGS_WAIT_TIMEOUT);
 }
 
 /**
- * Install the settings event listener on `window`.
+ * Install the settings listener on the private channel.
  *
- * Listens for the CustomEvent dispatched by the content script, updates
- * shared spoofing state, and validates timezone data before applying it.
+ * Receives what the content script dispatches, updates shared spoofing state,
+ * and validates timezone data before applying it. Off Safari this runs in a
+ * microtask after the dispatch, so nothing here can show a page the channel's
+ * name (`channel.ts`).
  */
 export function installSettingsListener(): void {
-  eventTargetAddEventListener(window, EVENT_NAME, ((event: CustomEvent<SettingsEventDetail>) => {
-    const detail = customEventDetail(event) as SettingsEventDetail | undefined;
+  openSettingsChannel((received) => {
+    const detail = received as SettingsEventDetail | null | undefined;
     if (detail) {
       const receivedAt = now();
       logger.debug(
@@ -188,5 +192,5 @@ export function installSettingsListener(): void {
 
       runSettingsApplied();
     }
-  }) as EventListener);
+  });
 }

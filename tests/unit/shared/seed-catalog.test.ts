@@ -8,7 +8,6 @@ import { SEED_GEO_TZ_VERSION, SEED_LOCALES, SEED_ZONES } from "@/shared/seed/cat
 import {
   SEED_WEBRTC_PATH,
   buildSeedFiles,
-  seedEventName,
   seedFileSource,
   seedLanguages,
   seedLocalePath,
@@ -85,11 +84,48 @@ describe("locale list", () => {
 });
 
 describe("seed files", () => {
-  test("each file only dispatches its one message on the per-build seed event", () => {
-    expect(seedEventName("_gsu")).toBe("_gsu_s");
-    expect(seedFileSource("_gsu", "z:Asia/Tokyo")).toBe(
-      'try{window.dispatchEvent(new CustomEvent("_gsu_s",{detail:"z:Asia/Tokyo"}))}catch(e){}\n'
-    );
+  test("each file dispatches its one message on the document's private seed name", () => {
+    const root = document.documentElement;
+    const comment = document.createComment("_gsu gsettings gannounce gseed1");
+    root.appendChild(comment);
+    const got: unknown[] = [];
+    const listener = (e: Event): void => {
+      got.push((e as CustomEvent<unknown>).detail);
+    };
+    window.addEventListener("gseed1", listener);
+    const before = new Set(Object.keys(window));
+    try {
+      // A classic script in the page's global scope, as the browser runs it.
+      window.eval(seedFileSource("_gsu", "z:Asia/Tokyo"));
+      expect(got).toEqual(["z:Asia/Tokyo"]);
+      expect(
+        Object.keys(window).filter((k) => !before.has(k)),
+        "no globals left"
+      ).toEqual([]);
+      // Not on the build's public names, which a page could listen to.
+      expect(seedFileSource("_gsu", "z:Asia/Tokyo")).not.toContain("_gsu_s");
+    } finally {
+      window.removeEventListener("gseed1", listener);
+      comment.remove();
+    }
+  });
+
+  test("without the channel comment, or with another build's, a file does nothing", () => {
+    const got: unknown[] = [];
+    const listener = (e: Event): void => {
+      got.push((e as CustomEvent<unknown>).detail);
+    };
+    window.addEventListener("gseed1", listener);
+    const other = document.createComment("__x_evt gsettings gannounce gseed1");
+    try {
+      window.eval(seedFileSource("_gsu", "z:Asia/Tokyo"));
+      document.documentElement.appendChild(other);
+      window.eval(seedFileSource("_gsu", "z:Asia/Tokyo"));
+      expect(got).toEqual([]);
+    } finally {
+      window.removeEventListener("gseed1", listener);
+      other.remove();
+    }
   });
 
   test("the build writes the scope, WebRTC, zone and locale files", () => {

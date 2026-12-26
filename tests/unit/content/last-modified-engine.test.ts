@@ -13,6 +13,7 @@
  */
 import { describe, test, expect, vi, afterEach } from "vitest";
 import type { LastModifiedContext } from "@/content/injected/document-overrides";
+import { deliverSettings, presetChannel } from "../../helpers/channel";
 
 /** `state.ts` captures navigator.geolocation at import time and jsdom has none. */
 function polyfillGeolocation(): void {
@@ -30,6 +31,7 @@ function polyfillGeolocation(): void {
 
 async function loadModules() {
   vi.resetModules();
+  presetChannel();
   polyfillGeolocation();
   const state = await import("@/content/injected/state");
   const doc = await import("@/content/injected/document-overrides");
@@ -253,7 +255,7 @@ describe("lastModified after Chrome kept the override", () => {
     return proto;
   }
 
-  function dispatch(eventName: string, enabled: boolean, engineTimezone: boolean): void {
+  async function dispatch(enabled: boolean, engineTimezone: boolean): Promise<void> {
     const detail = {
       enabled,
       location: null,
@@ -265,7 +267,7 @@ describe("lastModified after Chrome kept the override", () => {
       preserveGeolocationPrompt: false,
       locale: null,
     };
-    window.dispatchEvent(new CustomEvent(eventName, { detail }));
+    await deliverSettings(detail);
   }
 
   /** Each surface's offset from lastModified, and what Date reports (the host, here). */
@@ -293,7 +295,7 @@ describe("lastModified after Chrome kept the override", () => {
     const proto = osZoneDocumentProto();
     doc.installLastModifiedOverride(proto);
     // Engine-level on, and the engine reports the page's zone: engine-owned.
-    dispatch(state.EVENT_NAME, true, true);
+    await dispatch(true, true);
     expect(state.timezoneData).toBeNull();
     return { state, proto };
   }
@@ -312,18 +314,18 @@ describe("lastModified after Chrome kept the override", () => {
   ])("Chromium, %s: every surface agrees with Date", async (_name, enabled, engineTimezone) => {
     const { state, proto } = await retainedOverride(true);
     near(surfaces(proto), -new Date().getTimezoneOffset());
-    dispatch(state.EVENT_NAME, enabled, engineTimezone);
+    await dispatch(enabled, engineTimezone);
     expect(state.engineTimezoneMode).toBe(engineTimezone);
     const r = surfaces(proto);
     near(r, r.date);
   });
 
   test("Firefox and Safari (the engine is never emulated there): unchanged", async () => {
-    const { state, proto } = await retainedOverride(false);
+    const { proto } = await retainedOverride(false);
     const osEast = eastIn(OS_ZONE, Date.now());
-    dispatch(state.EVENT_NAME, true, false);
+    await dispatch(true, false);
     near(surfaces(proto), osEast); // parsed as engine-local time, as before
-    dispatch(state.EVENT_NAME, false, false);
+    await dispatch(false, false);
     near(surfaces(proto), osEast); // native
   });
 });
