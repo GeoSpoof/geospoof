@@ -43,6 +43,7 @@ describe("localizeWebsiteHref — locales the site serves get a prefix", () => {
     expect(localizeWebsiteHref(VERIFY, "pt_BR")).toContain("/pt-BR/verify");
     expect(localizeWebsiteHref(VERIFY, "zh_CN")).toContain("/zh-CN/verify");
     expect(localizeWebsiteHref(VERIFY, "zh_TW")).toContain("/zh-TW/verify");
+    expect(localizeWebsiteHref(VERIFY, "uk")).toContain("/uk/verify");
   });
 
   test("the UTM query string is preserved verbatim", () => {

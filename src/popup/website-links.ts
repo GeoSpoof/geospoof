@@ -46,6 +46,7 @@ const SITE_LOCALE_SEGMENT: Readonly<Record<string, string | null>> = {
   pt_BR: "pt-BR",
   ru: "ru",
   sv: null, // no website locale — fall back to English
+  uk: "uk",
   vi: null, // no website locale — fall back to English
   zh_CN: "zh-CN",
   zh_TW: "zh-TW",

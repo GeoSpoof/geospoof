@@ -31,6 +31,7 @@ export const SUPPORTED_UI_LOCALES: readonly SupportedLocale[] = [
   { code: "pt_BR", endonym: "Português (Brasil)" },
   { code: "ru", endonym: "Русский" },
   { code: "sv", endonym: "Svenska" },
+  { code: "uk", endonym: "Українська" },
   { code: "vi", endonym: "Tiếng Việt" },
   { code: "zh_CN", endonym: "简体中文" },
   { code: "zh_TW", endonym: "繁體中文" },
