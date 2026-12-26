@@ -1,3 +1,4 @@
+/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * Worker constructor interception for timezone spoofing inside Workers.
  *
@@ -89,7 +90,6 @@ import {
   mapGet,
   mapSet,
   nativeBind,
-  nativeCall,
   nativeCreateObjectURL,
   stringIncludes,
   stringIndexOf,
@@ -107,6 +107,7 @@ import {
   engineTimezoneMode,
 } from "./state";
 import {
+  callNative,
   registerOverride,
   disguiseAsNative,
   mirrorConstructorShape,
@@ -257,7 +258,7 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
   const OriginalRevokeObjectURL = nativeBind(RealmURL.revokeObjectURL, RealmURL);
 
   const spoofedCreateObjectURL = function createObjectURL(obj: Blob | MediaSource): string {
-    const url = OriginalCreateObjectURL(obj);
+    const url = callNative<string>(OriginalCreateObjectURL, undefined, arguments);
     try {
       // Only track Blobs — MediaSource URLs aren't worker-eligible and
       // hoarding their references would leak memory for `<video>`
@@ -276,7 +277,7 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
 
   const spoofedRevokeObjectURL = function revokeObjectURL(url: string): void {
     mapDelete(trackedBlobs, url);
-    return OriginalRevokeObjectURL(url);
+    callNative<void>(OriginalRevokeObjectURL, undefined, arguments);
   };
 
   // Wrap in method-shorthand (via stripConstruct) before disguising so the
@@ -763,7 +764,7 @@ function installServiceWorkerAnnouncer(): void {
     const wrappedRegister = function register(
       this: ServiceWorkerContainer,
       scriptURL: string | URL,
-      options?: RegistrationOptions
+      _options?: RegistrationOptions
     ): Promise<ServiceWorkerRegistration> {
       try {
         const announceUrl = resolveAnnounceableUrl(scriptURL, window.location.href);
@@ -772,7 +773,7 @@ function installServiceWorkerAnnouncer(): void {
         logger.debug("[worker-patching] SW announce failed:", err);
       }
 
-      return nativeCall(originalRegister, this, scriptURL, options);
+      return callNative<Promise<ServiceWorkerRegistration>>(originalRegister, this, arguments);
     };
 
     // Method-shorthand wrap (see installBlobUrlTracking) so the installed

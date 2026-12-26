@@ -1,0 +1,68 @@
+/**
+ * Overrides hand the native the page's own arguments, count included (issue
+ * #295 verification, P3). Passing named parameters on gave the native that
+ * many arguments, so `insertBefore(node)` (one argument) succeeded where the
+ * native throws, and a missing argument failed with a different message.
+ */
+/* eslint-disable @typescript-eslint/unbound-method -- methods are compared and applied with explicit receivers */
+import { describe, test, expect, vi, beforeAll } from "vitest";
+
+/** What `run` throws (or "ok"), as `name: message`. */
+function outcome(run: () => unknown): string {
+  try {
+    run();
+    return "ok";
+  } catch (e) {
+    return `${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+
+describe("DOM insertion overrides", () => {
+  const native = {
+    insertBefore: Node.prototype.insertBefore,
+    replaceChild: Node.prototype.replaceChild,
+    insertAdjacentElement: Element.prototype.insertAdjacentElement,
+    insertAdjacentHTML: Element.prototype.insertAdjacentHTML,
+  };
+  /** Call a method with exactly the arguments given, as a page can. */
+  const call1 = (host: HTMLElement, method: string, arg: unknown): unknown =>
+    Reflect.apply((host as unknown as Record<string, (...a: unknown[]) => unknown>)[method], host, [
+      arg,
+    ]);
+  const calls: Array<[string, (host: HTMLElement) => unknown]> = [
+    [
+      "insertBefore with one argument",
+      (h) => call1(h, "insertBefore", document.createElement("i")),
+    ],
+    [
+      "replaceChild with one argument",
+      (h) => call1(h, "replaceChild", document.createElement("i")),
+    ],
+    [
+      "insertAdjacentElement with one argument",
+      (h) => call1(h, "insertAdjacentElement", "beforeend"),
+    ],
+    ["insertAdjacentHTML with one argument", (h) => call1(h, "insertAdjacentHTML", "beforeend")],
+  ];
+  const expected: Record<string, string> = {};
+
+  beforeAll(async () => {
+    for (const [label, call] of calls)
+      expected[label] = outcome(() => call(document.createElement("div")));
+    vi.resetModules();
+    const { installDomInsertionWrapping } = await import("@/content/injected/dom-insertion");
+    installDomInsertionWrapping();
+  });
+
+  test("the overrides are installed", () => {
+    expect(Node.prototype.insertBefore).not.toBe(native.insertBefore);
+    expect(Element.prototype.insertAdjacentHTML).not.toBe(native.insertAdjacentHTML);
+  });
+
+  for (const [label, call] of calls) {
+    test(`${label} fails as the native does`, () => {
+      expect(expected[label]).not.toBe("ok");
+      expect(outcome(() => call(document.createElement("div")))).toBe(expected[label]);
+    });
+  }
+});

@@ -41,6 +41,7 @@
  */
 
 import {
+  ObjectDefineProperty,
   NativeNumber,
   NativeWeakMap,
   ObjectFreeze,
@@ -55,6 +56,7 @@ import {
 } from "@/shared/intrinsics";
 import { spoofingEnabled, localeData } from "./state";
 import {
+  registerOverride,
   installConstructorOverride,
   installOverride,
   installScrubbedAccessor,
@@ -303,57 +305,63 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
   // ECMA-402 lets a page call only these (and DateTimeFormat) without `new`.
   const callableWithoutNew = name === "NumberFormat" || name === "Collator";
   try {
-    const Override = function (
-      this: unknown,
-      locales?: string | string[],
-      options?: unknown
-    ): object {
-      // Without `new`, the others throw: let the native do it (#311).
-      if (!new.target && !callableWithoutNew) {
-        try {
-          return nativeApply(Native as unknown as (...a: unknown[]) => object, this, []);
-        } catch (err) {
-          stripExtensionFramesFromStack(err);
-          throw err;
+    // Named by its (computed) key and declared with no parameters, like every
+    // native Intl constructor (`length` 0), so `name` and `length` are the
+    // engine's own and stay lazy on SpiderMonkey, as the native's are (see
+    // `mirrorConstructorShape`; issue #295 verification, P3).
+    const Override = {
+      [name]: function (this: unknown): object {
+        // eslint-disable-next-line prefer-rest-params
+        const locales = arguments[0] as string | string[] | undefined;
+        // eslint-disable-next-line prefer-rest-params
+        const options: unknown = arguments[1];
+        // Without `new`, the others throw: let the native do it (#311).
+        if (!new.target && !callableWithoutNew) {
+          try {
+            return nativeApply(Native as unknown as (...a: unknown[]) => object, this, []);
+          } catch (err) {
+            stripExtensionFramesFromStack(err);
+            throw err;
+          }
         }
-      }
-      // Honor new.target so `class X extends Intl.NumberFormat {}` and
-      // Reflect.construct keep the subclass prototype. Called without `new`,
-      // NumberFormat and Collator still return an instance, so fall back to Native.
-      const newTarget = (new.target ?? Native) as unknown as new (...a: unknown[]) => object;
-      // Typed alias rather than `Native as never`, so `Reflect.construct` resolves
-      // to its generic overload and yields `object` — no assertion needed on the
-      // result, which `noteInjectedLocale` requires.
-      const NativeCtor = Native as unknown as new (...a: unknown[]) => object;
-      try {
-        const instance = nativeConstruct(
-          NativeCtor,
-          [resolveEffectiveLocales(locales), options],
-          newTarget
-        );
-        // Remember that this instance's locale came from us, so
-        // `resolvedOptions()` reports the tag rather than the engine's
-        // per-service truncation of it. Deliberately NOT done on the fallback
-        // path below, which builds with the caller's own arguments.
-        noteInjectedLocale(instance, locales);
-        return instance;
-      } catch (error) {
-        // The spoofed tag should never break a construction the page would
-        // otherwise have completed — the background already confirmed the engine
-        // supports it. But if anything does go wrong, retry with the caller's
-        // own arguments so the page behaves exactly as it would unspoofed.
-        logger.error(`Error in Intl.${name} constructor override:`, error);
+        // Honor new.target so `class X extends Intl.NumberFormat {}` and
+        // Reflect.construct keep the subclass prototype. Called without `new`,
+        // NumberFormat and Collator still return an instance, so fall back to Native.
+        const newTarget = (new.target ?? Native) as unknown as new (...a: unknown[]) => object;
+        // Typed alias rather than `Native as never`, so `Reflect.construct` resolves
+        // to its generic overload and yields `object` — no assertion needed on the
+        // result, which `noteInjectedLocale` requires.
+        const NativeCtor = Native as unknown as new (...a: unknown[]) => object;
         try {
-          return nativeConstruct(Native as never, [locales, options], newTarget);
-        } catch (err) {
-          // The caller's own arguments are invalid (e.g. a bad tag from the
-          // page): the engine's genuine RangeError is correct to surface, but
-          // its stack carries our injected frame. Scrub, then rethrow.
-          stripExtensionFramesFromStack(err);
-          throw err;
+          const instance = nativeConstruct(
+            NativeCtor,
+            [resolveEffectiveLocales(locales), options],
+            newTarget
+          );
+          // Remember that this instance's locale came from us, so
+          // `resolvedOptions()` reports the tag rather than the engine's
+          // per-service truncation of it. Deliberately NOT done on the fallback
+          // path below, which builds with the caller's own arguments.
+          noteInjectedLocale(instance, locales);
+          return instance;
+        } catch (error) {
+          // The spoofed tag should never break a construction the page would
+          // otherwise have completed — the background already confirmed the engine
+          // supports it. But if anything does go wrong, retry with the caller's
+          // own arguments so the page behaves exactly as it would unspoofed.
+          logger.error(`Error in Intl.${name} constructor override:`, error);
+          try {
+            return nativeConstruct(Native as never, [locales, options], newTarget);
+          } catch (err) {
+            // The caller's own arguments are invalid (e.g. a bad tag from the
+            // page): the engine's genuine RangeError is correct to surface, but
+            // its stack carries our injected frame. Scrub, then rethrow.
+            stripExtensionFramesFromStack(err);
+            throw err;
+          }
         }
-      }
-    } as unknown as IntlCtor;
+      },
+    }[name] as unknown as IntlCtor;
 
     // Preserve the native statics and prototype identity so brand checks,
     // `instanceof`, and `supportedLocalesOf` all keep working.
@@ -367,8 +375,21 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
     // `prototype.constructor` points at the override, as it does natively.
     // installConstructorOverride runs disguiseAsNative first, which
     // mirrorConstructorShape expects to have happened.
-    installConstructorOverride(intl, name, Override as unknown as never, Native.length);
-    mirrorConstructorShape(Override as unknown as (...args: unknown[]) => unknown, Native);
+    if (Native.length === 0) {
+      // Own `name` and `length` already match: install without defining them.
+      registerOverride(Override as unknown as (...args: unknown[]) => unknown, name);
+      mirrorConstructorShape(Override as unknown as (...args: unknown[]) => unknown, Native);
+      const desc = ObjectGetOwnPropertyDescriptor(intl, name);
+      ObjectDefineProperty(intl, name, {
+        value: Override,
+        configurable: desc?.configurable ?? true,
+        enumerable: desc?.enumerable ?? false,
+        writable: desc?.writable ?? true,
+      });
+    } else {
+      installConstructorOverride(intl, name, Override as unknown as never, Native.length);
+      mirrorConstructorShape(Override as unknown as (...args: unknown[]) => unknown, Native);
+    }
     // Report the injected tag, not the engine's per-service truncation of it.
     // Without this, Collator and PluralRules answer `ja` while the rest answer
     // `ja-JP` — a disagreement no real browser produces.

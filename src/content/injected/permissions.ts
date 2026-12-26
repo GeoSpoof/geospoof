@@ -1,3 +1,4 @@
+/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * Permissions API override.
  *
@@ -10,7 +11,6 @@ import {
   ObjectCreate,
   ObjectDefineProperty,
   PromiseResolve,
-  nativeCall,
   promiseCatch,
 } from "@/shared/intrinsics";
 import {
@@ -21,7 +21,7 @@ import {
   nativePermissionsQuery,
   geolocationOriginals,
 } from "./state";
-import { installOverride, stripExtensionFramesFromStack } from "./function-masking";
+import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
 import { geolocationBlockedByPolicy, hasOpaqueOrigin } from "./frame-context";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -145,7 +145,7 @@ export function buildPermissionsQueryOverride(
     if (realm.nativeQueryUnbound && realm.Permissions && !(this instanceof realm.Permissions)) {
       let result: Promise<PermissionStatus>;
       try {
-        result = nativeCall(realm.nativeQueryUnbound, this, descriptor);
+        result = callNative<Promise<PermissionStatus>>(realm.nativeQueryUnbound, this, arguments);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;
