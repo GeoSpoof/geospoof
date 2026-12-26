@@ -11,12 +11,7 @@ import {
   spoofedLocation,
   settingsReceived,
   preserveGeolocationPrompt,
-  originalGetCurrentPosition,
-  originalWatchPosition,
-  originalClearWatch,
-  nativeGetCurrentPosition,
-  nativeWatchPosition,
-  nativeClearWatch,
+  geolocationOriginals,
 } from "./state";
 import {
   installOverride,
@@ -780,14 +775,16 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
  * hardcoding it here.
  */
 export function installGeolocationOverrides(): void {
+  // No API, so nothing to override; adding one would undo the user's setting.
+  if (!geolocationOriginals) return;
   const overrides = buildGeolocationOverrides({
     Geolocation,
-    origGetCurrentPosition: originalGetCurrentPosition,
-    origWatchPosition: originalWatchPosition,
-    origClearWatch: originalClearWatch,
-    nativeGetCurrentPosition: nativeGetCurrentPosition as NativeGeoMethod,
-    nativeWatchPosition: nativeWatchPosition as NativeGeoMethod,
-    nativeClearWatch: nativeClearWatch as NativeGeoMethod,
+    origGetCurrentPosition: geolocationOriginals.origGetCurrentPosition,
+    origWatchPosition: geolocationOriginals.origWatchPosition,
+    origClearWatch: geolocationOriginals.origClearWatch,
+    nativeGetCurrentPosition: geolocationOriginals.nativeGetCurrentPosition as NativeGeoMethod,
+    nativeWatchPosition: geolocationOriginals.nativeWatchPosition as NativeGeoMethod,
+    nativeClearWatch: geolocationOriginals.nativeClearWatch as NativeGeoMethod,
     // Top-level realm: build in the default (top) realm; always alive.
     buildPosition: () => createGeolocationPosition(spoofedLocation!),
     isAlive: () => true,

@@ -28,6 +28,8 @@ All overrides are injected synchronously at `document_start` before any page Jav
 
 ### Geolocation (`Geolocation.prototype`)
 
+When the browser has no `navigator.geolocation` (Firefox with `geo.enabled` set to `false`), GeoSpoof overrides nothing here or in [Permissions](#permissions-permissionsprototype), and doesn't add the API back. Timezone, locale and WebRTC overrides install as usual.
+
 Overrides are installed on `Geolocation.prototype` (not on the per-window `navigator.geolocation` instance), preserving the WebIDL-specified native descriptor shape (`writable: true, configurable: true, enumerable: true`). This matches native layout: `Object.getOwnPropertyDescriptor(navigator.geolocation, "getCurrentPosition")` correctly returns `undefined` because the method is inherited from the prototype.
 
 Spoofed `GeolocationPosition` and `GeolocationCoordinates` instances are allocated via `Object.create(...)` with values stored in WeakMaps, so they have zero own properties — `Object.getOwnPropertyNames(pos)` returns `[]`, matching native.
@@ -72,10 +74,10 @@ Sources:
 
 Installed on `Permissions.prototype` preserving native descriptor flags.
 
-| API                                                    | Override Behavior                                                                              |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `Permissions.prototype.query({ name: "geolocation" })` | Returns a prototype-linked `PermissionStatus` with `state: "granted"` when spoofing is enabled |
-| `Permissions.prototype.query({ name: other })`         | Passthrough to native                                                                          |
+| API                                                    | Override Behavior                                                                                                                                      |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Permissions.prototype.query({ name: "geolocation" })` | Returns a prototype-linked `PermissionStatus` with `state: "granted"` when spoofing is enabled. Not overridden when the browser has no geolocation API |
+| `Permissions.prototype.query({ name: other })`         | Passthrough to native                                                                                                                                  |
 
 ### Date constructor and statics
 
