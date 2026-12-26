@@ -25,7 +25,7 @@
  * a language the extension ships but the website does not, in which case we fall
  * back to the English page rather than link to a 404.
  *
- * The extension ships more UI locales than the site renders — `nl`, `sv`, `uk` and
+ * The extension ships more UI locales than the site renders — `nl`, `sv`, and
  * `vi` have popup translations but no website, so they map to `null`. Note the
  * separator difference too: the extension uses WebExtension underscores
  * (`pt_BR`, `zh_CN`, `zh_TW`) while the site uses BCP-47 hyphen segments
@@ -46,7 +46,7 @@ const SITE_LOCALE_SEGMENT: Readonly<Record<string, string | null>> = {
   pt_BR: "pt-BR",
   ru: "ru",
   sv: null, // no website locale — fall back to English
-  uk: null, // no website locale — fall back to English
+  uk: "uk",
   vi: null, // no website locale — fall back to English
   zh_CN: "zh-CN",
   zh_TW: "zh-TW",
