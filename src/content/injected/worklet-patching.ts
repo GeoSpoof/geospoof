@@ -1,0 +1,273 @@
+/**
+ * Worklet and inline module-worker payloads (issue #295 verification, P4).
+ *
+ * `audioWorklet.addModule(url)` runs a module in its own global scope, which
+ * no content script reaches, so an AudioWorklet processor read the real zone
+ * in every frame on every engine. Module workers from `blob:` and `data:` URLs
+ * were passed through unpatched for the same reason.
+ *
+ * Worklets (`Worklet.prototype.addModule`, so AudioWorklet and Chromium's
+ * paint worklet alike): a `blob:` or `data:` module is replaced by one of the
+ * same scheme that first imports a payload module of that scheme, then runs
+ * the page's code. Imports evaluate in order, so the payload runs before the
+ * page's module and before anything it imports. Worklet module fetches are
+ * governed by the page's `script-src`, which already allowed that scheme for
+ * the page's own module. The payload is the worker core wrapped so it runs in
+ * a scope with no `self` and can't stop the page's module if it throws. Called
+ * before the settings are known, `addModule` waits for them (it returns a
+ * promise anyway), as a held worker does; after the settings timeout it loads
+ * the page's module as it is.
+ *
+ * Module workers: a `blob:` or `data:` module worker created once the zone or
+ * language is known (the settings, or an early seed) gets the core prepended
+ * to its source, in a new URL of the same scheme. Not through an import: a
+ * worker's imports are governed by `script-src`, which a page that allows
+ * `blob:` workers in `worker-src` may not allow, and a failed import would
+ * stop the worker. The cost is that modules the page's code imports
+ * statically run before the payload (Known Limitations #1).
+ *
+ * Left unpatched: worklet and module-worker modules from http(s) URLs (on
+ * Firefox, the response filter patches module workers but not worklets),
+ * `blob:` URLs minted before GeoSpoof's script ran or revoked, and module
+ * workers created before the zone or language is known.
+ */
+import {
+  engineTimezoneMode,
+  localeData,
+  nativeFractionalOffset,
+  settingsReceived,
+  spoofingEnabled,
+  timezoneData,
+} from "./state";
+import { buildWorkerSpoofCore } from "@/shared/worker-payload";
+import {
+  JSONStringify,
+  NativeBlob,
+  NativePromise,
+  NativeURL,
+  nativeBind,
+  nativeCreateObjectURL,
+  promiseThen,
+  stringSlice,
+  stringToLowerCase,
+} from "@/shared/intrinsics";
+import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
+import { whenSettings } from "./settings-listener";
+import { createLogger } from "@/shared/utils/debug-logger";
+
+const logger = createLogger("INJ");
+
+// Captured at module load, before any page script and before our own
+// `URL.createObjectURL` tracking wrapper (`src/shared/intrinsics.ts` for the
+// rest), so composing a module hands nothing to a function a page could have
+// replaced.
+const nativeRevokeObjectURL =
+  typeof URL === "function" && typeof URL.revokeObjectURL === "function"
+    ? // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here
+      nativeBind(URL.revokeObjectURL, URL)
+    : () => undefined;
+const encode = encodeURIComponent;
+
+/** A `blob:` URL's Blob, as tracked by `URL.createObjectURL` (`worker-patching.ts`). */
+export type BlobLookup = (url: string) => Blob | null;
+/** A `data:` URL's source text, or null. */
+export type DataDecoder = (url: string) => string | null;
+
+/** The worker core for the current zone and language, or "" when there's nothing to apply. */
+function currentCore(): string {
+  if (!spoofingEnabled || (!timezoneData && !localeData)) return "";
+  return buildWorkerSpoofCore(
+    timezoneData?.identifier ?? null,
+    localeData,
+    nativeFractionalOffset,
+    engineTimezoneMode
+  );
+}
+
+/**
+ * The core as a worklet module: a worklet scope has no `self`, and a throw
+ * here must not stop the page's module from loading.
+ */
+export function workletPayloadSource(core: string): string {
+  return `try{(function(self){"use strict";\n${core}\n})(globalThis);}catch(e){}\n`;
+}
+
+/** The core as the first statement of a module worker's own source. */
+export function moduleWorkerPayloadSource(core: string): string {
+  return `(function(){"use strict";\n${core}\n})();\n`;
+}
+
+function schemeOf(url: string): "blob" | "data" | null {
+  const head = stringToLowerCase(stringSlice(url, 0, 5));
+  if (head === "blob:") return "blob";
+  if (head === "data:") return "data";
+  return null;
+}
+
+const MODULE_TYPE = "text/javascript";
+
+interface Composed {
+  url: string;
+  /** Release the URLs we minted, once the module has loaded (or failed). */
+  release: () => void;
+}
+
+/**
+ * The page's worklet module behind an import of the payload module, in a URL
+ * of the page's scheme. Null when the source can't be reached.
+ */
+function composeWorkletModule(
+  url: string,
+  payload: string,
+  lookupBlob: BlobLookup,
+  decodeData: DataDecoder
+): Composed | null {
+  const scheme = schemeOf(url);
+  if (scheme === "blob") {
+    const original = lookupBlob(url);
+    if (!original) return null;
+    const payloadUrl = nativeCreateObjectURL(new NativeBlob([payload], { type: MODULE_TYPE }));
+    const composedUrl = nativeCreateObjectURL(
+      new NativeBlob([`import ${JSONStringify(payloadUrl)};\n`, original], { type: MODULE_TYPE })
+    );
+    return {
+      url: composedUrl,
+      release: () => {
+        nativeRevokeObjectURL(payloadUrl);
+        nativeRevokeObjectURL(composedUrl);
+      },
+    };
+  }
+  if (scheme === "data") {
+    const source = decodeData(url);
+    if (source === null) return null;
+    const payloadUrl = `data:${MODULE_TYPE};charset=utf-8,${encode(payload)}`;
+    return {
+      url: `data:${MODULE_TYPE};charset=utf-8,${encode(`import ${JSONStringify(payloadUrl)};\n${source}`)}`,
+      release: () => {},
+    };
+  }
+  return null;
+}
+
+/**
+ * A module worker's source with the payload prepended, in a URL of the page's
+ * scheme, or null to leave the worker as it is (nothing to apply yet, or the
+ * source can't be reached). The caller constructs with it.
+ */
+export function patchedModuleWorkerUrl(
+  url: string,
+  lookupBlob: BlobLookup,
+  decodeData: DataDecoder
+): string | null {
+  const core = currentCore();
+  if (!core) return null;
+  const payload = moduleWorkerPayloadSource(core);
+  const scheme = schemeOf(url);
+  try {
+    if (scheme === "blob") {
+      const original = lookupBlob(url);
+      if (!original) return null;
+      return nativeCreateObjectURL(new NativeBlob([payload, original], { type: MODULE_TYPE }));
+    }
+    if (scheme === "data") {
+      const source = decodeData(url);
+      if (source === null) return null;
+      return `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
+    }
+  } catch (err) {
+    logger.debug("[worklet-patching] module worker compose failed:", err);
+  }
+  return null;
+}
+
+/**
+ * Wrap `realm`'s `Worklet.prototype.addModule`. No-op where the realm has no
+ * `Worklet`.
+ */
+export function installWorkletPatchingOn(
+  realm: typeof globalThis,
+  lookupBlob: BlobLookup,
+  decodeData: DataDecoder
+): void {
+  const WorkletCtor = (realm as unknown as { Worklet?: { prototype?: object } }).Worklet;
+  const proto = WorkletCtor?.prototype as { addModule?: unknown } | undefined;
+  if (!proto || typeof proto.addModule !== "function") return;
+  const nativeAddModule = proto.addModule as (...args: unknown[]) => Promise<void>;
+  const callAddModule = (worklet: unknown, args: IArguments | readonly unknown[]): Promise<void> =>
+    callNative<Promise<void>>(nativeAddModule, worklet, args);
+  const settle = (p: Promise<void>, onOk: () => void, onErr: (e: unknown) => void): void => {
+    void promiseThen(p, onOk, onErr);
+  };
+
+  /** Load the page's module through the payload, or as it is when there's nothing to apply. */
+  const load = (worklet: unknown, url: string, args: readonly unknown[]): Promise<void> => {
+    const core = currentCore();
+    let composed: Composed | null = null;
+    if (core) {
+      try {
+        composed = composeWorkletModule(url, workletPayloadSource(core), lookupBlob, decodeData);
+      } catch (err) {
+        logger.debug("[worklet-patching] compose failed, loading the page's module:", err);
+      }
+    }
+    if (!composed) return callAddModule(worklet, args);
+    const loaded = callAddModule(
+      worklet,
+      args.length > 1 ? [composed.url, args[1]] : [composed.url]
+    );
+    settle(loaded, composed.release, composed.release);
+    return loaded;
+  };
+
+  /** Wait for the settings, then load; after the timeout, load the page's module as it is. */
+  const loadWhenSettled = (
+    worklet: unknown,
+    url: string,
+    args: readonly unknown[]
+  ): Promise<void> =>
+    new NativePromise<void>((resolve, reject) => {
+      whenSettings((timedOut) => {
+        try {
+          settle(
+            timedOut ? callAddModule(worklet, args) : load(worklet, url, args),
+            resolve,
+            reject
+          );
+        } catch (err) {
+          // Rethrown as the native call threw it, whatever it is.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          reject(err);
+        }
+      });
+    });
+
+  installOverride(
+    proto,
+    "addModule",
+    function addModule(this: unknown, ...args: unknown[]): Promise<void> {
+      try {
+        // Anything but a string or URL (a missing argument, an object with its
+        // own toString) goes to the native method, which converts and throws
+        // exactly as it would.
+        const moduleURL = args[0];
+        const url =
+          typeof moduleURL === "string"
+            ? moduleURL
+            : moduleURL instanceof NativeURL
+              ? moduleURL.href
+              : null;
+        if (args.length === 0 || url === null || schemeOf(url) === null) {
+          return callAddModule(this, args);
+        }
+        if (settingsReceived || spoofingEnabled) return load(this, url, args);
+        // Settings not here yet, and no seed: wait, so the module doesn't start
+        // with the real zone.
+        return loadWhenSettled(this, url, args);
+      } catch (err) {
+        stripExtensionFramesFromStack(err);
+        throw err;
+      }
+    }
+  );
+}

@@ -123,6 +123,7 @@ import {
 import { COMPOSE_DATA_SOURCE } from "./worker-data-url";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
+import { installWorkletPatchingOn, patchedModuleWorkerUrl } from "./worklet-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -722,6 +723,7 @@ function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): s
  */
 export function installWorkerPatching(): void {
   installBlobUrlTracking();
+  if (!__SAFARI__) installWorkletPatchingOn(globalThis, lookupTrackedBlob, decodeDataUrl);
   if (OriginalWorker) {
     installWorkerRelay(generateInlineWorkerPayload);
     installWorkerOverride();
@@ -889,12 +891,17 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         return construct(scriptURL);
       }
 
-      // Module workers with inline URLs: blob-wrapping breaks relative
-      // `import` resolution. Pass through unpatched. In practice module
-      // workers with blob/data URLs are rare — bundlers ship module
-      // workers as http URLs which hit the announce path above.
+      // Module workers with inline URLs: once the zone or language is known
+      // (settings, or an early seed), the payload is prepended in a new URL of
+      // the same scheme (`worklet-patching.ts`). A relative `import` can't
+      // resolve against a blob: or data: URL either way. Before that, they
+      // pass through unpatched: a module worker can't be held in the relay.
+      // Safari keeps its page-side behaviour (the pass-through) until measured.
       if (options?.type === "module") {
-        return construct(scriptURL);
+        const patched = __SAFARI__
+          ? null
+          : patchedModuleWorkerUrl(urlStr, lookupTrackedBlob, decodeDataUrl);
+        return construct(patched ?? scriptURL);
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -1065,4 +1072,5 @@ export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
   installBlobUrlTracking(win);
   installWorkerOverride(realm);
   installSharedWorkerOverride(realm);
+  if (!__SAFARI__) installWorkletPatchingOn(win, lookupTrackedBlob, decodeDataUrl);
 }
