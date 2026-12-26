@@ -28,9 +28,10 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import type { Timezone } from "@/shared/types/settings";
+import { presetChannel, SETTINGS_EVENT } from "../../helpers/channel";
 
-// Must match `EVENT_NAME` in src/content/index.ts (process.env.EVENT_NAME || "__x_evt").
-const EVENT_NAME = "__x_evt";
+// The settings name the content script takes from the channel comment.
+const EVENT_NAME = SETTINGS_EVENT;
 
 type MessageListener = (message: { type: string; payload?: unknown }) => unknown;
 
@@ -68,6 +69,8 @@ async function loadContentScript(): Promise<MessageListener> {
   // Never settles: suppress the load-time GET_SETTINGS dispatch.
   runtime.sendMessage.mockReturnValue(new Promise<never>(() => {}));
   runtime.onMessage.addListener.mockClear();
+
+  presetChannel();
 
   await import("@/content/index");
 
@@ -123,13 +126,8 @@ describe("content script gating against scoped enabled value (Req 10)", () => {
     for (const detail of captured.details) {
       expect(detail.enabled).toBe(true);
       expect(gatingActive(detail.enabled)).toBe(true);
-      // The accuracy resolution inputs must be attached onto the forwarded
-      // `location` so the injected Resolver reads the user's chosen setting
-      // (the wiring bug dropped these before reaching the page).
-      expect(detail.location).toMatchObject({
-        accuracySetting: { mode: "fixed", meters: 120 },
-        accuracySeed: 9876,
-      });
+      // The user's accuracy setting is resolved before the page sees it.
+      expect(detail.location).toMatchObject({ accuracy: 120 });
     }
     captured.stop();
   });

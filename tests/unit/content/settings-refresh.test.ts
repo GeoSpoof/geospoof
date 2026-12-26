@@ -11,9 +11,10 @@
  * calls them directly.
  */
 import { describe, test, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
+import { presetChannel, SETTINGS_EVENT } from "../../helpers/channel";
 
-// Must match `EVENT_NAME` in src/content/index.ts (process.env.EVENT_NAME || "__x_evt").
-const EVENT_NAME = "__x_evt";
+// The settings name the content script takes from the channel comment.
+const EVENT_NAME = SETTINGS_EVENT;
 
 interface Deferred {
   promise: Promise<unknown>;
@@ -88,6 +89,7 @@ async function loadContentScript(): Promise<Loaded> {
   windowSpy.mockClear();
   documentSpy.mockClear();
   onMessageSpy.mockClear();
+  presetChannel();
   await import("@/content/index");
 
   const find = (spy: typeof windowSpy, type: string): EventListener | undefined =>
@@ -284,6 +286,7 @@ describe("content script settings refresh", () => {
       const spy = vi.spyOn(document, "addEventListener");
       spy.mockClear();
       runtime.sendMessage.mockReturnValue(new Promise<never>(() => {}));
+      presetChannel();
       await import("@/content/index");
       const call = spy.mock.calls.find((c) => c[0] === "prerenderingchange");
       spy.mockRestore();
@@ -432,8 +435,6 @@ describe("content script settings revision", () => {
         expect(JSON.stringify(detail)).not.toContain("revision");
         expect(Object.keys(detail.location as Record<string, unknown>).sort()).toEqual([
           "accuracy",
-          "accuracySeed",
-          "accuracySetting",
           "latitude",
           "longitude",
         ]);

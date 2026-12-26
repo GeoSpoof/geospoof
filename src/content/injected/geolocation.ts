@@ -22,6 +22,7 @@ import {
   arrayFilter,
   arraySlice,
   mapDelete,
+  mapGet,
   mapHas,
   mapSet,
   nativeApply,
@@ -29,7 +30,6 @@ import {
   nativeCall,
   numberToFixed,
   numberToString,
-  promiseThen,
   setHas,
   stringIndexOf,
   weakMapGet,
@@ -48,14 +48,12 @@ import {
   installScrubbedAccessor,
   stripExtensionFramesFromStack,
 } from "./function-masking";
-import { waitForSettings } from "./settings-listener";
+import { whenSettings } from "./settings-listener";
 import { geolocationBlockedByPolicy, hasOpaqueOrigin } from "./frame-context";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { now } from "@/shared/utils/safe-time";
-import { resolveAccuracy } from "@/shared/accuracy/resolver";
-import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { randomUnit } from "./safe-random";
-import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
+import { DEFAULT_ACCURACY_M } from "@/shared/types/settings";
 
 const logger = createLogger("INJ");
 
@@ -280,19 +278,10 @@ export function createGeolocationPosition(
   const coordsFields: CoordsSlots = {
     latitude: padded.latitude,
     longitude: padded.longitude,
-    // Resolve a realistic, stable integer accuracy via the shared Resolver.
-    // Determinism (seed + coarsely-quantized location) keeps the value stable
-    // across back-to-back calls and page loads — matching how a stationary
-    // native device reports a steady integer — without the old per-context
-    // cache. Device class is detected page-side so the band is plausible for
-    // the running device.
-    accuracy: resolveAccuracy({
-      setting: location.accuracySetting ?? DEFAULT_ACCURACY_SETTING,
-      deviceClass: detectDeviceClass(navigator),
-      seed: location.accuracySeed ?? 0,
-      latitude: location.latitude,
-      longitude: location.longitude,
-    }),
+    // Resolved by the content script from the user's setting, so the per-install
+    // seed never reaches the page. Stable for one point, as a stationary native
+    // device reports.
+    accuracy: location.accuracy ?? DEFAULT_ACCURACY_M,
     altitude: null,
     altitudeAccuracy: null,
     heading: null,
@@ -440,7 +429,7 @@ export function reproduceNativeGeoError(
  *
  * Shared via module state (same for every realm): `spoofingEnabled`,
  * `spoofedLocation`, `settingsReceived`, `preserveGeolocationPrompt`,
- * `waitForSettings`, and `sampleNativeToJsonOrder`. The `maximumAge` cache and
+ * `whenSettings`, and `sampleNativeToJsonOrder`. The `maximumAge` cache and
  * watch bookkeeping are per-override-set (closed over below) — native-correct,
  * since the top frame and an iframe are separate browsing contexts with
  * independent caches.
@@ -508,6 +497,9 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
   // Per-realm watch bookkeeping and maximumAge cache slot.
   const watchCallbacks = new NativeMap<number, PositionCallback>();
   let watchIdCounter = 1;
+  // Watches held until the settings arrived, then started on the real API:
+  // the id the page holds, to the real watch's id.
+  const nativeWatches = new NativeMap<number, number>();
   let cachedPosition: PositionCacheEntry | null = null;
 
   /**
@@ -637,7 +629,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       // Settings not yet received — wait for them before responding
       logger.debug("getCurrentPosition: deferring until settings arrive");
       const deferStart = now();
-      void promiseThen(waitForSettings(), ({ timedOut }) => {
+      whenSettings((timedOut) => {
         const waited = now() - deferStart;
         if (timedOut) {
           // Settings never arrived within the timeout window. We don't know
@@ -647,20 +639,10 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
           logger.warn(
             `getCurrentPosition: settings timed out after ${numberToFixed(waited, 1)}ms, returning TIMEOUT error`
           );
-          if (errorCallback) {
-            deliverToCallback(errorCallback, {
-              code: GeolocationPositionError.TIMEOUT,
-              message: "Settings not received in time",
-              PERMISSION_DENIED: GeolocationPositionError.PERMISSION_DENIED,
-              POSITION_UNAVAILABLE: GeolocationPositionError.POSITION_UNAVAILABLE,
-              TIMEOUT: GeolocationPositionError.TIMEOUT,
-            });
-          }
+          if (errorCallback) deliverToCallback(errorCallback, settingsTimeoutError());
           return;
         }
-        logger.debug(
-          `getCurrentPosition: waitForSettings resolved after ${numberToFixed(waited, 1)}ms`
-        );
+        logger.debug(`getCurrentPosition: settings arrived after ${numberToFixed(waited, 1)}ms`);
         if (spoofingEnabled && spoofedLocation) {
           if (askNative) {
             respondViaNativePrompt(successCallback, errorCallback, options);
@@ -674,6 +656,15 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       });
     }
   }
+
+  /** What a location call gets when the settings never arrive. */
+  const settingsTimeoutError = (): GeolocationPositionError => ({
+    code: GeolocationPositionError.TIMEOUT,
+    message: "Settings not received in time",
+    PERMISSION_DENIED: GeolocationPositionError.PERMISSION_DENIED,
+    POSITION_UNAVAILABLE: GeolocationPositionError.POSITION_UNAVAILABLE,
+    TIMEOUT: GeolocationPositionError.TIMEOUT,
+  });
 
   /**
    * Override for `navigator.geolocation.watchPosition`.
@@ -702,86 +693,121 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     if (realm.policyDenies === true) {
       return realm.origWatchPosition(successCallback, errorCallback, options);
     }
-    if (spoofingEnabled && spoofedLocation) {
-      if (preserveGeolocationPrompt || realm.nativeFirst === true) {
-        // Preserve-prompt mode: let the real API drive both the native permission
-        // prompt and the native re-fire cadence, but substitute spoofed coords on
-        // every update so the real location never reaches the page. Denials/errors
-        // flow through untouched. The returned id is the real watch id, so
-        // clearWatch routes it back to the native clearWatch (see below).
-        logger.debug("watchPosition: preserve-prompt mode, delegating to real API");
-        return realm.origWatchPosition(
-          (realPosition) => {
-            if (!spoofingEnabled || !spoofedLocation) return;
-            sampleNativeToJsonOrder(realPosition);
-            // Detached delivery — no wrapper frame of ours on the stack.
-            deliverToCallback(successCallback, realm.buildPosition() as GeolocationPosition);
-          },
-          errorCallback,
-          options
-        );
-      }
-
+    const askNative = preserveGeolocationPrompt || realm.nativeFirst === true;
+    // Before the settings arrive nothing is known, and the real API would hand
+    // over the real location: hold the watch, and start it when they do.
+    if (!settingsReceived && !(spoofingEnabled && spoofedLocation)) {
       const watchId = watchIdCounter++;
       mapSet(watchCallbacks, watchId, successCallback);
-
-      const initialDelay = 10 + randomUnit() * 40;
-      logger.debug("watchPosition: returning spoofed coords", {
-        watchId,
-        delay: `${numberToFixed(initialDelay, 1)}ms`,
+      whenSettings((timedOut) => {
+        if (!mapHas(watchCallbacks, watchId)) return; // cleared while waiting
+        if (timedOut) {
+          mapDelete(watchCallbacks, watchId);
+          if (errorCallback) deliverToCallback(errorCallback, settingsTimeoutError());
+          return;
+        }
+        if (
+          spoofingEnabled &&
+          spoofedLocation &&
+          !(preserveGeolocationPrompt || realm.nativeFirst === true)
+        ) {
+          startSpoofedWatch(watchId, successCallback);
+          return;
+        }
+        mapDelete(watchCallbacks, watchId);
+        mapSet(nativeWatches, watchId, startNativeWatch(successCallback, errorCallback, options));
       });
-
-      const emit = (): void => {
-        if (!mapHas(watchCallbacks, watchId)) return;
-        if (!spoofingEnabled || !spoofedLocation) return;
-        // Stop (and forget) the watch if the realm is gone — e.g. an iframe
-        // removed from the DOM. Our timers run in the parent context, but the
-        // callback belongs to the (now dead) iframe realm; re-firing would leak
-        // timers and throw every tick.
-        if (!realm.isAlive()) {
-          mapDelete(watchCallbacks, watchId);
-          return;
-        }
-        try {
-          successCallback(realm.buildPosition() as GeolocationPosition);
-        } catch (err) {
-          // The callback's realm may have gone away between the liveness check
-          // and this call. Stop re-firing rather than throwing every tick.
-          logger.debug(
-            "watchPosition: emit failed, clearing watch",
-            err instanceof NativeError ? err.message : NativeString(err)
-          );
-          mapDelete(watchCallbacks, watchId);
-        }
-      };
-
-      // Initial callback — mirrors the timing of a first fresh fix.
-      NativeSetTimeout(emit, initialDelay);
-
-      // Periodic re-fires matching native behavior. We cap the interval
-      // at 2s so worst-case RNG still produces at least two callbacks
-      // inside a 3-second observation window (first callback up to 50ms
-      // + one re-fire at up to 2000ms = 2050ms, well under 3000ms). A
-      // wider upper bound made the cadence test flaky.
-      const schedule = (): void => {
-        if (!mapHas(watchCallbacks, watchId)) return;
-        if (!realm.isAlive()) {
-          mapDelete(watchCallbacks, watchId);
-          return;
-        }
-        const interval = 1_000 + randomUnit() * 1_000;
-        NativeSetTimeout(() => {
-          emit();
-          schedule();
-        }, interval);
-      };
-      schedule();
-
       return watchId;
-    } else {
+    }
+    if (spoofingEnabled && spoofedLocation && !askNative) {
+      const watchId = watchIdCounter++;
+      mapSet(watchCallbacks, watchId, successCallback);
+      startSpoofedWatch(watchId, successCallback);
+      return watchId;
+    }
+    return startNativeWatch(successCallback, errorCallback, options);
+  }
+
+  /**
+   * Watch through the real API: untouched when spoofing is off, and with
+   * spoofed coords substituted on every update in preserve-prompt mode, so the
+   * real location never reaches the page. Denials and errors flow through.
+   */
+  const startNativeWatch = (
+    successCallback: PositionCallback,
+    errorCallback?: PositionErrorCallback | null,
+    options?: PositionOptions
+  ): number => {
+    if (!(spoofingEnabled && spoofedLocation)) {
       return realm.origWatchPosition(successCallback, errorCallback, options);
     }
-  }
+    logger.debug("watchPosition: preserve-prompt mode, delegating to real API");
+    return realm.origWatchPosition(
+      (realPosition) => {
+        if (!spoofingEnabled || !spoofedLocation) return;
+        sampleNativeToJsonOrder(realPosition);
+        // Detached delivery — no wrapper frame of ours on the stack.
+        deliverToCallback(successCallback, realm.buildPosition() as GeolocationPosition);
+      },
+      errorCallback,
+      options
+    );
+  };
+
+  /** Emit spoofed positions to `successCallback` until the watch is cleared. */
+  const startSpoofedWatch = (watchId: number, successCallback: PositionCallback): void => {
+    const initialDelay = 10 + randomUnit() * 40;
+    logger.debug("watchPosition: returning spoofed coords", {
+      watchId,
+      delay: `${numberToFixed(initialDelay, 1)}ms`,
+    });
+
+    const emit = (): void => {
+      if (!mapHas(watchCallbacks, watchId)) return;
+      if (!spoofingEnabled || !spoofedLocation) return;
+      // Stop (and forget) the watch if the realm is gone — e.g. an iframe
+      // removed from the DOM. Our timers run in the parent context, but the
+      // callback belongs to the (now dead) iframe realm; re-firing would leak
+      // timers and throw every tick.
+      if (!realm.isAlive()) {
+        mapDelete(watchCallbacks, watchId);
+        return;
+      }
+      try {
+        successCallback(realm.buildPosition() as GeolocationPosition);
+      } catch (err) {
+        // The callback's realm may have gone away between the liveness check
+        // and this call. Stop re-firing rather than throwing every tick.
+        logger.debug(
+          "watchPosition: emit failed, clearing watch",
+          err instanceof NativeError ? err.message : NativeString(err)
+        );
+        mapDelete(watchCallbacks, watchId);
+      }
+    };
+
+    // Initial callback — mirrors the timing of a first fresh fix.
+    NativeSetTimeout(emit, initialDelay);
+
+    // Periodic re-fires matching native behavior. We cap the interval
+    // at 2s so worst-case RNG still produces at least two callbacks
+    // inside a 3-second observation window (first callback up to 50ms
+    // + one re-fire at up to 2000ms = 2050ms, well under 3000ms). A
+    // wider upper bound made the cadence test flaky.
+    const schedule = (): void => {
+      if (!mapHas(watchCallbacks, watchId)) return;
+      if (!realm.isAlive()) {
+        mapDelete(watchCallbacks, watchId);
+        return;
+      }
+      const interval = 1_000 + randomUnit() * 1_000;
+      NativeSetTimeout(() => {
+        emit();
+        schedule();
+      }, interval);
+    };
+    schedule();
+  };
 
   /** Override for `navigator.geolocation.clearWatch`. */
   function clearWatch(this: unknown, watchId: number): void {
@@ -797,8 +823,12 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     // Anything else is a real native watch — either spoofing is off, or we're in
     // preserve-prompt mode where watchPosition delegates to the real API — so
     // route it to the native clearWatch.
+    const nativeId = mapGet(nativeWatches, watchId);
     if (mapHas(watchCallbacks, watchId)) {
       mapDelete(watchCallbacks, watchId);
+    } else if (nativeId !== undefined) {
+      mapDelete(nativeWatches, watchId);
+      realm.origClearWatch(nativeId);
     } else {
       realm.origClearWatch(watchId);
     }

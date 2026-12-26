@@ -6,12 +6,12 @@
  */
 
 import {
+  NativePromise,
   ObjectCreate,
   ObjectDefineProperty,
   PromiseResolve,
   nativeCall,
   promiseCatch,
-  promiseThen,
 } from "@/shared/intrinsics";
 import {
   spoofingEnabled,
@@ -22,7 +22,7 @@ import {
   geolocationOriginals,
 } from "./state";
 import { installOverride, stripExtensionFramesFromStack } from "./function-masking";
-import { waitForSettings } from "./settings-listener";
+import { whenSettings } from "./settings-listener";
 import { geolocationBlockedByPolicy, hasOpaqueOrigin } from "./frame-context";
 import { createLogger } from "@/shared/utils/debug-logger";
 
@@ -168,7 +168,9 @@ export function buildPermissionsQueryOverride(
         }
         // Settings not yet received — defer so we don't answer before we know
         // whether spoofing (and preserve-prompt) is on.
-        return promiseThen(waitForSettings(), () => spoofedOrGenuine(descriptor));
+        return new NativePromise<PermissionStatus>((resolve) => {
+          whenSettings(() => resolve(spoofedOrGenuine(descriptor)));
+        });
       }
       return realm.boundQuery(descriptor);
     } catch (error) {

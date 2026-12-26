@@ -273,7 +273,7 @@ Firefox and Chromium (issue #295). Safari is unchanged: its build ships in the a
 - `seed/locale/<tag>.js` for the 254 Reported Language tags of Match mode and the popup's suggestions, with their `navigator.languages`;
 - `seed/webrtc.js` when WebRTC Protection is on.
 
-Each file dispatches one `CustomEvent` on `window`, named with the per-build `EVENT_NAME` plus `_s`. The browser runs the files synchronously after the manifest's `injected.js`, which listens, and before any page script. They make no network request, so page CSP, `Permissions-Policy` and resource timing don't see them, and nothing is left on `window`. `injected.js` applies a seed only before the real settings arrive, each kind once, and the settings event still overwrites it. A seed never carries a location, so geolocation and `permissions.query` keep waiting for the settings and "keep the location prompt" isn't bypassed. A zone the engine already reports (Engine-level Spoofing) is left to the engine. The files add about 80 KB to the package (about 230 KB zipped, mostly per-file overhead).
+Each file dispatches one `CustomEvent` on `window`, on a name random per document that it reads from the handoff comment described in [Content Script → Injected Script Communication](#content-script--injected-script-communication). The browser runs the files synchronously after the manifest's `injected.js`, which listens until the page's first script, and before any page script. They make no network request, so page CSP, `Permissions-Policy` and resource timing don't see them, and nothing is left on `window`. `injected.js` applies a seed only before the real settings arrive, each kind once, and the settings event still overwrites it. A seed never carries a location, so geolocation and `permissions.query` keep waiting for the settings and "keep the location prompt" isn't bypassed. A zone the engine already reports (Engine-level Spoofing) is left to the engine. The files add about 80 KB to the package (about 230 KB zipped, mostly per-file overhead).
 
 **Where seeds apply.** The registrations follow the plan of the Firefox bootstrap (`planBootstrapScripts`, Known Limitations #10) and its rule: _a seed may be absent but never wrong_.
 
@@ -504,7 +504,7 @@ Order matters — each module depends on the ones before it. In a same-origin `a
 1. **function-masking** — `toString` masking infrastructure
 2. **state** — Original API references captured at import time
 3. **date-constructor** — Global `Date` replaced
-4. **settings-listener** — CustomEvent listener for settings updates
+4. **settings-listener** — listener for settings updates on the private channel
 5. **geolocation** — `getCurrentPosition`, `watchPosition`, `clearWatch`
 6. **permissions** — `navigator.permissions.query`
 7. **timezone-overrides** — `getTimezoneOffset`, `Intl.DateTimeFormat` constructor + `resolvedOptions`
@@ -532,7 +532,6 @@ Exports:
 - `componentsViaShortOffset` — which path the local getters and `toString` family use to derive local time (epoch shift by the Intl shortOffset on V8 / JavaScriptCore, `formatToParts` on SpiderMonkey); keyed on the SpiderMonkey-only `InternalError` global, and independent of `getTimezoneOffset` precision
 - `overrideRegistry` — `Map<Function, string>` for toString masking
 - `explicitTimezoneInstances` — `WeakSet<Intl.DateTimeFormat>` for self-interference prevention
-- `EVENT_NAME` — configurable event name (build-time)
 
 #### function-masking.ts
 
@@ -629,7 +628,17 @@ Defines `SPOOF_CORE` — the self-contained ES5 spoofing payload injected into w
 
 ### Content Script → Injected Script Communication
 
-Uses `CustomEvent` with a configurable event name (`EVENT_NAME`, set at build time, defaults to `"__x_evt"`). CSP-safe.
+Uses `CustomEvent` on `window`. CSP-safe.
+
+The page shares `window`, so on Firefox and Chromium the event names are random per document: a name fixed at build time is public in every shipped copy, and a page could forge settings or seeds with it. The content script and the injected script both run at `document_start`; the first appends a comment with the names to the root element and the second takes them. The seed files run next and read theirs from the same comment, which is removed before any script of the document's runs (`src/shared/channel.ts`). No event is used for the handoff, because a page can attach listeners to a same-origin frame or popup before it loads, and no attribute, because the page's markup could already have set it.
+
+**The injected settings listener runs no code the page can reach** (`src/content/injected/channel.ts`). While it runs, `window.event` is the settings event, so any page function it called could read the private name. It only takes `detail` with captured built-ins and applies it in a microtask, after the dispatch. Location and permission calls made before the settings arrive are held with plain callbacks, not promises.
+
+Limits:
+
+- **Safari keeps the build's public `EVENT_NAME`**, so a page there can still forge settings. The random names are untested on a device, and the Safari build ships in the app.
+- A same-origin parent or opener that watches a new document before it has a root element can read the handoff comment (it can already take native functions from that document).
+- A Firefox tab already open when the extension is installed or updated gets these scripts late, where a page written for it could read the comment; reload the tab.
 
 ```typescript
 interface SettingsEventDetail {
@@ -641,11 +650,13 @@ interface SettingsEventDetail {
 }
 ```
 
+`location.accuracy` is resolved in the content script from the accuracy setting and the per-install seed. Neither is sent to the page, where the seed would identify the install across sites.
+
 On Firefox, `cloneInto()` is used to make the detail object accessible across content-script / page-context boundaries.
 
 The [settings revision](#settings-revision) that pushes and `GET_SETTINGS` replies carry stays in the content script; it's never part of the event detail.
 
-The early seed files dispatch a second event, `EVENT_NAME + "_s"`, whose `detail` is a string: `s:a` or `s:t` (scope), `z:<zone>`, `l:<tag>|<languages>`, or `w:1` (`src/shared/seed/catalog.ts`).
+The early seed files dispatch a second event, whose `detail` is a string: `s:a` or `s:t` (scope), `z:<zone>`, `l:<tag>|<languages>`, or `w:1` (`src/shared/seed/catalog.ts`).
 
 ### Hosted Safari activation handshake
 

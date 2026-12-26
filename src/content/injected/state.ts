@@ -10,25 +10,7 @@ import {
   engineFamilyFromBuild,
 } from "@/shared/native-offset-precision";
 
-// ── Build-time declarations ──────────────────────────────────────────
-
-/* eslint-disable no-var */
-// `process.env.EVENT_NAME` is replaced at build time by Vite's `define` config.
-declare var process: { env: Record<string, string | undefined> };
-/* eslint-enable no-var */
-
 // ── Constants ────────────────────────────────────────────────────────
-
-/** Event name for settings updates (must match content script). */
-export const EVENT_NAME: string = process.env.EVENT_NAME || "__x_evt";
-
-/**
- * Event name for announcing an imminent worker-script fetch so the
- * background-script webRequest listener can allowlist the URL. One-way
- * (page-context → content script → background). Must match the
- * constant in `src/content/index.ts`.
- */
-export const ANNOUNCE_EVENT_NAME: string = (process.env.EVENT_NAME || "__x_evt") + "_announce";
 
 /**
  * Milliseconds to wait for settings before giving up.

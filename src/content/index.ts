@@ -3,7 +3,8 @@
  * Injects override code into page context and manages settings.
  *
  * Communicates with the background script via browser.runtime messaging
- * and with the injected page-context script via CustomEvent (CSP-safe).
+ * and with the injected page-context script via CustomEvents on names agreed
+ * per document (`shared/channel.ts`), so a page can't forge or read them.
  */
 
 import type { Location, Timezone, AccuracySetting } from "@/shared/types/settings";
@@ -13,6 +14,10 @@ import { createLogger, setDebugEnabled, setVerbosityLevel } from "@/shared/utils
 import { now } from "@/shared/utils/safe-time";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { isParentPatchedFrame } from "./frame-guard";
+import { channelNames, type ChannelNames } from "@/shared/channel";
+import { resolveAccuracy } from "@/shared/accuracy/resolver";
+import { detectDeviceClass } from "@/shared/accuracy/device-class";
+import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
 
 const logger = createLogger("CS");
 
@@ -37,7 +42,7 @@ let verbosityLevel = "INFO";
  * script via the CustomEvent so its RTCPeerConnection wrapper knows
  * whether to block ICE gathering. Defaults to false (no protection)
  * until settings arrive from the background — the injected script's
- * `waitForSettings()` path ensures no RTC call is intercepted before
+ * `whenSettings()` path ensures no RTC call is intercepted before
  * the first settings event lands.
  */
 let webrtcProtection = false;
@@ -74,16 +79,6 @@ let engineTimezone = false;
  */
 let engineTimezoneSettled = true;
 
-// Event name for settings updates (configurable for stealth)
-const EVENT_NAME: string = process.env.EVENT_NAME || "__x_evt";
-
-/**
- * Event name for worker-fetch announcements from the injected script.
- * Must match the `ANNOUNCE_EVENT_NAME` constant in
- * `src/content/injected/state.ts`.
- */
-const ANNOUNCE_EVENT_NAME: string = (process.env.EVENT_NAME || "__x_evt") + "_announce";
-
 /**
  * Same-origin `about:blank` and `about:srcdoc` frames the parent's iframe
  * patching covers: the injected script installs nothing there
@@ -93,12 +88,19 @@ const ANNOUNCE_EVENT_NAME: string = (process.env.EVENT_NAME || "__x_evt") + "_an
  */
 const idleFrame = !__SAFARI__ && isParentPatchedFrame();
 
+/**
+ * This document's settings and announce event names, agreed with the injected
+ * script at document_start (`shared/channel.ts`). Not taken in an idle frame,
+ * which must leave the DOM alone. On Safari, the build's fixed names.
+ */
+const names: ChannelNames | null = idleFrame ? null : channelNames();
+
 // Listen for worker-fetch announcements from the injected (page-world)
 // script and forward them to the background. The injected script can't
 // call browser.runtime.sendMessage from MAIN world, so it dispatches a
 // CustomEvent on window which we catch here and relay.
-if (!idleFrame)
-  window.addEventListener(ANNOUNCE_EVENT_NAME, ((event: CustomEvent<{ url: string }>) => {
+if (names)
+  window.addEventListener(names.announce, ((event: CustomEvent<{ url: string }>) => {
     const url = event.detail?.url;
     if (typeof url !== "string" || !url) return;
     // Fire-and-forget — don't await, don't fail the worker construction
@@ -115,14 +117,8 @@ if (!idleFrame)
 /** Data dispatched to the injected script via CustomEvent. */
 interface SettingsEventDetail {
   enabled: boolean;
-  /**
-   * The spoofed location, widened to carry the optional accuracy
-   * resolution inputs the injected Resolver reads off `location`
-   * (see SpoofedLocation in src/content/injected/types.ts). When
-   * spoofing has no location these fields are irrelevant and the
-   * value is null.
-   */
-  location: (Location & { accuracySetting?: AccuracySetting; accuracySeed?: number }) | null;
+  /** The spoofed point, with the accuracy the page will report (`pageLocation`). */
+  location: Location | null;
   timezone: Timezone | null;
   /** Engine-level Spoofing sets the zone in the engine for this page. */
   engineTimezone: boolean;
@@ -163,12 +159,32 @@ let firstDispatchDone = false;
 const INITIAL_DISPATCH_RETRIES_MS: ReadonlyArray<number> = [16, 50, 120];
 
 /**
+ * The location as the page receives it. Accuracy is resolved here, in the
+ * isolated world: it derives from a per-install seed, and a page that saw the
+ * seed could use it to recognize this install on every site.
+ */
+function pageLocation(): Location | null {
+  if (!spoofedLocation) return null;
+  return {
+    latitude: spoofedLocation.latitude,
+    longitude: spoofedLocation.longitude,
+    accuracy: resolveAccuracy({
+      setting: accuracySetting ?? DEFAULT_ACCURACY_SETTING,
+      deviceClass: detectDeviceClass(navigator),
+      seed: accuracySeed ?? 0,
+      latitude: spoofedLocation.latitude,
+      longitude: spoofedLocation.longitude,
+    }),
+  };
+}
+
+/**
  * Build the fresh event detail from current module-scope settings.
  */
 function buildSettingsEventDetail(): SettingsEventDetail {
   return {
     enabled: spoofingEnabled,
-    location: spoofedLocation ? { ...spoofedLocation, accuracySetting, accuracySeed } : null,
+    location: pageLocation(),
     timezone: timezoneOverride,
     engineTimezone,
     engineTimezoneSettled,
@@ -187,7 +203,8 @@ function dispatchSettingsEvent(): void {
   const settingsData = buildSettingsEventDetail();
   // For Firefox, use cloneInto to make the object accessible in page context
   const detail = typeof cloneInto !== "undefined" ? cloneInto(settingsData, window) : settingsData;
-  const event = new CustomEvent(EVENT_NAME, { detail });
+  if (!names) return;
+  const event = new CustomEvent(names.settings, { detail });
   try {
     window.dispatchEvent(event);
   } catch (error) {
@@ -244,7 +261,7 @@ if (!idleFrame) logger.info("Injected script loaded via manifest world:MAIN");
 // a visible flicker of unspoofed behavior in between.
 //
 // Instead, we only dispatch once GET_SETTINGS resolves (below). The
-// injected script's `waitForSettings()` path handles calls that
+// injected script's `whenSettings()` path handles calls that
 // arrive during this short window by deferring them until settings
 // land, so nothing leaks.
 

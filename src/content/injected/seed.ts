@@ -3,11 +3,15 @@
  *
  * The background registers MAIN-world content scripts that run at
  * document_start right after this script, before any page script. Each names
- * static files that dispatch one message on the seed event
- * (`shared/seed/catalog.ts`): first the scope, then the time zone, then the
- * Reported Language and WebRTC Protection when they apply. This listener
- * applies them synchronously, so a frame's first script already sees the
- * spoofed zone, including in `data:` and sandboxed frames.
+ * static files that dispatch one message on the document's private seed event
+ * (`shared/seed/catalog.ts`, `shared/channel.ts`): first the scope, then the
+ * time zone, then the Reported Language and WebRTC Protection when they apply.
+ * This listener applies them synchronously, so a frame's first script already
+ * sees the spoofed zone, including in `data:` and sandboxed frames.
+ *
+ * A page can't forge a seed: the event's name is random per document and only
+ * readable before the page's first script, and the listener closes before that
+ * script runs (`openSeedChannel`).
  *
  * Rules:
  *   - Seeds are ignored once the real settings have arrived. They never mark
@@ -25,17 +29,14 @@ import {
   DateUTC,
   MathAbs,
   bareObject,
-  customEventDetail,
   dateGetUTCFullYear,
-  eventTargetAddEventListener,
   stringCharAt,
   stringIndexOf,
   stringSlice,
   stringSplit,
 } from "@/shared/intrinsics";
-import { seedEventName } from "@/shared/seed/event";
+import { openSeedChannel } from "./channel";
 import {
-  EVENT_NAME,
   OriginalDate,
   OriginalDateTimeFormat,
   settingsReceived,
@@ -47,8 +48,6 @@ import {
 import { engineReportsZone, getIntlBasedOffset } from "./timezone-helpers";
 import { validateLocaleData } from "./locale-helpers";
 import { seedScopeApplies } from "./frame-context";
-
-const SEED_EVENT = seedEventName(EVENT_NAME);
 
 /** `pending` until a scope message arrives, then whether this frame takes the seeds. */
 let scope: "pending" | "applies" | "ignored" = "pending";
@@ -118,9 +117,7 @@ export function applySeedMessage(message: unknown): void {
 
 /** Listen for the seed event. Call before any registered content script can run. */
 export function installSeedListener(): void {
-  eventTargetAddEventListener(window, SEED_EVENT, (event: Event) => {
-    applySeedMessage(customEventDetail(event) as unknown);
-  });
+  openSeedChannel(applySeedMessage);
 }
 
 /** Reset the module's latches. Tests only. */
