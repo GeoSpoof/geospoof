@@ -62,7 +62,6 @@ import {
 import { installLastModifiedOverride } from "./document-overrides";
 import { installXsltOverridesOn } from "./xslt-overrides";
 import { installLocaleOverridesOn } from "./locale-overrides";
-import { seedFromBootstrap } from "./bootstrap";
 import {
   buildRTCPeerConnectionWrapper,
   installRTCGetStatsOverride,
@@ -97,10 +96,6 @@ export function patchIframeWindow(iframeWindow: Window): void {
     return;
   }
   patchedIframeWindows.add(iframeWindow);
-  // Seed spoofing state from the early bootstrap global if it hasn't been
-  // consumed yet — covers a page that reaches into an iframe's Date/Intl
-  // realm before touching the top-level ones.
-  seedFromBootstrap();
 
   // Every override installed below is a function from THIS (the injected
   // script's) realm, so it inherits our Function.prototype rather than the
@@ -410,8 +405,7 @@ function installIframeOverrides(iframeWindow: Window): void {
 
     // Same shared installer the top-level realm uses — the DTF spoof
     // logic, explicit-timezone tracking, and error-path stack scrub live
-    // in one place and cannot drift between realms. No `seed` hook here:
-    // the iframe is patched after bootstrap has already run.
+    // in one place and cannot drift between realms.
     installDateTimeFormatOverridesOn(iframeIntl);
 
     logger.debug("[patchIframeWindow] section 4 (Intl) complete");
@@ -472,8 +466,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     // Same shared installer the top-level realm uses — the ambiguous-string
     // epoch adjustment, the no-`new` `Date()` spoofed-zone consistency fix,
     // static-method copying, and toString registration all live in one place
-    // and cannot drift between realms. No `seed` hook here: the iframe is
-    // patched after bootstrap has already run.
+    // and cannot drift between realms.
     installDateConstructorOn({
       target: iframeWindow,
       originalDate: IframeOriginalDate,
@@ -621,8 +614,7 @@ function installIframeOverrides(iframeWindow: Window): void {
 
     // Same shared installer the top-level realm uses — the Now spoofing
     // logic and the ZonedDateTime offset accessor scrub live in one place
-    // and cannot drift between realms. No `seed` hook here: the iframe is
-    // patched after bootstrap has already run.
+    // and cannot drift between realms.
     installTemporalOverridesOn(iframeTemporal);
 
     logger.debug("[patchIframeWindow] section 7 (Temporal) complete");

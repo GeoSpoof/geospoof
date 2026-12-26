@@ -85,9 +85,9 @@ describe("the bootstrap queue never waits on the settings-write queue (F23)", ()
 
   test("self-check: the walker follows real imports", () => {
     for (const expected of [
-      "src/background/page-payload.ts",
-      "src/background/precision-cadence.ts",
-      "src/background/session-cache.ts",
+      "src/background/site-groups-store.ts",
+      "src/background/restricted-url.ts",
+      "src/shared/early-files.ts",
     ]) {
       expect(closure.has(expected), expected).toBe(true);
     }

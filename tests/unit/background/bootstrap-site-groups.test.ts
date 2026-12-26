@@ -1,13 +1,9 @@
 /**
- * Firefox head start with site groups (plan item 13). Group and link tokens
- * can't be match patterns, so a script that must honor them inlines the
- * groups' framed strings into a host gate in front of the seed. The invariant
- * still holds: the bootstrap may be absent but must never be wrong.
- *
- * Gates are checked by running the generated code with a stub `location` and
- * a capturing `globalThis`, so the tests exercise the code Firefox runs.
+ * Firefox early protection with site groups (plan item 13). A group's entries
+ * become match patterns: allowed groups in a script's `matches`, denied groups
+ * and the site locations' groups in `excludeMatches`. The invariant still
+ * holds: the bootstrap may be absent but must never be wrong.
  */
-
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import fc from "fast-check";
 import type { Settings, SiteLocation } from "@/shared/types/settings";
@@ -20,18 +16,20 @@ import {
   type SiteGroupStrings,
 } from "@/shared/site-groups/matcher";
 import {
-  buildBootstrapCode,
+  MAX_GROUP_PATTERNS,
+  earlyFilesFor,
+  earlyGroupPatternCount,
   planBootstrapScripts,
   type BootstrapPlanItem,
 } from "@/background/bootstrap-register";
-import { buildBootstrapPayload, buildPagePayload } from "@/background/page-payload";
+import { buildPagePayload } from "@/background/page-payload";
 import { RESTRICTED_DOMAINS } from "@/background/restricted-url";
 import {
   __resetSiteGroupStoreForTest,
   writeSiteGroupData,
   type StoredSiteGroup,
 } from "@/background/site-groups-store";
-import { flush, installUserScriptsMock, parseBootstrapPayload } from "../../helpers/cadence";
+import { flush, installScriptingMock, registeredValues } from "../../helpers/cadence";
 import { scriptMatchesUrl } from "../../helpers/match-pattern";
 import { installLocalStore, storedGroup } from "../../helpers/site-groups";
 import {
@@ -50,9 +48,6 @@ import vectors from "../../fixtures/site-group-vectors.json";
 
 const HTTP_ALL = ["http://*/*", "https://*/*"];
 const RESTRICTED = RESTRICTED_DOMAINS.map((d) => `*://*.${d}/*`);
-/** Same derivation as `BOOT_KEY` in bootstrap-register.ts. */
-const BOOT_KEY = (process.env.EVENT_NAME || "__x_evt") + "_b";
-
 function makeSettings(overrides: Partial<Settings> = {}): Settings {
   return {
     ...DEFAULT_SETTINGS,
@@ -75,28 +70,9 @@ function strings(domains: readonly string[], fulls: readonly string[] = []): Sit
   return { d: frameEntries(domains), f: frameEntries(fulls) };
 }
 
-/** Run bootstrap code on a page with this hostname; the value it seeds, or undefined. */
-function runCode(code: string, hostname: string): unknown {
-  const page: Record<string, unknown> = {};
-  // The code only reads `location.hostname` and writes `globalThis[BOOT_KEY]`.
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  const run = new Function("location", "globalThis", code) as (
-    location: { hostname: string },
-    globalThis: Record<string, unknown>
-  ) => void;
-  run({ hostname }, page);
-  return page[BOOT_KEY];
-}
-
-/** True when the item's gate lets it seed a page with this hostname. */
-function gatePasses(item: BootstrapPlanItem, hostname: string): boolean {
-  return runCode(buildBootstrapCode({ id: item.id }, item.gate ?? null), hostname) !== undefined;
-}
-
-/** The planned items that seed `url`: their patterns run there and their gate passes. */
+/** The planned items that run on `url`. */
 function seeding(plan: BootstrapPlanItem[], url: string): BootstrapPlanItem[] {
-  const hostname = new URL(url).hostname;
-  return plan.filter((item) => scriptMatchesUrl(item, url) && gatePasses(item, hostname));
+  return plan.filter((item) => scriptMatchesUrl(item, url));
 }
 
 function ids(plan: BootstrapPlanItem[]): string[] {
@@ -110,7 +86,7 @@ describe("planBootstrapScripts: allowlist groups", () => {
   const S = strings(["stream.example.com"]);
   const groups = { "geosite:t": T, "geosite:s": S };
 
-  test("a groups script on every http(s) page, gated on the allowed groups minus the site locations'", () => {
+  test("a groups script on the allowed groups' hosts, minus the site locations'", () => {
     const s = makeSettings({
       scopeMode: "allowlist",
       allowlist: ["geosite:t", "example.org"],
@@ -118,14 +94,18 @@ describe("planBootstrapScripts: allowlist groups", () => {
     });
     const plan = planBootstrapScripts(s, groups);
     expect(ids(plan)).toEqual(["gs-tz-bootstrap", "gs-tz-bootstrap-groups"]);
-    expect(plan[0].gate).toEqual({ skip: S });
+    expect(plan[0].excludeMatches).toContain("*://*.stream.example.com/*");
+    expect(plan[0].groupPatterns).toBe(1);
     expect(plan[1]).toEqual({
       id: "gs-tz-bootstrap-groups",
-      matches: HTTP_ALL,
-      excludeMatches: [...RESTRICTED, "*://*.twitch.tv/*"].sort(),
+      matches: ["*://*.example.com/*"],
+      excludeMatches: [
+        ...[...RESTRICTED, "*://*.twitch.tv/*"].sort(),
+        "*://*.stream.example.com/*",
+      ],
       allFrames: false,
       settings: s,
-      gate: { allow: T, skip: S },
+      groupPatterns: 2,
     });
 
     expect(ids(seeding(plan, "https://www.example.com/"))).toEqual(["gs-tz-bootstrap-groups"]);
@@ -146,7 +126,7 @@ describe("planBootstrapScripts: allowlist groups", () => {
       groups
     );
     expect(ids(plan)).toEqual(["gs-tz-bootstrap-groups"]);
-    expect(plan[0].gate).toEqual({ allow: T });
+    expect(plan[0].matches).toEqual(["*://*.example.com/*"]);
     expect(plan[0].excludeMatches).toEqual(
       expect.arrayContaining(["*://www.example.com/*", "*://*.a.example.com/*"])
     );
@@ -155,13 +135,16 @@ describe("planBootstrapScripts: allowlist groups", () => {
     expect(seeding(plan, "https://b.example.com/")).toEqual(plan);
   });
 
-  test("several allowed groups are inlined once, as their union", () => {
+  test("several allowed groups become one script, as their union", () => {
     const plan = planBootstrapScripts(
       makeSettings({ scopeMode: "allowlist", allowlist: ["geosite:t", "geosite:s"] }),
       groups
     );
     expect(ids(plan)).toEqual(["gs-tz-bootstrap-groups"]);
-    expect(plan[0].gate).toEqual({ allow: unionGroupStrings(groups, ["geosite:t", "geosite:s"]) });
+    expect([...plan[0].matches].sort()).toEqual([
+      "*://*.example.com/*",
+      "*://*.stream.example.com/*",
+    ]);
   });
 
   test("no groups script without allowed group data or a main timezone", () => {
@@ -173,7 +156,7 @@ describe("planBootstrapScripts: allowlist groups", () => {
       groups
     );
     expect(ids(typedOnly)).toEqual(["gs-tz-bootstrap"]);
-    expect(typedOnly[0]).not.toHaveProperty("gate");
+    expect(typedOnly[0]).not.toHaveProperty("groupPatterns");
     expect(
       planBootstrapScripts(
         makeSettings({ scopeMode: "allowlist", allowlist: ["geosite:t"], timezone: null }),
@@ -189,7 +172,7 @@ describe("planBootstrapScripts: allowlist groups", () => {
         groups
       );
       expect(ids(plan), scopeMode).toEqual(["gs-tz-bootstrap"]);
-      expect(plan[0], scopeMode).not.toHaveProperty("gate");
+      expect(plan[0], scopeMode).not.toHaveProperty("groupPatterns");
     }
   });
 });
@@ -206,8 +189,11 @@ describe("planBootstrapScripts: denylist groups", () => {
     expect(plan).toHaveLength(1);
     expect(plan[0].matches).toEqual(HTTP_ALL);
     expect(plan[0].allFrames).toBe(false);
-    expect(plan[0].excludeMatches).toEqual([...RESTRICTED, "*://*.example.org/*"].sort());
-    expect(plan[0].gate).toEqual({ deny: T });
+    expect(plan[0].excludeMatches).toEqual([
+      ...[...RESTRICTED, "*://*.example.org/*"].sort(),
+      "*://*.example.com/*",
+      "*://exact.example.net/*",
+    ]);
 
     expect(seeding(plan, "https://example.com/")).toEqual([]);
     expect(seeding(plan, "https://www.example.com/")).toEqual([]);
@@ -225,11 +211,11 @@ describe("planBootstrapScripts: denylist groups", () => {
         groups
       );
       expect(plan, scopeMode).toHaveLength(1);
-      expect(plan[0], scopeMode).not.toHaveProperty("gate");
+      expect(plan[0], scopeMode).not.toHaveProperty("groupPatterns");
     }
   });
 
-  test("site-location groups and denied groups gate the main script together", () => {
+  test("site-location groups and denied groups are both excluded from the main script", () => {
     const S = strings(["twitch.tv"]);
     const plan = planBootstrapScripts(
       makeSettings({
@@ -240,7 +226,7 @@ describe("planBootstrapScripts: denylist groups", () => {
       { ...groups, "geosite:s": S }
     );
     expect(ids(plan)).toEqual(["gs-tz-bootstrap"]);
-    expect(plan[0].gate).toEqual({ deny: T, skip: S });
+    expect(plan[0].groupPatterns).toBe(3);
     expect(seeding(plan, "https://www.twitch.tv/")).toEqual([]);
     expect(seeding(plan, "https://www.example.com/")).toEqual([]);
     expect(seeding(plan, "https://foo.org/")).toEqual(plan);
@@ -251,7 +237,7 @@ describe("planBootstrapScripts: site-location groups", () => {
   const S = strings(["example.com"]);
   const groups = { "geosite:s": S };
 
-  test("a skip gate on the main script; per-site scripts get no gate and no group data", async () => {
+  test("excluded from the main script; per-site scripts get no group data", () => {
     const plan = planBootstrapScripts(
       makeSettings({
         siteLocations: [
@@ -266,17 +252,13 @@ describe("planBootstrapScripts: site-location groups", () => {
       "gs-tz-bootstrap-site-0",
       "gs-tz-bootstrap-site-1",
     ]);
-    expect(plan[0].gate).toEqual({ skip: S });
+    expect(plan[0].excludeMatches).toContain("*://*.example.com/*");
     expect(plan[0].allFrames).toBe(false);
     for (const site of plan.slice(1)) {
-      expect(site).not.toHaveProperty("gate");
-      for (const p of [...site.matches, ...site.excludeMatches]) expect(p).not.toMatch(/geosite/);
-      const code = buildBootstrapCode(
-        await buildBootstrapPayload(site.settings),
-        site.gate ?? null
-      );
-      expect(code).not.toContain("example.com");
-      expect(code.startsWith("try{")).toBe(true);
+      expect(site).not.toHaveProperty("groupPatterns");
+      for (const p of [...site.matches, ...site.excludeMatches]) {
+        expect(p).not.toMatch(/geosite|example\.com/);
+      }
     }
     expect(plan[1].matches).toEqual(["http://*.twitch.tv/*", "https://*.twitch.tv/*"]);
 
@@ -343,7 +325,7 @@ describe("planBootstrapScripts: denied groups and per-site scripts", () => {
     const plan = planBootstrapScripts(settings, { "geosite:t": DENY });
     const site = plan.find((i) => i.id === "gs-tz-bootstrap-site-0");
     expect(site).toBeDefined();
-    expect(site).not.toHaveProperty("gate");
+    expect(site).not.toHaveProperty("groupPatterns");
     expect(seeding(plan, url)).toEqual(touched ? [] : [site]);
 
     // Without the group's data the token matches nothing, and the pattern seeds.
@@ -369,55 +351,10 @@ describe("planBootstrapScripts: denied groups and per-site scripts", () => {
   });
 });
 
-// ─────────────────────────────── Code ───────────────────────────────
+// ─────────────────────────────── Patterns ───────────────────────────────
 
-describe("buildBootstrapCode", () => {
-  const payload = { enabled: true, timezone: TOKYO_TZ, note: "a\nb" };
-
-  test("no gate: exactly the seed it has always been", () => {
-    const expected =
-      `try{Object.defineProperty(globalThis,${JSON.stringify(BOOT_KEY)},` +
-      `{value:${JSON.stringify(payload)},configurable:true,enumerable:false,writable:true});}catch(e){}`;
-    expect(buildBootstrapCode(payload)).toBe(expected);
-    expect(buildBootstrapCode(payload, null)).toBe(expected);
-    expect(runCode(expected, "anything.example")).toEqual(payload);
-  });
-
-  test("a gate wraps the unchanged seed, checking skip, deny, then allow", () => {
-    const seed = buildBootstrapCode(payload);
-    const code = buildBootstrapCode(payload, {
-      allow: strings(["a.test"]),
-      deny: strings(["d.test"]),
-      skip: strings(["s.test"]),
-    });
-    expect(code.startsWith("(function(){var h=location.hostname;function m(d,f){")).toBe(true);
-    expect(code.endsWith(`${seed}})();`)).toBe(true);
-    const skipAt = code.indexOf('if(m("\\ns.test\\n","\\n"))return;');
-    const denyAt = code.indexOf('if(m("\\nd.test\\n","\\n"))return;');
-    const allowAt = code.indexOf('if(!m("\\na.test\\n","\\n"))return;');
-    expect(skipAt).toBeGreaterThan(0);
-    expect(denyAt).toBeGreaterThan(skipAt);
-    expect(allowAt).toBeGreaterThan(denyAt);
-    expect(code.indexOf(seed)).toBeGreaterThan(allowAt);
-  });
-
-  test("parseBootstrapPayload still extracts the payload from gated code", async () => {
-    const real = await buildBootstrapPayload(makeSettings());
-    const code = buildBootstrapCode(real, {
-      allow: strings(["a.test", "b.test"], ["c.test"]),
-      deny: strings(["d.test"]),
-      skip: strings(["s.test"]),
-    });
-    expect(parseBootstrapPayload(code)).toEqual(JSON.parse(JSON.stringify(real)));
-  });
-
-  test("an empty hostname seeds nothing behind any gate", () => {
-    for (const gate of [{ skip: strings(["x.test"]) }, { deny: strings(["x.test"]) }]) {
-      expect(runCode(buildBootstrapCode(payload, gate), "")).toBeUndefined();
-    }
-  });
-
-  describe("the inlined gate agrees with createSiteGroupLookup on every fixture lookup case", () => {
+describe("group match patterns", () => {
+  describe("agree with createSiteGroupLookup on every fixture lookup case", () => {
     const fixtureGroups = vectors.lookup.groups as Record<
       string,
       { domains: string[]; full: string[] }
@@ -438,17 +375,48 @@ describe("buildBootstrapCode", () => {
       const has = lookup.has(token, host);
       expect(has).toBe(expected);
       const g = unionGroupStrings(data, [token]);
-      if (g === null) {
-        // No data: no gate is built, so nothing is seeded on its account.
+      if (g === null || host === "") {
+        // No data or no hostname: no page to run on.
         expect(has).toBe(false);
         return;
       }
-      const seeds = (gate: Parameters<typeof buildBootstrapCode>[1]) =>
-        runCode(buildBootstrapCode(payload, gate), host) !== undefined;
-      expect(seeds({ allow: g }), "allow").toBe(has);
-      expect(seeds({ deny: g }), "deny").toBe(host !== "" && !has);
-      expect(seeds({ skip: g }), "skip").toBe(host !== "" && !has);
+      const url = `https://${host}/`;
+      const planned = (scopeMode: "allowlist" | "denylist") =>
+        planBootstrapScripts(makeSettings({ scopeMode, allowlist: [token], denylist: [token] }), {
+          [token]: g,
+        });
+      expect(seeding(planned("allowlist"), url).length > 0, "allow").toBe(has);
+      expect(seeding(planned("denylist"), url).length > 0, "deny").toBe(!has);
     });
+  });
+
+  const BAD = strings(["example.com", "bad host"], ["[2001:db8::1]", "a.test:80"]);
+  const groups = { "geosite:t": BAD };
+
+  test("a denied group with an entry no pattern can name drops the script", () => {
+    expect(
+      planBootstrapScripts(makeSettings({ scopeMode: "denylist", denylist: ["geosite:t"] }), groups)
+    ).toEqual([]);
+  });
+
+  test("an allowed group keeps the entries a pattern can name", () => {
+    const plan = planBootstrapScripts(
+      makeSettings({ scopeMode: "allowlist", allowlist: ["geosite:t"] }),
+      groups
+    );
+    expect(plan[0].matches).toEqual(["*://*.example.com/*", "*://[2001:db8::1]/*"]);
+  });
+
+  test("a script that would pass the pattern limit is dropped", () => {
+    const many = strings(Array.from({ length: MAX_GROUP_PATTERNS + 1 }, (_, i) => `h${i}.test`));
+    const settings = makeSettings({ scopeMode: "denylist", denylist: ["geosite:t"] });
+    expect(planBootstrapScripts(settings, { "geosite:t": many })).toEqual([]);
+    const fits = strings(Array.from({ length: MAX_GROUP_PATTERNS }, (_, i) => `h${i}.test`));
+    expect(planBootstrapScripts(settings, { "geosite:t": fits })).toHaveLength(1);
+  }, 30_000);
+
+  test("turned off, nothing is planned", () => {
+    expect(planBootstrapScripts(makeSettings({ earlyProtection: false }), {})).toEqual([]);
   });
 });
 
@@ -578,12 +546,13 @@ describe("planBootstrapScripts with site groups: property", () => {
           if (hits.length === 0) continue;
           const page = await buildPagePayload(settings, url);
           for (const hit of hits) {
-            const boot = await buildBootstrapPayload(hit.settings);
             const at = `${url} (${hit.id})`;
             expect(page.enabled, at).toBe(true);
-            expect(boot.timezone, at).toEqual(page.timezone);
-            expect(boot.location, at).toEqual(page.location);
-            expect(boot.locale, at).toEqual(page.locale);
+            const files = earlyFilesFor(hit.settings);
+            expect(files, at).not.toBeNull();
+            const early = registeredValues({ js: files!.map((f) => `/${f}`) });
+            expect(early.zone, at).toBe(page.timezone?.identifier);
+            expect(early.locale, at).toBe(page.locale?.tag);
           }
         }
       }),
@@ -599,12 +568,12 @@ describe("registerNow uses the store's group data", () => {
     vi.resetModules();
   });
 
-  type Registration = Record<string, unknown> & { id: string; js: Array<{ code: string }> };
+  type Registration = BootstrapPlanItem & { js: string[] };
 
-  test("the groups script is registered with its gate, and per-site scripts without one", async () => {
+  test("the groups' hosts are registered as match patterns", async () => {
     vi.resetModules();
     installLocalStore();
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const store = await import("@/background/site-groups-store");
       await store.writeSiteGroupData({
@@ -620,8 +589,8 @@ describe("registerNow uses the store's group data", () => {
         })
       );
 
-      expect(userScripts.register).toHaveBeenCalledTimes(1);
-      const [batch] = userScripts.register.mock.calls[0] as [Registration[]];
+      expect(scripting.register).toHaveBeenCalledTimes(1);
+      const [batch] = scripting.register.mock.calls[0] as [Registration[]];
       expect(batch.map((r) => r.id)).toEqual([
         "gs-tz-bootstrap",
         "gs-tz-bootstrap-groups",
@@ -630,26 +599,17 @@ describe("registerNow uses the store's group data", () => {
       const [main, groupsScript, site] = batch;
 
       // The main script skips the site location's group.
-      const mainCode = main.js[0].code;
-      expect(runCode(mainCode, "stream.example.com")).toBeUndefined();
-      expect(runCode(mainCode, "www.twitch.tv")).toBeDefined();
-
-      expect(groupsScript.matches).toEqual(HTTP_ALL);
+      expect(main.excludeMatches).toContain("*://*.stream.example.com/*");
+      expect(seeding([main], "https://www.twitch.tv/"), "the site location's host").toEqual([]);
+      expect(groupsScript.matches).toEqual(["*://*.example.com/*"]);
       expect(groupsScript.allFrames).toBe(false);
-      const code = groupsScript.js[0].code;
-      expect(parseBootstrapPayload(code).timezone).toEqual(TOKYO_TZ);
-      expect(
-        (runCode(code, "www.example.com") as { timezone: unknown } | undefined)?.timezone
-      ).toEqual(TOKYO_TZ);
-      expect(runCode(code, "stream.example.com")).toBeUndefined();
-      expect(runCode(code, "other.org")).toBeUndefined();
-
-      const siteCode = site.js[0].code;
-      expect(siteCode.startsWith("try{")).toBe(true);
-      expect(siteCode).not.toContain("example.com");
-      expect(parseBootstrapPayload(siteCode).timezone).toEqual(MEXICO_CITY_TZ);
+      expect(registeredValues(groupsScript).zone).toBe(TOKYO_TZ.identifier);
+      expect(seeding([groupsScript], "https://www.example.com/")).toEqual([groupsScript]);
+      expect(seeding([groupsScript], "https://stream.example.com/")).toEqual([]);
+      expect(seeding([groupsScript], "https://other.org/")).toEqual([]);
+      expect(registeredValues(site).zone).toBe(MEXICO_CITY_TZ.identifier);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
@@ -658,56 +618,73 @@ describe("registerNow uses the store's group data", () => {
     siteGroupData: { v: 1, groups: { "geosite:t": storedGroup(["example.com"]) } },
   });
 
-  test("an unloaded cache is read before planning, so a denied group is gated", async () => {
+  test("an unloaded cache is read before planning, so a denied group is excluded", async () => {
     vi.resetModules();
     installLocalStore(storedDenyGroup());
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       await updateBootstrapRegistration(denySettings());
 
-      expect(userScripts.register).toHaveBeenCalledTimes(1);
-      const [batch] = userScripts.register.mock.calls[0] as [Registration[]];
-      const mainCode = batch[0].js[0].code;
-      expect(runCode(mainCode, "www.example.com")).toBeUndefined();
-      expect(runCode(mainCode, "other.org")).toBeDefined();
+      expect(scripting.register).toHaveBeenCalledTimes(1);
+      const [batch] = scripting.register.mock.calls[0] as [Registration[]];
+      expect(seeding([batch[0]], "https://www.example.com/")).toEqual([]);
+      expect(seeding([batch[0]], "https://other.org/")).toEqual([batch[0]]);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
-  test("an unreadable cache registers nothing, and the next successful read registers gated scripts", async () => {
+  test("an unreadable cache registers nothing, and the next successful read registers the scripts", async () => {
     vi.resetModules();
     const local = installLocalStore(storedDenyGroup());
     // loadSettings' read failed earlier (the cache is unloaded), and so does registerNow's retry.
     local.get.mockImplementationOnce(() => Promise.reject(new Error("disk I/O")));
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const store = await import("@/background/site-groups-store");
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       await updateBootstrapRegistration(denySettings());
 
       // Absent, not wrong: planning with no data would seed the main zone on example.com.
-      expect(userScripts.unregister).toHaveBeenCalled();
-      expect(userScripts.register).not.toHaveBeenCalled();
+      expect(scripting.unregister).toHaveBeenCalled();
+      expect(scripting.register).not.toHaveBeenCalled();
       expect(store.siteGroupCacheLoaded()).toBe(false);
 
       // A later loadSettings read succeeds and fills the cache.
       await store.loadSiteGroupCache();
       await flush();
 
-      expect(userScripts.register).toHaveBeenCalledTimes(1);
-      const [batch] = userScripts.register.mock.calls[0] as [Registration[]];
-      const mainCode = batch[0].js[0].code;
-      expect(runCode(mainCode, "www.example.com")).toBeUndefined();
-      expect(runCode(mainCode, "other.org")).toBeDefined();
+      expect(scripting.register).toHaveBeenCalledTimes(1);
+      const [batch] = scripting.register.mock.calls[0] as [Registration[]];
+      expect(seeding([batch[0]], "https://www.example.com/")).toEqual([]);
+      expect(seeding([batch[0]], "https://other.org/")).toEqual([batch[0]]);
 
       // Once registered, a further read is a no-op: the cache is already loaded.
       await store.loadSiteGroupCache();
       await flush();
-      expect(userScripts.register).toHaveBeenCalledTimes(1);
+      expect(scripting.register).toHaveBeenCalledTimes(1);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
+  });
+});
+
+describe("earlyGroupPatternCount", () => {
+  afterEach(() => {
+    __resetSiteGroupStoreForTest();
+  });
+
+  test("counts the group patterns even while the setting is off", async () => {
+    __resetSiteGroupStoreForTest();
+    installLocalStore();
+    await writeSiteGroupData(GROUPS);
+    const settings = makeSettings({
+      earlyProtection: false,
+      scopeMode: "denylist",
+      denylist: ["geosite:a"],
+    });
+    expect(await earlyGroupPatternCount(settings)).toBe(3);
+    expect(await earlyGroupPatternCount(makeSettings())).toBe(0);
   });
 });

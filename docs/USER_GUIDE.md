@@ -40,11 +40,11 @@ Automatically adjusts your browser's timezone to match your spoofed location for
 
 #### Instant timezone protection (Firefox)
 
-GeoSpoof's settings reach a page just after it starts loading. A site that reads your timezone in that moment gets your real one, and may keep showing it, even though the same check in the console a few seconds later shows the spoofed one.
+GeoSpoof's settings reach a page just after it starts loading. Without help, a site that reads your timezone in that moment would get your real one. On Firefox, **Instant timezone protection** puts your spoofed timezone and Reported Language in place before the page's first script runs. It's on by default and needs no extra permission.
 
-To get ahead of that on Firefox, open **Settings (the ⚙ gear in the popup header)**, and under **Advanced** turn on **Instant timezone protection**. Firefox asks you to allow the `userScripts` permission. Then reload your open tabs.
+Some pages still don't get the early value, mostly when you use Filters or per-site locations, and they behave as they would with it off. Chrome and Safari don't have it.
 
-It's off until you turn it on because Firefox only grants that permission when you ask for it. Some pages still don't get the early value, mostly when you use Filters or per-site locations; those behave as they would with the setting off. Chrome and Safari don't have this setting.
+**Memory with large site lists.** If your [Filters](#site-filters) or per-site locations use site groups or lists, Firefox keeps their domains in memory for every site you have open: about 0.5 KB per domain per site. Typical groups are small. A list of 100,000 domains costs about 50 MB per open site, and GeoSpoof shows the estimate next to the setting when your lists are large. To stop paying it, turn the setting off in **Settings (the ⚙ gear in the popup header)** under **Advanced**.
 
 <a id="location-precision"></a>
 

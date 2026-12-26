@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Запускает защиту в самом начале загрузки страниц, чтобы у сайтов было меньше времени считать ваш настоящий часовой пояс. Запрашивает разрешение Firefox «userScripts».",
+    "message": "Применяет ваш часовой пояс в самом начале загрузки страниц, чтобы у сайтов было меньше возможностей считать настоящий.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "У вас большие списки сайтов (доменов: $COUNT$), поэтому эта функция использует примерно на $MB$ МБ памяти больше на каждый открытый сайт.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Спуфинг на уровне движка",

@@ -9,14 +9,14 @@
  */
 
 import { describe, test, expect, vi } from "vitest";
-import type { Location, Settings } from "@/shared/types/settings";
+import type { Settings } from "@/shared/types/settings";
 import type { ContentSettingsReply, Message, UpdateSettingsPayload } from "@/shared/types/messages";
 import { clockBucket, resolvePageLocation } from "@/shared/precision/cadence";
 import {
   deferred,
   flush,
-  installUserScriptsMock,
-  lastRegisteredPayload,
+  installScriptingMock,
+  lastRegisteredValues,
   mocks,
   seedHeldBucket,
   sessionCallCount,
@@ -34,6 +34,7 @@ function makeSettings(overrides?: Partial<Settings>): Settings {
     locationName: { city: "San Francisco", country: "US", displayName: "San Francisco, US" },
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.2",
     lastUpdated: Date.now(),
@@ -265,7 +266,8 @@ describe("every page-bound builder offsets the location (Req 5.2)", () => {
       "sendSettingsToTab("
     );
     expect(read("index.ts")).not.toContain('type: "UPDATE_SETTINGS"');
-    expect(read("bootstrap-register.ts")).toContain("buildBootstrapPayload(");
+    // The early files carry no coordinates at all.
+    expect(read("bootstrap-register.ts")).not.toContain("resolveCurrentPageLocation");
 
     const index = read("index.ts");
     // No inline offset that could skip the cadence period.
@@ -293,7 +295,7 @@ describe("every page-bound builder offsets the location (Req 5.2)", () => {
 });
 
 describe("location-precision cadence through the page-bound builders", () => {
-  test("all five builders emit the held hour bucket's point (AC20)", async () => {
+  test("all four builders emit the held hour bucket's point (AC20)", async () => {
     const s = makeSettings({
       locationPrecision: { mode: "approximate", radiusMeters: 2000 },
       precisionCadence: "hour",
@@ -302,15 +304,12 @@ describe("location-precision cadence through the page-bound builders", () => {
     // the clock instead of using the held period would be caught.
     const K = clockBucket("hour", SEED, Date.now()) - 3;
     seedHeldBucket("hour", SEED, K);
-    const userScripts = installUserScriptsMock();
-
     try {
       // Spawn check: a healthy alarm, so nothing advances or reschedules.
       mocks
         .alarmsGet()
         .mockResolvedValue({ name: "precision-rollover", scheduledTime: Date.now() + 600_000 });
       const bg = await importBackgroundWith(s);
-      const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       const locations: Array<UpdateSettingsPayload["location"]> = [];
 
       // 1. sendSettingsToTab, via the broadcast.
@@ -355,19 +354,14 @@ describe("location-precision cadence through the page-bound builders", () => {
       expect(late, "the injection-check alarm sent no UPDATE_SETTINGS").toBeDefined();
       locations.push(late!.payload.location);
 
-      // 5. The Firefox bootstrap's inlined payload.
-      await updateBootstrapRegistration(s);
-      locations.push(lastRegisteredPayload(userScripts.register).location as Location);
-
       const expected = resolvePageLocation(s, { cadence: "hour", index: K });
       const today = resolvePageLocation(s, null);
-      expect(locations).toHaveLength(5);
+      expect(locations).toHaveLength(4);
       for (const loc of locations) {
         expect(loc).toEqual(expected);
         expect(loc).not.toEqual(today);
       }
     } finally {
-      userScripts.restore();
       mocks.alarmsGet().mockResolvedValue(undefined);
     }
   });
@@ -381,10 +375,11 @@ describe("location-precision cadence through the page-bound builders", () => {
       accuracySetting: { mode: "fixed", meters: 25 },
       webrtcProtection: true,
       preserveGeolocationPrompt: true,
+      earlyProtection: true,
       debugLogging: true,
     });
     const URL = "https://example.com/page";
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
 
     try {
       const bg = await importBackgroundWith(s);
@@ -446,26 +441,25 @@ describe("location-precision cadence through the page-bound builders", () => {
       const [broadcast, ...rest] = payloads.map((p) => JSON.stringify(p));
       for (const other of rest) expect(other).toBe(broadcast);
 
-      // The Firefox bootstrap carries a subset; each shared key must agree.
+      // The Firefox early files carry a subset; each shared value must agree.
       await updateBootstrapRegistration(s);
-      const boot = lastRegisteredPayload(userScripts.register);
+      const early = lastRegisteredValues(scripting.register);
       const first = payloads[0];
-      expect(boot.timezone).toEqual(first.timezone);
-      expect(boot.location).toEqual(first.location);
-      expect(boot.webrtcProtection).toBe(first.webrtcProtection);
-      expect(boot.locale).toEqual(first.locale);
+      expect(early.zone).toBe(first.timezone?.identifier);
+      expect(early.webrtc).toBe(first.webrtcProtection);
+      expect(early.locale).toBe(first.locale?.tag);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
   test("concurrent bootstrap registrations run one after another (AC22)", async () => {
     vi.resetModules();
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const gate = deferred<void>();
-      userScripts.unregister.mockImplementationOnce(() => {
-        userScripts.log.push("unregister");
+      scripting.unregister.mockImplementationOnce(() => {
+        scripting.log.push("unregister");
         return gate.promise;
       });
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
@@ -478,18 +472,16 @@ describe("location-precision cadence through the page-bound builders", () => {
       const pa = updateBootstrapRegistration(a);
       const pb = updateBootstrapRegistration(b);
       await flush();
-      expect(userScripts.log, "the second call waits for the first").toEqual(["unregister"]);
+      expect(scripting.log, "the second call waits for the first").toEqual(["unregister"]);
 
       gate.resolve();
       await Promise.all([pa, pb]);
 
       // The first call was overtaken, so it only unregisters (review F19).
-      expect(userScripts.log).toEqual(["unregister", "unregister", "register"]);
-      expect(lastRegisteredPayload(userScripts.register).location).toEqual(
-        resolvePageLocation(b, null)
-      );
+      expect(scripting.log).toEqual(["unregister", "unregister", "register"]);
+      expect(scripting.register).toHaveBeenCalledTimes(1);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 

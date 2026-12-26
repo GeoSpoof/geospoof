@@ -59,7 +59,9 @@
 //    reads timezone synchronously in <head> can win that race and
 //    learn the real zone. Fundamental MV3 limitation. Dedicated inline
 //    workers created in this window are held until settings arrive
-//    (worker-relay.ts); the page's own early reads are not.
+//    (worker-relay.ts); the page's own early reads are not. On Firefox,
+//    packaged early files close this on the pages the background can name
+//    (bootstrap.ts).
 //
 // 6. IP geolocation mismatch — The extension does not mask the
 //    user's IP address. Fingerprinting scripts cross-check public
@@ -121,15 +123,12 @@ installErrorReportSanitizer();
 //    import time, before any overrides replace them.
 import "./state";
 
-// 3b. Early bootstrap seed (Firefox). If the background registered a
-//     document_start MAIN-world userScript that stashed the last-saved
-//     settings in a global, consume it now — synchronously, before any
-//     overrides install — so the spoof is live from the first instruction
-//     and beats page scripts that snapshot Date/Intl in <head>. No-op on
-//     Chrome/Safari (no such global) and harmless if it runs before the
-//     bootstrap (the override hot paths re-attempt the seed lazily).
-import { seedFromBootstrap } from "./bootstrap";
-seedFromBootstrap();
+// 3b. Early values (Firefox). Apply what the background's registered
+//     document_start files carry, and listen for any that run after this
+//     script, so the spoof is live before a page script reads Date/Intl.
+//     No-op on Chrome/Safari.
+import { installEarlyValues } from "./bootstrap";
+installEarlyValues();
 
 // 4. Date constructor override — must precede other Date-related overrides
 //    so the global Date is replaced before anything else uses it.

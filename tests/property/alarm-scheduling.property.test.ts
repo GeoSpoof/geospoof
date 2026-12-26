@@ -20,6 +20,7 @@ function makeSettings(overrides?: Partial<Settings>): Settings {
     locationName: { city: "San Francisco", country: "US", displayName: "San Francisco, US" },
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.0",
     lastUpdated: Date.now(),

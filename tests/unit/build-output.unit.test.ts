@@ -269,14 +269,16 @@ describe("Shared fields preservation", () => {
     expect(cr).not.toContain("webRequestFilterResponse");
     expect(cr).not.toContain("webRequestFilterResponse.serviceWorkerScript");
 
-    // Firefox declares `userScripts` as an optional-only permission (it is
-    // requested at runtime from a user gesture to close the synchronous-
-    // timezone cold-start race). It must NOT appear under required permissions
-    // — Firefox drops optional-only permissions listed there. Chromium declares
+    // Early protection registers packaged files with `scripting`, so Firefox
+    // asks for no `userScripts` permission (Mozilla allows that API only for
+    // user script managers). Chromium declares `webNavigation` as an optional
+    // permission, requested at runtime when the user enables browser-level
+    // (debugger) spoofing for race-free early attach (onBeforeNavigate); it
+    // must not appear under required permissions.
     // `webNavigation` as its own optional permission, requested at runtime when
     // the user enables browser-level (debugger) spoofing for race-free early
     // attach (onBeforeNavigate); it must not appear under required permissions.
-    expect(firefoxManifest().optional_permissions).toEqual(["userScripts"]);
+    expect(firefoxManifest()).not.toHaveProperty("optional_permissions");
     expect(ff).not.toContain("userScripts");
     expect(chromiumManifest().optional_permissions).toEqual(["webNavigation"]);
     expect(cr).not.toContain("webNavigation");

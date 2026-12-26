@@ -40,7 +40,6 @@ import {
   noteInjectedLocale,
   applyReportedLocale,
 } from "./locale-overrides";
-import { seedFromBootstrap } from "./bootstrap";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -73,10 +72,6 @@ export function installGetTimezoneOffsetOverrideOn(
 ): void {
   try {
     installOverride(proto, "getTimezoneOffset", function (this: Date): number {
-      // Close the document_start race for synchronous reads: if the early
-      // bootstrap global is present (Firefox) and settings haven't arrived
-      // yet, apply it before answering. No-op once seeded / settings received.
-      seedFromBootstrap();
       try {
         if (spoofingEnabled && timezoneData) {
           const epoch = this.getTime();
@@ -154,19 +149,8 @@ export function installGetTimezoneOffsetOverrideOn(
  * The native constructor is read from `intl` at install time (before the
  * swap), so each realm captures and falls back to its own native
  * reference.
- *
- * `opts.seed` is an optional per-call hook run at the top of the
- * constructor. The top-level realm passes `seedFromBootstrap` to close
- * the document_start race for the first synchronous
- * `Intl.DateTimeFormat().resolvedOptions().timeZone` read. Iframe realms
- * are patched after bootstrap has already run, so they omit it — keeping
- * this a behavior-preserving extraction of the existing per-realm code.
  */
-export function installDateTimeFormatOverridesOn(
-  intl: typeof Intl,
-  opts?: { seed?: () => void }
-): void {
-  const seed = opts?.seed;
+export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
   // Native constructor for this realm — still native at install time,
   // since this function is what performs the swap.
   const NativeDateTimeFormat = intl.DateTimeFormat;
@@ -180,11 +164,6 @@ export function installDateTimeFormatOverridesOn(
       locales?: string | string[],
       options?: Intl.DateTimeFormatOptions
     ): Intl.DateTimeFormat {
-      // Close the document_start race for the most common aggressive probe:
-      // `Intl.DateTimeFormat().resolvedOptions().timeZone` read in the page's
-      // first script. Seed from the early bootstrap global if present.
-      seed?.();
-
       // Honor new.target so `class X extends Intl.DateTimeFormat {}` and
       // `Reflect.construct` preserve the subclass prototype (native fidelity).
       // For the ordinary `new Intl.DateTimeFormat()` case new.target is this
@@ -320,8 +299,5 @@ export function installDateTimeFormatOverridesOn(
 
 export function installTimezoneOverrides(): void {
   installGetTimezoneOffsetOverrideOn(Date.prototype, originalGetTimezoneOffset);
-  // Top-level realm passes the bootstrap seed hook to close the
-  // document_start race; the iframe patcher calls the same installer
-  // without it.
-  installDateTimeFormatOverridesOn(Intl, { seed: seedFromBootstrap });
+  installDateTimeFormatOverridesOn(Intl);
 }

@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Chạy bảo vệ ngay từ đầu khi tải trang, để các trang web có ít thời gian hơn để đọc múi giờ thật của bạn. Yêu cầu quyền “userScripts” của Firefox.",
+    "message": "Áp dụng múi giờ của bạn ngay từ đầu khi tải trang, để các trang web có ít cơ hội đọc múi giờ thật của bạn.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "Danh sách trang web của bạn lớn ($COUNT$ tên miền), nên tính năng này dùng thêm khoảng $MB$ MB bộ nhớ cho mỗi trang web đang mở.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Giả mạo cấp engine",

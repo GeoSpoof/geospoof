@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "ページ読み込みの最初に保護を実行し、サイトが実際のタイムゾーンを読み取れる時間を短くします。Firefox の「userScripts」権限を要求します。",
+    "message": "ページ読み込みの最初にタイムゾーンを適用し、サイトが実際のタイムゾーンを読み取る機会を減らします。",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "サイトのリストが大きいため（$COUNT$ ドメイン）、開いているサイトごとにメモリを約 $MB$ MB 多く使用します。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "エンジンレベルのなりすまし",

@@ -19,6 +19,7 @@ export function makeCadenceSettings(overrides?: Partial<Settings>): Settings {
     locationName: { city: "San Francisco", country: "US", displayName: "San Francisco, US" },
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.2",
     lastUpdated: 1,
@@ -75,7 +76,7 @@ export function seedSessionId(id: unknown): void {
   sessionStorageData["cache:precisionCadence:session"] = id;
 }
 
-export interface UserScriptsMock {
+export interface ScriptingMock {
   register: Mock;
   unregister: Mock;
   /** Call order across register/unregister. */
@@ -83,8 +84,11 @@ export interface UserScriptsMock {
   restore: () => void;
 }
 
-/** Install a minimal Firefox `userScripts` stand-in (absent in jsdom). */
-export function installUserScriptsMock(): UserScriptsMock {
+/**
+ * Replace `scripting`'s run-time registration calls with logging mocks (the
+ * global setup's `scripting` mock has none, so registration no-ops without).
+ */
+export function installScriptingMock(): ScriptingMock {
   const log: string[] = [];
   const register = vi.fn((_scripts: Array<Record<string, unknown>>) => {
     log.push("register");
@@ -94,30 +98,42 @@ export function installUserScriptsMock(): UserScriptsMock {
     log.push("unregister");
     return Promise.resolve();
   });
-  (browser as unknown as { userScripts?: unknown }).userScripts = { register, unregister };
+  const scripting = browser.scripting as unknown as Record<string, unknown>;
+  scripting.registerContentScripts = register;
+  scripting.unregisterContentScripts = unregister;
   return {
     register,
     unregister,
     log,
     restore: () => {
-      delete (browser as unknown as { userScripts?: unknown }).userScripts;
+      delete scripting.registerContentScripts;
+      delete scripting.unregisterContentScripts;
     },
   };
 }
 
-/** The payload the bootstrap code inlines, parsed back out of `buildBootstrapCode` output. */
-export function parseBootstrapPayload(code: string): Record<string, unknown> {
-  const match = /\{value:(\{.*\}),configurable:true/s.exec(code);
-  if (!match) throw new Error(`could not extract bootstrap payload from: ${code.slice(0, 200)}`);
-  return JSON.parse(match[1]) as Record<string, unknown>;
+/** The values a registration's packaged files carry, read back from their paths. */
+export function registeredValues(registration: { js: string[] }): {
+  zone: string | undefined;
+  locale: string | undefined;
+  webrtc: boolean;
+} {
+  const named = (dir: string): string | undefined =>
+    registration.js
+      .find((f) => f.startsWith(`/content/early/${dir}/`))
+      ?.slice(`/content/early/${dir}/`.length, -".js".length);
+  return {
+    zone: named("tz"),
+    locale: named("locale"),
+    webrtc: registration.js.includes("/content/early/webrtc.js"),
+  };
 }
 
-/** The inlined payload of the most recent `userScripts.register` call. */
-export function lastRegisteredPayload(register: Mock): Record<string, unknown> {
-  const calls = register.mock.calls as Array<[Array<{ js: Array<{ code: string }> }>]>;
-  const last = calls.at(-1);
-  if (!last) throw new Error("userScripts.register was never called");
-  return parseBootstrapPayload(last[0][0].js[0].code);
+/** The values of the first script in the most recent registration. */
+export function lastRegisteredValues(register: Mock): ReturnType<typeof registeredValues> {
+  const last = (register.mock.calls as Array<[Array<{ js: string[] }>]>).at(-1);
+  if (!last) throw new Error("scripting.registerContentScripts was never called");
+  return registeredValues(last[0][0]);
 }
 
 /** Let pending microtasks and short timers settle. */

@@ -354,6 +354,9 @@ export function validateSettings(settings: Partial<Settings>): Settings {
     validated.preserveGeolocationPrompt = settings.preserveGeolocationPrompt;
   }
 
+  if (typeof settings.earlyProtection === "boolean") {
+    validated.earlyProtection = settings.earlyProtection;
+  }
   if (typeof settings.onboardingCompleted === "boolean") {
     validated.onboardingCompleted = settings.onboardingCompleted;
   }

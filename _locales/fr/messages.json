@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Lance la protection dès le tout début du chargement des pages, pour que les sites aient moins de temps pour lire votre véritable fuseau horaire. Demande l’autorisation « userScripts » de Firefox.",
+    "message": "Applique votre fuseau horaire dès le tout début du chargement des pages, pour que les sites aient moins d’occasions de lire le véritable.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "Vos listes de sites sont volumineuses ($COUNT$ domaines) : cette option utilise environ $MB$ Mo de mémoire en plus par site ouvert.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Spoofing au niveau du moteur",

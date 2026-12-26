@@ -89,7 +89,6 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import type { AnyFunction } from "./types";
-import { seedFromBootstrap } from "./bootstrap";
 import {
   createRelayedWorker,
   installWorkerRelay,
@@ -850,7 +849,6 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
           [url, options],
           newTarget
         );
-      seedFromBootstrap();
       const urlStr = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
       const isInline = urlStr.startsWith("blob:") || urlStr.startsWith("data:");
 
@@ -954,7 +952,6 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
           [url, options],
           newTarget
         );
-      seedFromBootstrap();
       const opts: WorkerOptions | undefined =
         typeof options === "string" ? { name: options } : options;
       const urlStr = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);

@@ -1,39 +1,24 @@
 /**
- * Early bootstrap seed (Firefox only).
+ * Early values from the packaged files (Firefox "Instant timezone protection").
  *
- * Closes the document_start init race for the *synchronous* timezone surfaces
- * (`Intl.DateTimeFormat().resolvedOptions().timeZone`, `Date.prototype.
- * getTimezoneOffset`, the `Date` string/getter methods). Those must answer
- * instantly on the calling line, so they can't wait for the spoofing settings
- * that normally arrive a moment later over the async CustomEvent channel — and
- * a page that reads them in its very first `<script>` (e.g. webbrowsertools'
- * "[aggressive] window" method snapshots `new Date` / `Intl` at the top of
- * `<head>`) captures the user's REAL zone before we've applied anything.
+ * Settings reach this script asynchronously, so a page's first synchronous
+ * `Date` / `Intl` / `navigator.language` read could see the real values. The
+ * background registers packaged `document_start` files for the saved settings
+ * (see `shared/early-files.ts`), and this module applies what they carry. Every
+ * one of those files runs before any page script, so no override needs to look
+ * for a value later.
  *
- * On Firefox the background registers a MAIN-world `userScripts` script that
- * runs at document_start — before the page's first script — and stashes the
- * last-saved settings in a global here. We read that global synchronously and
- * apply it, so the spoof is live from the first instruction. The global is
- * removed on read so page scripts can't see it (and its name is derived from
- * the same per-build secret as the settings event, so it isn't a fixed tell).
- *
- * Chrome/Safari can't register a script with inlined data without a per-user
- * toggle (Chrome) or a reliable early-injection primitive (Safari), so the
- * global is simply never present there and this is a no-op. It's also a no-op
- * once the authoritative settings event has arrived, and it never marks
- * settings as "received" — the real event stays the source of truth.
+ * The real settings event still arrives and overwrites these values.
  */
-
-import type { SpoofedLocation } from "./types";
 import {
+  OriginalDate,
   settingsReceived,
   setSpoofingEnabled,
-  setSpoofedLocation,
   setTimezoneData,
   setWebRTCProtectionEnabled,
   setLocaleData,
 } from "./state";
-import { validateTimezoneData } from "./timezone-helpers";
+import { getIntlBasedOffset } from "./timezone-helpers";
 import { validateLocaleData } from "./locale-helpers";
 
 /* eslint-disable no-var */
@@ -41,82 +26,63 @@ declare var process: { env: Record<string, string | undefined> };
 /* eslint-enable no-var */
 
 /**
- * Name of the global the background's bootstrap userScript writes to. Derived
- * from the same EVENT_NAME secret used for the settings CustomEvent so it isn't
- * a stable, easily-grepped property name.
+ * Event and global name the files write to. Derived from the same EVENT_NAME
+ * build value as the settings CustomEvent. The build passes the same name to
+ * the files (`vite.config.ts`).
  */
 const BOOT_KEY: string = (process.env.EVENT_NAME || "__x_evt") + "_b";
 
-/**
- * True once we've successfully consumed the bootstrap global. We only latch
- * this on a *successful* read so that if the injected script happens to run
- * before the bootstrap userScript, an early call sees `undefined`, doesn't
- * latch, and a later call (by which point the bootstrap has run, since it's
- * also a document_start script that precedes any page script) still seeds.
- */
-let bootConsumed = false;
-
-/**
- * Synchronously seed spoofing state from the early bootstrap global if present.
- * Cheap and safe to call from the hot path of the synchronous Date/Intl
- * overrides — it returns immediately once consumed or once the real settings
- * event has landed.
- */
-export function seedFromBootstrap(): void {
-  if (bootConsumed || settingsReceived) return;
-
-  const g = globalThis as Record<string, unknown>;
-  let raw: unknown;
-  try {
-    raw = g[BOOT_KEY];
-  } catch {
-    return;
+/** Apply one value. False when it isn't one, or real settings have landed. */
+function applyPart(raw: unknown): boolean {
+  if (settingsReceived || !raw || typeof raw !== "object") return false;
+  const part = raw as { timezone?: unknown; locale?: unknown; webrtcProtection?: unknown };
+  if (typeof part.timezone === "string") return applyTimezone(part.timezone);
+  if (part.locale && validateLocaleData(part.locale)) {
+    // Without this a page's first `navigator.language` read would pair a
+    // spoofed timezone with the real language.
+    setLocaleData(part.locale);
+    return true;
   }
-  // Not there yet (bootstrap hasn't run, or this engine has no bootstrap).
-  // Don't latch — a later call may find it.
-  if (raw === undefined || raw === null) return;
-
-  bootConsumed = true;
-  // Remove immediately so page scripts can't read our settings off the global.
-  try {
-    delete g[BOOT_KEY];
-  } catch {
-    /* non-configurable — best effort */
+  if (part.webrtcProtection === true) {
+    setWebRTCProtectionEnabled(true);
+    return true;
   }
+  return false;
+}
 
+/** The file holds the zone's name; its offsets come from this browser's `Intl`. */
+function applyTimezone(identifier: string): boolean {
+  const year = new OriginalDate().getFullYear();
+  const offset = getIntlBasedOffset(new OriginalDate(), identifier, NaN);
+  if (Number.isNaN(offset)) return false; // a zone this browser doesn't know
+  const january = getIntlBasedOffset(new OriginalDate(year, 0, 1), identifier, offset);
+  const july = getIntlBasedOffset(new OriginalDate(year, 6, 1), identifier, offset);
+  setTimezoneData({ identifier, offset, dstOffset: Math.abs(july - january) });
+  setSpoofingEnabled(true);
+  // Deliberately do NOT call setSettingsReceived(true): the settings event
+  // remains the source of truth, and geolocation keeps waiting for it.
+  return true;
+}
+
+/**
+ * Receive the early values: apply those left in the global by files that ran
+ * before this script, and listen for files that run after it.
+ */
+export function installEarlyValues(): void {
+  if (!__FIREFOX__) return;
   try {
-    if (typeof raw !== "object") return;
-    const d = raw as {
-      enabled?: unknown;
-      timezone?: unknown;
-      location?: unknown;
-      webrtcProtection?: unknown;
-      locale?: unknown;
-    };
-    if (typeof d.webrtcProtection === "boolean") {
-      setWebRTCProtectionEnabled(d.webrtcProtection);
+    const g = globalThis as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(g, BOOT_KEY)) {
+      const parts = g[BOOT_KEY];
+      // Remove immediately so page scripts can't read it off the global.
+      delete g[BOOT_KEY];
+      if (Array.isArray(parts)) parts.forEach(applyPart);
     }
-    if (d.timezone && validateTimezoneData(d.timezone)) {
-      setTimezoneData(d.timezone);
-    }
-    // Reported Language. Seeding this here is what makes the locale surfaces
-    // instant rather than lagging the timezone ones by a settings round-trip —
-    // otherwise a page reading `navigator.language` in its first `<script>` would
-    // see a spoofed timezone sitting next to the user's REAL language, which is
-    // both a leak and an obvious inconsistency.
-    if (d.locale && validateLocaleData(d.locale)) {
-      setLocaleData(d.locale);
-    }
-    if (d.location && typeof d.location === "object") {
-      setSpoofedLocation(d.location as SpoofedLocation);
-    }
-    if (d.enabled === true) {
-      setSpoofingEnabled(true);
-    }
-    // Deliberately do NOT call setSettingsReceived(true): the authoritative
-    // settings event remains the source of truth and will overwrite this
-    // shortly with the freshest values.
+    window.addEventListener(BOOT_KEY, (event) => {
+      // Cancel only what was applied: the file then leaves no global behind.
+      if (applyPart((event as CustomEvent<unknown>).detail)) event.preventDefault();
+    });
   } catch {
-    /* malformed bootstrap payload — ignore, fall back to the event channel */
+    /* no early values — the settings event still delivers them */
   }
 }

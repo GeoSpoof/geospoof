@@ -18,12 +18,12 @@ import {
   CADENCE_ANCHOR,
   CADENCE_SEED as SEED,
   flush,
-  installUserScriptsMock,
+  installScriptingMock,
   makeCadenceSettings,
   mocks,
   seedHeldBucket,
   sessionCallCount,
-  type UserScriptsMock,
+  type ScriptingMock,
 } from "../../helpers/cadence";
 
 vi.mock("@/shared/precision/offset", async (importOriginal) => {
@@ -40,20 +40,20 @@ vi.mock("@/shared/precision/offset", async (importOriginal) => {
 
 const T0 = 1_700_000_000_000;
 const K = clockBucket("hour", SEED, T0);
-let userScripts: UserScriptsMock;
+let scripting: ScriptingMock;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  userScripts = installUserScriptsMock();
+  scripting = installScriptingMock();
   mocks.tabsQuery().mockResolvedValue([{ id: 1, url: "https://example.com" }]);
   mocks.alarmsGet().mockResolvedValue({ name: "precision-rollover", scheduledTime: T0 + 600_000 });
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  userScripts.restore();
+  scripting.restore();
   vi.restoreAllMocks();
 });
 
@@ -113,6 +113,6 @@ describe("Pro gate beats every cadence", () => {
 
     expect(await cad.getCurrentPeriod(s)).toEqual({ cadence: "hour", index: K + 1 });
     expect(mocks.tabsQuery()).not.toHaveBeenCalled();
-    expect(userScripts.register).not.toHaveBeenCalled();
+    expect(scripting.register).not.toHaveBeenCalled();
   });
 });

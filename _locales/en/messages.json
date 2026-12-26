@@ -716,8 +716,22 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Runs protection at the very start of page loads, so sites have less time to read your real timezone. Asks for Firefox's “userScripts” permission.",
+    "message": "Applies your timezone at the very start of page loads, so sites have less chance to read your real one.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "Your site lists are large ($COUNT$ domains), so this uses about $MB$ MB more memory for each open site.",
+    "description": "Shown under Instant timezone protection (Firefox only) when the user's site groups or lists are large. $COUNT$ is the number of domains, $MB$ the estimated extra memory per open site in megabytes.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Engine-level Spoofing",

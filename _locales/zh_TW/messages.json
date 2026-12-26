@@ -716,8 +716,21 @@
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "在頁面載入的最開始執行保護，讓網站讀取你真實時區的時間更少。會要求 Firefox 的「userScripts」權限。",
+    "message": "在頁面載入的最開始套用你的時區，讓網站更難讀到你的真實時區。",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "你的網站清單很大（$COUNT$ 個網域），因此每個開啟的網站會多使用約 $MB$ MB 記憶體。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "引擎層級偽造",

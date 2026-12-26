@@ -17,7 +17,7 @@ import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import type { ContentSettingsReply, Message, UpdateSettingsPayload } from "@/shared/types/messages";
 import { resolveLocale, resolvePageLocale } from "@/shared/locale/resolver";
 import { resolveSiteSettings } from "@/shared/utils/site-locations";
-import { mocks } from "../../helpers/cadence";
+import { mocks, registeredValues } from "../../helpers/cadence";
 import { scriptMatchesUrl } from "../../helpers/match-pattern";
 import {
   ENTRY_DUBLIN,
@@ -256,14 +256,14 @@ describe("Site locations: all consumers agree", () => {
     expect(sent(999)).toBe(resolveLocale({ mode: "match" }, "Asia/Tokyo")!.acceptLanguage);
   });
 
-  // The Firefox bootstrap script matching each row's top frame (if any) inlines
-  // the same `timezone`, `location`, and `locale` as the payload above, and no
-  // bootstrap script matches the out-of-scope row.
+  // The Firefox bootstrap script matching each row's top frame (if any) carries
+  // the same `timezone` and `locale` as the payload above, and no bootstrap
+  // script matches the out-of-scope row.
   describe("Firefox bootstrap agrees with the page payload", () => {
     test.each(ROWS)("$label", async (row) => {
       const [payload] = await collectPayloads(row.url);
-      const { planBootstrapScripts } = await import("@/background/bootstrap-register");
-      const { buildBootstrapPayload } = await import("@/background/page-payload");
+      const { earlyFilesFor, planBootstrapScripts } =
+        await import("@/background/bootstrap-register");
 
       const hits = planBootstrapScripts(SETTINGS).filter((item) => scriptMatchesUrl(item, row.url));
       expect(hits.length).toBeLessThanOrEqual(1);
@@ -273,10 +273,11 @@ describe("Site locations: all consumers agree", () => {
       }
       // Every in-scope row here has a seedable pattern, so it gets a script.
       expect(hits).toHaveLength(1);
-      const boot = await buildBootstrapPayload(hits[0].settings);
-      expect(boot.timezone).toEqual(payload.timezone);
-      expect(boot.location).toEqual(payload.location);
-      expect(boot.locale).toEqual(payload.locale);
+      const early = registeredValues({
+        js: earlyFilesFor(hits[0].settings)!.map((f) => `/${f}`),
+      });
+      expect(early.zone).toBe(payload.timezone?.identifier);
+      expect(early.locale).toBe(payload.locale?.tag);
       expect(hits[0].settings.locationName?.city ?? null).toBe(row.place ?? "Tokyo");
     });
   });

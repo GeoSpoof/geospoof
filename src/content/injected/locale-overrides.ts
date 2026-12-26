@@ -48,39 +48,20 @@ import {
   mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
-import { seedFromBootstrap } from "./bootstrap";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
 
 /**
  * The tag to report, or `null` when the real locale should be reported.
- *
- * Every locale override funnels through here, which makes it the one place the
- * document_start race needs closing. `seedFromBootstrap()` applies the settings
- * the Firefox bootstrap userScript inlined *before* the page's first script ran,
- * so a page that reads `navigator.language` at the top of `<head>` — the same
- * aggressive pattern that motivated the timezone bootstrap — gets the spoofed
- * value on the calling line instead of the real one. Without this the locale
- * surfaces would lag the timezone surfaces by a settings round-trip, and a page
- * could catch a spoofed zone next to a real language.
- *
- * Cheap to call on the hot path: the seed early-returns once consumed or once
- * the authoritative settings event has landed. No-op on Chrome/Safari, which
- * have no bootstrap global.
+ * Every locale override funnels through here.
  */
 function activeTag(): string | null {
-  seedFromBootstrap();
   return spoofingEnabled && localeData ? localeData.tag : null;
 }
 
-/**
- * The language list to report, or `null` to report the real one. Seeds from the
- * bootstrap for the same reason {@link activeTag} does — `navigator.languages` is
- * read just as early as `navigator.language`, so it must not lag behind it.
- */
+/** The language list to report, or `null` to report the real one. */
 function activeLanguages(): readonly string[] | null {
-  seedFromBootstrap();
   return spoofingEnabled && localeData ? localeData.languages : null;
 }
 
