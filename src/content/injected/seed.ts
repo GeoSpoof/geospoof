@@ -34,7 +34,7 @@ import {
 } from "./state";
 import { engineReportsZone, getIntlBasedOffset } from "./timezone-helpers";
 import { validateLocaleData } from "./locale-helpers";
-import { topScopedSeedApplies } from "./frame-context";
+import { seedScopeApplies } from "./frame-context";
 
 const SEED_EVENT = seedEventName(EVENT_NAME);
 
@@ -81,7 +81,7 @@ export function applySeedMessage(message: unknown): void {
   const value = message.slice(2);
   if (kind === "s") {
     if (scope !== "pending") return;
-    scope = value === "a" || (value === "t" && topScopedSeedApplies()) ? "applies" : "ignored";
+    scope = seedScopeApplies(value) ? "applies" : "ignored";
     return;
   }
   if (scope !== "applies") return;

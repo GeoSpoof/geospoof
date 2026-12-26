@@ -239,6 +239,49 @@ test.describe("default settings", () => {
     expect(native.data).toBe("err1");
   });
 
+  test("about:blank and blob: popups keep one zone from their first script", async ({
+    context,
+    server,
+  }) => {
+    // GeoSpoof is off in an opaque top-level window (the background judges it
+    // by its own URL), so a seed there would switch zones inside one document.
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    const out = await page.evaluate(async () => {
+      const zone = (w: Window) =>
+        (w as unknown as typeof globalThis).Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const res: Record<string, { first: string; later: string }> = {};
+      for (const url of ["", "about:blank"]) {
+        const w = window.open(url)!;
+        const first = zone(w);
+        await wait(1000);
+        res[url || "empty"] = { first, later: zone(w) };
+        w.close();
+      }
+      const doc =
+        "<!doctype html><script>const first = Intl.DateTimeFormat().resolvedOptions().timeZone;" +
+        "setTimeout(() => opener.postMessage({ blobPopup: { first, later: " +
+        "Intl.DateTimeFormat().resolvedOptions().timeZone } }, '*'), 1500)</script>";
+      const blobUrl = URL.createObjectURL(new Blob([doc], { type: "text/html" }));
+      const report = new Promise<{ first: string; later: string }>((resolve, reject) => {
+        addEventListener("message", (e) => {
+          const d = e.data as { blobPopup?: { first: string; later: string } };
+          if (d && d.blobPopup) resolve(d.blobPopup);
+        });
+        setTimeout(() => reject(new Error("blob popup: no report")), 8000);
+      });
+      const w = window.open(blobUrl)!;
+      res.blob = await report;
+      w.close();
+      return res;
+    });
+    for (const [kind, r] of Object.entries(out)) {
+      expect.soft(r.first, `${kind}: first script`).toBe(r.later);
+      expect.soft(r.later, `${kind}: GeoSpoof is off there`).toBe(REAL_TZ);
+    }
+  });
+
   test("turning protection off removes the early seeds", async ({ extension }) => {
     const seeds = () =>
       extension.serviceWorker.evaluate(async () =>

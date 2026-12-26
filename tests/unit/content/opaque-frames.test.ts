@@ -9,6 +9,7 @@ import {
   geolocationBlockedByPolicy,
   hasOpaqueOrigin,
   isPageAuthoredOpaqueDocument,
+  seedScopeApplies,
   topScopedSeedApplies,
 } from "@/content/injected/frame-context";
 
@@ -114,6 +115,39 @@ describe("topScopedSeedApplies: seeds that follow the top page", () => {
   test("not where the engine has no ancestorOrigins", () => {
     expect(topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: null }))).toBe(false);
     expect(topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: [] }))).toBe(false);
+  });
+});
+
+describe("seedScopeApplies: never under an opaque top-level window", () => {
+  test("scope any and scope top in an http(s) top frame", () => {
+    const w = fakeWindow({ isTop: true, protocol: "https:" });
+    expect(seedScopeApplies("a", w)).toBe(true);
+    expect(seedScopeApplies("t", w)).toBe(true);
+    expect(seedScopeApplies("x", w)).toBe(false);
+  });
+
+  test("a popup on about:blank, blob: or data: takes no seed: the background turns it off", () => {
+    for (const protocol of ["about:", "blob:", "data:"]) {
+      const w = fakeWindow({ isTop: true, protocol });
+      expect(seedScopeApplies("a", w), protocol).toBe(false);
+      expect(seedScopeApplies("t", w), protocol).toBe(false);
+    }
+  });
+
+  test("a frame inside such a popup, when it can read the popup's location", () => {
+    const popup = fakeWindow({ isTop: true, protocol: "about:" });
+    const frame = { ...fakeWindow({ protocol: "https:" }), top: popup } as unknown as Window;
+    expect(seedScopeApplies("a", frame)).toBe(false);
+  });
+
+  test("a frame whose top window is cross-origin follows the scope", () => {
+    const w = fakeWindow({
+      protocol: "data:",
+      topReadable: false,
+      ancestors: ["https://a.example"],
+    });
+    expect(seedScopeApplies("a", w)).toBe(true);
+    expect(seedScopeApplies("t", w)).toBe(true);
   });
 });
 

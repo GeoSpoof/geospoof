@@ -73,6 +73,28 @@ export function topScopedSeedApplies(win: Window = window): boolean {
 }
 
 /**
+ * Whether the seeds that arrive with scope `value` (`a` any, `t` top in
+ * `shared/seed/catalog.ts`) apply in this frame.
+ *
+ * Never under an opaque top-level document: a window from `window.open('')`,
+ * `about:blank` or a `blob:` URL. The registration matches such a window by
+ * its opener's origin, but the background judges the settings by the top
+ * document's own URL and turns GeoSpoof off there, so a seed would switch the
+ * zone back to the real one moments later. Frames inside such a window are
+ * covered where they can read the top window's location; a cross-origin frame
+ * inside one can't tell and follows the scope.
+ */
+export function seedScopeApplies(value: string, win: Window = window): boolean {
+  try {
+    if (isOpaqueProtocol(win.top?.location.protocol ?? "")) return false;
+  } catch {
+    // A cross-origin top window: an http(s) page, which the scope handles.
+  }
+  if (value === "a") return true;
+  return value === "t" && topScopedSeedApplies(win);
+}
+
+/**
  * Whether the document's Permissions Policy forbids geolocation, so the
  * browser would refuse every request with `PERMISSION_DENIED` and answer
  * `permissions.query` with its own state. That is the case in a cross-origin,
