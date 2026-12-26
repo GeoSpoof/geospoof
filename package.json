@@ -60,7 +60,7 @@
     "eslint-config-prettier": "^10.2.0",
     "fast-check": "^4.11.0",
     "husky": "^9.1.7",
-    "jsdom": "31.2.0",
+    "jsdom": "31.3.0",
     "lint-staged": "^17.7.0",
     "prettier": "^3.10.2",
     "typescript": "~6.0",

@@ -11,6 +11,7 @@ import {
   preserveGeolocationPrompt,
   originalPermissionsQuery,
   nativePermissionsQuery,
+  geolocationOriginals,
 } from "./state";
 import { installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { waitForSettings } from "./settings-listener";
@@ -162,7 +163,8 @@ export function buildPermissionsQueryOverride(
  * returns a spoofed PermissionStatus with state "granted". Falls back
  * to the original API for all other permission types or when spoofing
  * is disabled. No-ops gracefully if `navigator.permissions.query` is
- * unavailable.
+ * unavailable, or if there is no geolocation API: the browser's own answer
+ * stands then, because "granted" for an API that isn't there is detectable.
  *
  * Installed on `Permissions.prototype` — not on `navigator.permissions`
  * — so `Object.getOwnPropertyDescriptor(navigator.permissions, "query")`
@@ -174,6 +176,7 @@ export function buildPermissionsQueryOverride(
  * hardcoding it here.
  */
 export function installPermissionsOverride(): void {
+  if (!geolocationOriginals) return;
   if (!originalPermissionsQuery) {
     logger.warn("navigator.permissions.query not available, skipping override");
     return;
