@@ -77,12 +77,6 @@ describe("planSeedRegistrations", () => {
     expect(regs[0].matches).toEqual(["http://*.example.com/*", "https://*.example.com/*"]);
   });
 
-  test("an item that needs a site-group gate gets no seed", () => {
-    const item = planBootstrapScripts(makeSettings())[0];
-    const gated: BootstrapPlanItem = { ...item, gate: { deny: { d: "\nx.com\n", f: "\n" } } };
-    expect(planSeedRegistrations([gated], "1")).toEqual([]);
-  });
-
   test("a zone without a file gets no seed", () => {
     const s = makeSettings({ timezone: { identifier: "Not/AZone", offset: 0, dstOffset: 0 } });
     expect(plan(s)).toEqual([]);

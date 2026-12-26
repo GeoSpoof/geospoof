@@ -1,6 +1,6 @@
 # Privacy Policy for GeoSpoof
 
-**Last Updated:** November 28, 2026
+**Last Updated:** December 26, 2026
 
 > This file mirrors the privacy policy at
 > [geospoof.com/privacy](https://www.geospoof.com/privacy), which is the
@@ -231,7 +231,6 @@ The extension asks for the following permissions. The exact set varies by browse
 - **idle** (Firefox and Chromium only): part of scheduling VPN sync re-checks
 - **`<all_urls>` / access to all websites**: to apply location spoofing on every website you visit
 - **webRequest permissions** (Firefox only): to close a timezone leak inside web workers at the network layer, and, when you turn on Reported Language, to set the language header (`Accept-Language`) your browser sends
-- **userScripts** (Firefox only, optional): requested only when you turn on "Instant timezone protection," so the timezone override runs before a page's first script
 - **declarativeNetRequestWithHostAccess** (Chromium and Safari): when you turn on Reported Language, to set the language header websites receive. It does nothing otherwise.
 - **nativeMessaging** (Safari only): so the extension and the GeoSpoof app can exchange your settings and Pro status on your device
 - **debugger** (Chrome and Chromium only): powers the optional "Engine-level Spoofing" mode, which is **off by default**. When you turn it on, GeoSpoof attaches to your tabs through Chrome's debugger interface to apply the timezone override deeper in the browser engine (using `Emulation.setTimezoneOverride`), so it also covers background workers and cross-site frames. In a tab where the mode is already active, it applies before a page's first script runs, unless that page's timezone differs from the previous page's. GeoSpoof uses this **only to set the timezone override**; it doesn't read page content, network traffic, passwords, or browsing history through it. While the mode is on, Chrome shows a "GeoSpoof started debugging this browser" notice, Chrome's standard warning for any extension using this interface, which disappears when you turn the mode off. Chrome doesn't allow this permission to be optional, but it does nothing unless you turn on Engine-level Spoofing, and it adds no install warning beyond the "access your data on all websites" prompt that site access already shows.

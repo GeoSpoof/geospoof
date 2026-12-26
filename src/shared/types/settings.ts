@@ -218,6 +218,13 @@ export interface Settings {
    * every engine (it's a content-script behavior, independent of debugger mode).
    */
   preserveGeolocationPrompt: boolean;
+  /**
+   * "Instant timezone protection" (Firefox): register packaged files so a
+   * page's first script already sees the spoofed values (see
+   * `background/bootstrap-register.ts`). On by default. Turning it off saves
+   * the memory that large site groups cost with it on. No effect elsewhere.
+   */
+  earlyProtection: boolean;
   /** Whether the user has completed onboarding */
   onboardingCompleted: boolean;
   /** Settings schema version (for migrations) */
@@ -375,6 +382,7 @@ export const DEFAULT_SETTINGS: Settings = {
   locationName: null,
   webrtcProtection: false,
   preserveGeolocationPrompt: false,
+  earlyProtection: true,
   onboardingCompleted: false,
   version: "1.2",
   // Epoch 0 (not Date.now()): a never-saved settings object hasn't been

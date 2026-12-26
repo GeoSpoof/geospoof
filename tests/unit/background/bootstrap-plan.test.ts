@@ -10,15 +10,14 @@ import fc from "fast-check";
 import type { Settings, SiteLocation } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { parsePattern } from "@/shared/utils/scope";
-import { planBootstrapScripts, type BootstrapPlanItem } from "@/background/bootstrap-register";
-import { buildBootstrapPayload, buildPagePayload } from "@/background/page-payload";
-import { RESTRICTED_DOMAINS } from "@/background/restricted-url";
 import {
-  deferred,
-  flush,
-  installUserScriptsMock,
-  parseBootstrapPayload,
-} from "../../helpers/cadence";
+  planSeedRegistrations,
+  planBootstrapScripts,
+  type BootstrapPlanItem,
+} from "@/background/bootstrap-register";
+import { buildPagePayload } from "@/background/page-payload";
+import { RESTRICTED_DOMAINS } from "@/background/restricted-url";
+import { deferred, flush, installScriptingMock, registeredValues } from "../../helpers/cadence";
 import { scriptMatchesUrl } from "../../helpers/match-pattern";
 import {
   DUBLIN,
@@ -514,11 +513,13 @@ describe("planBootstrapScripts: property", () => {
           expect(hits.length, `${url}: ${hits.map((h) => h.id).join(", ")}`).toBeLessThanOrEqual(1);
           if (hits.length === 0) continue;
           const page = await buildPagePayload(settings, url);
-          const boot = await buildBootstrapPayload(hits[0].settings);
+          const reg = planSeedRegistrations([hits[0]], "1")[0];
+          // Absent is allowed (a zone or language without a file), never wrong.
+          if (!reg) continue;
+          const early = registeredValues(reg);
           expect(page.enabled, url).toBe(true);
-          expect(boot.timezone, url).toEqual(page.timezone);
-          expect(boot.location, url).toEqual(page.location);
-          expect(boot.locale, url).toEqual(page.locale);
+          expect(early.zone, url).toBe(page.timezone?.identifier);
+          expect(early.locale, url).toBe(page.locale?.tag);
         }
       }),
       { numRuns: 300 }
@@ -534,15 +535,15 @@ describe("registerNow", () => {
     vi.resetModules();
   });
 
-  type Registration = Record<string, unknown> & { id: string; js: Array<{ code: string }> };
+  type Registration = Record<string, unknown> & { id: string; js: string[] };
 
   function batches(register: { mock: { calls: unknown[][] } }): Registration[][] {
     return register.mock.calls.map((c) => c[0] as Registration[]);
   }
 
-  test("one unfiltered unregister and one batched register per call, main first", async () => {
+  test("one batched register, main first; an unchanged call touches nothing", async () => {
     vi.resetModules();
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       const s = makeSettings({
@@ -551,34 +552,45 @@ describe("registerNow", () => {
       await updateBootstrapRegistration(s);
       await updateBootstrapRegistration(s);
 
-      expect(userScripts.log).toEqual(["unregister", "register", "unregister", "register"]);
-      for (const call of userScripts.unregister.mock.calls) expect(call).toEqual([]);
-      const [batch] = batches(userScripts.register);
-      expect(batch.map((r) => r.id)).toEqual(["gs-tz-bootstrap", "gs-tz-bootstrap-site-0"]);
+      expect(scripting.log).toEqual(["register"]);
+      const [batch] = batches(scripting.register);
+      expect(batch.map((r) => r.id)).toEqual([
+        "gs-seed-1.0.0-gs-tz-bootstrap",
+        "gs-seed-1.0.0-gs-tz-bootstrap-site-0",
+      ]);
       for (const r of batch) {
         expect(r.runAt).toBe("document_start");
         expect(r.world).toBe("MAIN");
-        expect(r.allFrames).toBe(false);
+        // Every frame; the scope file decides in the page.
+        expect(r.allFrames).toBe(true);
+        expect(r.js[0]).toBe("seed/scope-top.js");
         expect(r).toHaveProperty("excludeMatches");
       }
-      expect(parseBootstrapPayload(batch[0].js[0].code).timezone).toEqual(TOKYO_TZ);
-      expect(parseBootstrapPayload(batch[1].js[0].code).timezone).toEqual(MEXICO_CITY_TZ);
+      expect(registeredValues(batch[0]).zone).toBe(TOKYO_TZ.identifier);
+      expect(registeredValues(batch[1]).zone).toBe(MEXICO_CITY_TZ.identifier);
+      for (const r of batch) {
+        expect(r.persistAcrossSessions).toBe(true);
+        for (const file of r.js) expect(file).toMatch(/^seed\//);
+      }
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
-  test("nothing to seed: unregister only", async () => {
+  test("nothing to seed: nothing registered, and the old seeds are removed", async () => {
     vi.resetModules();
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
+      await updateBootstrapRegistration(makeSettings());
+      expect(scripting.registered).toHaveLength(1);
       await updateBootstrapRegistration(makeSettings({ enabled: false }));
       await updateBootstrapRegistration(makeSettings({ timezone: null }));
-      expect(userScripts.log).toEqual(["unregister", "unregister"]);
-      expect(userScripts.register).not.toHaveBeenCalled();
+      await updateBootstrapRegistration(makeSettings({ earlyProtection: false }));
+      expect(scripting.log).toEqual(["register", "unregister"]);
+      expect(scripting.registered).toEqual([]);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
@@ -588,22 +600,22 @@ describe("registerNow", () => {
       ...(await importOriginal<typeof import("@/background/restricted-url")>()),
       RESTRICTED_DOMAINS: [],
     }));
-    const userScripts = installUserScriptsMock();
+    const scripting = installScriptingMock();
     try {
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       await updateBootstrapRegistration(makeSettings());
-      const [batch] = batches(userScripts.register);
+      const [batch] = batches(scripting.register);
       expect(batch).toHaveLength(1);
       expect(batch[0]).not.toHaveProperty("excludeMatches");
       expect(batch[0].matches).toEqual(HTTP_ALL);
       expect(batch[0].allFrames).toBe(true);
     } finally {
-      userScripts.restore();
+      scripting.restore();
     }
   });
 
   // Review F19: the scripts from older settings must not stay live while their
-  // replacements are built, and an overtaken call must not register.
+  // replacements are registered, and an overtaken call must not register.
   describe("replacing the live scripts", () => {
     const A = "https://a.test/";
     const MOVED = makeSettings({
@@ -614,28 +626,10 @@ describe("registerNow", () => {
     });
     const REMOVED = makeSettings({ siteLocations: [] });
 
-    let hold: Promise<void> | null = null;
-
-    afterEach(() => {
-      hold = null;
-      vi.doUnmock("@/background/page-payload");
-    });
-
-    /** The userScripts mock, plus the scripts registered right now. */
-    function liveUserScripts() {
-      const userScripts = installUserScriptsMock();
-      let live: Registration[] = [];
-      userScripts.register.mockImplementation((scripts: Array<Record<string, unknown>>) => {
-        userScripts.log.push("register");
-        live = [...live, ...(scripts as Registration[])];
-        return Promise.resolve();
-      });
-      userScripts.unregister.mockImplementation(() => {
-        userScripts.log.push("unregister");
-        live = [];
-        return Promise.resolve();
-      });
-      return { userScripts, live: () => live };
+    /** The scripting mock, plus the scripts registered right now. */
+    function liveScripting() {
+      const scripting = installScriptingMock();
+      return { scripting, live: () => scripting.registered as Registration[] };
     }
 
     /** The zones the live scripts would seed on `url`. */
@@ -644,24 +638,11 @@ describe("registerNow", () => {
         .filter((r) =>
           scriptMatchesUrl(r as unknown as { matches: string[]; excludeMatches?: string[] }, url)
         )
-        .map(
-          (r) => (parseBootstrapPayload(r.js[0].code).timezone as { identifier: string }).identifier
-        );
+        .map((r) => registeredValues(r).zone);
     }
 
-    /** Import the registrar with `buildBootstrapPayload` waiting on `hold` when it's set. */
     async function importRegistrar() {
       vi.resetModules();
-      vi.doMock("@/background/page-payload", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/background/page-payload")>();
-        return {
-          ...actual,
-          buildBootstrapPayload: async (s: Settings) => {
-            if (hold) await hold;
-            return actual.buildBootstrapPayload(s);
-          },
-        };
-      });
       return import("@/background/bootstrap-register");
     }
 
@@ -669,51 +650,59 @@ describe("registerNow", () => {
       ["moving the pattern", MOVED],
       ["removing the entry", REMOVED],
     ] as const) {
-      test(`${label}: no stale script covers the old host while the new ones build`, async () => {
-        const { userScripts, live } = liveUserScripts();
+      test(`${label}: no stale script covers the old host while the new ones register`, async () => {
+        const { scripting, live } = liveScripting();
         try {
           const { updateBootstrapRegistration } = await importRegistrar();
           await updateBootstrapRegistration(START);
           expect(seededZones(live(), A)).toEqual([MEXICO_CITY_TZ.identifier]);
 
           const gate = deferred<void>();
-          hold = gate.promise;
+          const register = scripting.register.getMockImplementation() as (
+            s: unknown
+          ) => Promise<void>;
+          scripting.register.mockImplementationOnce(async (scripts: unknown) => {
+            await gate.promise;
+            return register(scripts);
+          });
           const refresh = updateBootstrapRegistration(next);
           await flush();
-          expect(seededZones(live(), A), "while building").toEqual([]);
-
+          expect(seededZones(live(), A), "while registering").toEqual([]);
           gate.resolve();
           await refresh;
           expect(seededZones(live(), A)).toEqual([TOKYO_TZ.identifier]);
         } finally {
-          userScripts.restore();
+          scripting.restore();
         }
       });
     }
 
-    test("a failed build leaves no scripts", async () => {
-      const { userScripts, live } = liveUserScripts();
+    test("a failed registration leaves no scripts", async () => {
+      const { scripting, live } = liveScripting();
       try {
         const { updateBootstrapRegistration } = await importRegistrar();
         await updateBootstrapRegistration(START);
-        hold = Promise.reject(new Error("build failed"));
-        hold.catch(() => undefined);
+        scripting.register.mockImplementationOnce(() => Promise.reject(new Error("rejected")));
         await updateBootstrapRegistration(MOVED);
         expect(live()).toEqual([]);
       } finally {
-        userScripts.restore();
+        scripting.restore();
       }
     });
 
     test("an overtaken call unregisters but never registers", async () => {
-      const { userScripts, live } = liveUserScripts();
+      const { scripting, live } = liveScripting();
       try {
         const { updateBootstrapRegistration } = await importRegistrar();
         await updateBootstrapRegistration(START);
-        userScripts.register.mockClear();
+        scripting.register.mockClear();
 
         const gate = deferred<void>();
-        hold = gate.promise;
+        const unregister = scripting.unregister.getMockImplementation() as () => Promise<void>;
+        scripting.unregister.mockImplementationOnce(async () => {
+          await gate.promise;
+          return unregister();
+        });
         const older = updateBootstrapRegistration(MOVED);
         await flush();
         const newer = updateBootstrapRegistration(REMOVED);
@@ -722,11 +711,53 @@ describe("registerNow", () => {
 
         // Only REMOVED's scripts were ever registered: none seeds b.test with
         // MOVED's entry.
-        expect(userScripts.register).toHaveBeenCalledTimes(1);
+        expect(scripting.register).toHaveBeenCalledTimes(1);
         expect(seededZones(live(), "https://b.test/")).toEqual([TOKYO_TZ.identifier]);
         expect(seededZones(live(), A)).toEqual([TOKYO_TZ.identifier]);
       } finally {
-        userScripts.restore();
+        scripting.restore();
+      }
+    });
+
+    // Issue #295 verification, P5: a zone change used to remove the seeds and
+    // register new ones, so an opaque frame made in between read the real zone.
+    test("a zone-only change swaps the files in place: the page is never unseeded", async () => {
+      const { scripting, live } = liveScripting();
+      try {
+        const { updateBootstrapRegistration } = await importRegistrar();
+        await updateBootstrapRegistration(START);
+        scripting.log.length = 0;
+        const gate = deferred<void>();
+        const update = scripting.update.getMockImplementation() as (s: unknown) => Promise<void>;
+        scripting.update.mockImplementationOnce(async (scripts: unknown) => {
+          await gate.promise;
+          return update(scripts);
+        });
+        const refresh = updateBootstrapRegistration({ ...START, timezone: DUBLIN_TZ });
+        await flush();
+        expect(seededZones(live(), "https://c.test/"), "while swapping").toEqual([
+          TOKYO_TZ.identifier,
+        ]);
+        gate.resolve();
+        await refresh;
+        expect(scripting.log).toEqual(["update"]);
+        expect(seededZones(live(), "https://c.test/")).toEqual([DUBLIN_TZ.identifier]);
+        expect(seededZones(live(), A)).toEqual([MEXICO_CITY_TZ.identifier]);
+      } finally {
+        scripting.restore();
+      }
+    });
+
+    test("a failed swap falls back to re-registering", async () => {
+      const { scripting, live } = liveScripting();
+      try {
+        const { updateBootstrapRegistration } = await importRegistrar();
+        await updateBootstrapRegistration(START);
+        scripting.update.mockImplementationOnce(() => Promise.reject(new Error("no")));
+        await updateBootstrapRegistration({ ...START, timezone: DUBLIN_TZ });
+        expect(seededZones(live(), "https://c.test/")).toEqual([DUBLIN_TZ.identifier]);
+      } finally {
+        scripting.restore();
       }
     });
   });

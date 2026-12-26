@@ -9,8 +9,8 @@
  *               transient failure can't replace the current session.
  *   - hour/day → a HELD time bucket. It advances only in the rollover handler
  *               (`onPrecisionRolloverAlarm` in index.ts), which then pushes to
- *               every tab, so every reply, push, and bootstrap registration
- *               between rollovers uses the same bucket. Mirrored in
+ *               every tab, so every reply and push between rollovers uses the
+ *               same bucket. Mirrored in
  *               `storage.session` so it survives service-worker restarts.
  *
  * It also owns the one-shot `precision-rollover` alarm, through a single

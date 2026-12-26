@@ -35,6 +35,7 @@ function makeSettings(partial: Partial<Settings>): Settings {
     locationName: null,
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.1",
     lastUpdated: Date.now(),

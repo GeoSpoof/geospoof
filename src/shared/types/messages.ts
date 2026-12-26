@@ -19,6 +19,8 @@ export type MessageType =
   | "SET_PROTECTION_STATUS"
   | "SET_WEBRTC_PROTECTION"
   | "SET_PRESERVE_GEO_PROMPT"
+  | "SET_EARLY_PROTECTION"
+  | "GET_EARLY_PROTECTION_COST"
   | "SET_DEBUGGER_MODE"
   | "ANNOUNCE_WORKER_FETCH"
   | "GEOCODE_QUERY"
@@ -70,6 +72,11 @@ export interface SetProtectionStatusPayload {
 }
 
 export interface SetWebRTCProtectionPayload {
+  enabled: boolean;
+}
+
+/** Turns Firefox's "Instant timezone protection" on or off. */
+export interface SetEarlyProtectionPayload {
   enabled: boolean;
 }
 

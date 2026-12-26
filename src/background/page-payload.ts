@@ -3,8 +3,7 @@
  *
  * Every payload that reaches a page goes through this module: the per-tab
  * `UPDATE_SETTINGS` payload (broadcast, content-script `GET_SETTINGS`, the
- * injection-check alarm, and new tabs) and the Firefox document_start
- * bootstrap. Duplicated builders once leaked the raw precision anchor on two
+ * injection-check alarm, and new tabs). Duplicated builders once leaked the raw precision anchor on two
  * paths that nobody had updated, so a new per-tab field belongs here, not at a
  * call site.
  */
@@ -18,12 +17,6 @@ import { resolvePageLocale } from "@/shared/locale/resolver";
 import { resolveCurrentPageLocation } from "./precision-cadence";
 import { isRestrictedUrl } from "./restricted-url";
 import { currentSiteGroups } from "./site-groups-store";
-
-/** The inlined Firefox bootstrap payload: the synchronous-surface subset of the page payload. */
-export type BootstrapPayload = { enabled: true } & Pick<
-  UpdateSettingsPayload,
-  "timezone" | "location" | "webrtcProtection" | "locale"
->;
 
 /** Per-request context for {@link buildPagePayload}. */
 export interface PagePayloadOptions {
@@ -141,34 +134,6 @@ export async function buildPagePayload(
     locale: resolvePageLocale(
       settings.localeSpoofing,
       r.settings.timezone?.identifier ?? null,
-      settings.proFeaturesBlocked
-    ),
-  };
-}
-
-/**
- * Build the payload inlined into the Firefox document_start bootstrap script.
- * The caller only registers it when spoofing is on and a timezone is set.
- */
-export async function buildBootstrapPayload(settings: Settings): Promise<BootstrapPayload> {
-  return {
-    enabled: true,
-    timezone: settings.timezone,
-    // Offset the location for approximate-precision mode so the exact anchor
-    // is never inlined into the MAIN-world global (and any early geolocation
-    // read at cold start sees the same point the async path delivers). The
-    // shared resolver gives the point for the current cadence period, the
-    // same one every other page-bound builder delivers.
-    location: await resolveCurrentPageLocation(settings),
-    webrtcProtection: settings.webrtcProtection,
-    // Inline the resolved locale so a page's very first synchronous
-    // `navigator.language` / `Intl` read is already spoofed instead of racing
-    // the async settings path. Resolution is deterministic, so this value is
-    // identical to the one the async path delivers moments later — no
-    // cold-start flip.
-    locale: resolvePageLocale(
-      settings.localeSpoofing,
-      settings.timezone?.identifier ?? null,
       settings.proFeaturesBlocked
     ),
   };

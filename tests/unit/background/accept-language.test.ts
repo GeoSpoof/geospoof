@@ -32,6 +32,7 @@ function makeSettings(overrides?: Partial<Settings>): Settings {
     locationName: { city: "Paris", country: "France", displayName: "Paris, France" },
     webrtcProtection: false,
     preserveGeolocationPrompt: false,
+    earlyProtection: true,
     onboardingCompleted: true,
     version: "1.2",
     lastUpdated: Date.now(),

@@ -354,6 +354,9 @@ export function validateSettings(settings: Partial<Settings>): Settings {
     validated.preserveGeolocationPrompt = settings.preserveGeolocationPrompt;
   }
 
+  if (typeof settings.earlyProtection === "boolean") {
+    validated.earlyProtection = settings.earlyProtection;
+  }
   if (typeof settings.onboardingCompleted === "boolean") {
     validated.onboardingCompleted = settings.onboardingCompleted;
   }
@@ -527,14 +530,17 @@ export function validateSettings(settings: Partial<Settings>): Settings {
  * BOOTSTRAP_INVALIDATION_TIMEOUT_MS), and the ones for the stored settings
  * are registered after it, so the next page load can apply the timezone
  * synchronously and a page loading in between gets no early value rather
- * than an old one. Compiled out on Safari.
+ * than one for pages the new settings don't cover. When the write changes only
+ * the values the seeds carry (a new zone, say), they stay registered through
+ * it and their files are swapped after it (`openBootstrapWriteWindow`).
+ * Compiled out on Safari.
  */
 export async function saveSettings(settings: Settings): Promise<void> {
   // No statement between opening the window and the try can throw (an await
   // that never rejects, two assignments and a call that can't throw), so the
   // window is always closed by stored() or failed(), and nothing can leave the
   // object holding an unstored revision.
-  const bootstrapWrite = __SAFARI__ ? null : openBootstrapWriteWindow();
+  const bootstrapWrite = __SAFARI__ ? null : openBootstrapWriteWindow(settings);
   if (bootstrapWrite?.removed) await bootstrapWrite.removed; // bounded, never rejects
   // Stamped after the wait, so a slow userScripts can't make lastUpdated
   // older than the actual write.

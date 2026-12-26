@@ -569,8 +569,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // Fill the Advanced-section language picker from the shared locale list.
   populateLanguageOptions();
 
-  // Wire the Firefox-only "Instant timezone protection" toggle (requests the
-  // optional userScripts permission). Compiles out / no-ops elsewhere.
+  // Wire the Firefox-only "Instant timezone protection" off switch. Compiles
+  // out / no-ops elsewhere.
   wireEarlyProtectionToggle();
 
   // Wire the Chrome-only "Browser-level spoofing" (chrome.debugger) toggle.

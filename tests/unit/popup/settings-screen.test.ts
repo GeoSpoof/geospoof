@@ -6,7 +6,7 @@
  */
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { reflectEarlyProtectionState } from "@/popup/early-protection";
+import { reflectEarlyProtectionState, wireEarlyProtectionToggle } from "@/popup/early-protection";
 import { applySettingsProNote, initSettingsRows, setRowLocked } from "@/popup/settings-rows";
 
 const HTML = readFileSync("assets/popup.html", "utf8");
@@ -165,28 +165,67 @@ describe("Settings screen structure", () => {
 });
 
 describe("the Advanced group on Firefox", () => {
-  const original = (browser as unknown as { permissions?: unknown }).permissions;
+  const original = browser.runtime.sendMessage.bind(browser.runtime);
   afterEach(() => {
-    (browser as unknown as { permissions?: unknown }).permissions = original;
+    browser.runtime.sendMessage = original;
   });
 
-  test("stays hidden without the permissions API", async () => {
-    (browser as unknown as { permissions?: unknown }).permissions = undefined;
-    await reflectEarlyProtectionState();
-    expect(byId("settingsAdvancedGroup").hidden).toBe(true);
-    expect(byId("earlyTzRow").style.display).toBe("none");
+  // The setup's mock has no `i18n`; this one answers with the key.
+  const getMessage = vi.fn((key: string) => key);
+  const originalI18n = browser.i18n;
+
+  beforeEach(() => {
+    getMessage.mockClear();
+    Object.assign(browser, { i18n: { getMessage } });
   });
 
-  test("shows with it, along with the row", async () => {
-    (browser as unknown as { permissions?: unknown }).permissions = {
-      contains: vi.fn().mockResolvedValue(true),
-      request: vi.fn(),
-      remove: vi.fn(),
-    };
-    await reflectEarlyProtectionState();
+  afterEach(() => {
+    Object.assign(browser, { i18n: originalI18n });
+  });
+
+  /** Reflect the setting with the background reporting this many group patterns. */
+  async function reflect(enabled: boolean, groupPatterns: number): Promise<void> {
+    browser.runtime.sendMessage = vi.fn().mockResolvedValue({ groupPatterns, limit: 500_000 });
+    await reflectEarlyProtectionState(enabled);
+  }
+
+  test("shows the row with the stored setting, asking for no permission", async () => {
+    await reflect(true, 0);
     expect(byId("settingsAdvancedGroup").hidden).toBe(false);
     expect(byId("earlyTzRow").style.display).toBe("");
     expect((byId("earlyTzToggle") as HTMLInputElement).checked).toBe(true);
+    await reflect(false, 0);
+    expect((byId("earlyTzToggle") as HTMLInputElement).checked).toBe(false);
+  });
+
+  test("says nothing about memory for small site lists", async () => {
+    await reflect(true, 30_000);
+    expect(byId("earlyTzGroupsNote").hidden).toBe(true);
+  });
+
+  test("says what large site lists cost in memory", async () => {
+    await reflect(true, 100_000);
+    expect(byId("earlyTzGroupsNote").hidden).toBe(false);
+    expect(byId("earlyTzGroupsNote").textContent).toBe("earlyTz_memoryNote");
+  });
+
+  test("says which pages go without when the site lists are over the cap", async () => {
+    await reflect(true, 500_001);
+    expect(byId("earlyTzGroupsNote").hidden).toBe(false);
+    expect(byId("earlyTzGroupsNote").textContent).toBe("earlyTz_groupsTooLarge");
+  });
+
+  test("sends the off switch to the background", () => {
+    const send = vi.fn().mockResolvedValue({ success: true });
+    browser.runtime.sendMessage = send;
+    wireEarlyProtectionToggle();
+    const toggle = byId("earlyTzToggle") as HTMLInputElement;
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
+    expect(send).toHaveBeenCalledWith({
+      type: "SET_EARLY_PROTECTION",
+      payload: { enabled: false },
+    });
   });
 });
 

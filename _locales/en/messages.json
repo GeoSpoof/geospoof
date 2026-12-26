@@ -709,15 +709,43 @@
   },
   "advanced_earlyTz": {
     "message": "Instant timezone protection",
-    "description": "Label for the Firefox-only toggle that grants the userScripts permission to spoof synchronous timezone surfaces from the very first script on a page."
+    "description": "Label for the Firefox-only toggle (on by default) that turns off the packaged early files spoofing the timezone, Reported Language and WebRTC flag from the very first script on a page."
   },
   "earlyTz_infoAriaLabel": {
     "message": "More info about Instant timezone protection",
     "description": "Accessible label on the Instant timezone protection info icon."
   },
   "earlyTz_tooltip": {
-    "message": "Runs protection at the very start of page loads, so sites have less time to read your real timezone. Asks for Firefox's “userScripts” permission.",
+    "message": "Applies your timezone at the very start of page loads, so sites have less chance to read your real one.",
     "description": "Shown when the ⓘ next to Instant timezone protection (Firefox only) is opened. Must stay within docs/API.md: it shortens the window before protection runs, it doesn't promise to close it on every load."
+  },
+  "earlyTz_memoryNote": {
+    "message": "Your site lists are large ($COUNT$ domains), so this uses about $MB$ MB more memory for each open site.",
+    "description": "Shown under Instant timezone protection (Firefox only) when the user's site groups or lists are large. $COUNT$ is the number of domains, $MB$ the estimated extra memory per open site in megabytes.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "100,000"
+      },
+      "mb": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
+  },
+  "earlyTz_groupsTooLarge": {
+    "message": "Your site lists are too large for this ($COUNT$ domains, and up to $LIMIT$ fit), so some or all sites get your timezone a moment after they start loading.",
+    "description": "Shown under Instant timezone protection (Firefox only) when the user's site groups or lists need more match patterns than the extension registers. $COUNT$ is the number of domains they need, $LIMIT$ the most it registers. Must not promise protection on those sites: they get the values a moment later.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25,051"
+      },
+      "limit": {
+        "content": "$2",
+        "example": "10,000"
+      }
+    }
   },
   "advanced_debuggerMode": {
     "message": "Engine-level Spoofing",

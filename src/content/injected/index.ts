@@ -133,17 +133,7 @@ if (active) installErrorReportSanitizer();
 //    import time, before any overrides replace them.
 import "./state";
 
-// 3b. Early bootstrap seed (Firefox). If the background registered a
-//     document_start MAIN-world userScript that stashed the last-saved
-//     settings in a global, consume it now — synchronously, before any
-//     overrides install — so the spoof is live from the first instruction
-//     and beats page scripts that snapshot Date/Intl in <head>. No-op on
-//     Chrome/Safari (no such global) and harmless if it runs before the
-//     bootstrap (the override hot paths re-attempt the seed lazily).
-import { seedFromBootstrap } from "./bootstrap";
-if (active) seedFromBootstrap();
-
-// 3c. Static early seeds (Firefox, Chromium). The background registers
+// 3b. Static early seeds (Firefox, Chromium). The background registers
 //     document_start MAIN-world content scripts, one file per value, that run
 //     right after this script and dispatch the zone, Reported Language and
 //     WebRTC flag on a per-build event. The listener applies them

@@ -190,9 +190,8 @@ AMO field sources:
 Differences vs. the Chrome detailed description:
 
 - Real Markdown formatting (bold headers, numbered/bulleted lists, inline links).
-- Feature 6 is Firefox's worker-level timezone protection + optional Instant
-  timezone protection (`userScripts`), not Chrome's debugger-based Engine-level
-  Spoofing.
+- Feature 6 is Firefox's worker-level timezone protection + Instant timezone
+  protection (on by default), not Chrome's debugger-based Engine-level Spoofing.
 - WebRTC is emphasized (matches the Firefox `extensionDescription`).
 - Same keyword discipline: geolocation = 5, location changer = 3, GPS = 3.
 
@@ -215,7 +214,7 @@ Pick a city, type exact coordinates, or let GeoSpoof match your VPN automaticall
 3. **Auto background sync** — switch VPN servers and your location follows automatically.
 4. **Timezone too** — clock and date match your location, so the two don't contradict each other.
 5. **Block WebRTC leaks** — keep your real IP hidden, even behind a VPN.
-6. **Worker-level timezone protection** — covers workers and page start-up, with optional Instant timezone protection from the page's first script.
+6. **Worker-level timezone protection** — covers workers and page start-up, with Instant timezone protection from the page's first script.
 7. **Anti-fingerprinting** — every signal stays consistent and holds up to the checks real fingerprinting scripts run.
 8. **Per-site locations** — give a site its own location while every other site keeps your main location.
 9. **Filters** — choose All sites, an Allowlist or a Denylist to decide where GeoSpoof works.

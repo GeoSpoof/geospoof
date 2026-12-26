@@ -1,35 +1,33 @@
 /**
- * Early-bootstrap registration (Firefox and Chromium).
- *
- * Two channels share one plan (`planBootstrapScripts`), one queue and one
- * write window:
- *   - Static seeds (Firefox and Chromium, always on): MAIN-world content
- *     scripts registered with `scripting.registerContentScripts` whose files
- *     carry the time zone, Reported Language and WebRTC flag, one value per
- *     file (`shared/seed/catalog.ts`, `planSeedRegistrations` below). They
- *     reach opaque frames through `matchOriginAsFallback` (issue #295).
- *   - The `userScripts` bootstrap (Firefox, opt-in "Instant timezone
- *     protection"), described below, which inlines a full payload with the
- *     location and can carry a site-group gate.
+ * Early-seed registration (Firefox and Chromium): "Instant timezone
+ * protection".
  *
  * The injected content script runs at document_start but receives the spoofing
- * settings asynchronously, which leaves a brief window where the *synchronous*
- * timezone surfaces (`Intl.DateTimeFormat().resolvedOptions().timeZone`,
- * `Date.prototype.getTimezoneOffset`, etc.) answer with the user's real zone if
- * a page reads them in its very first `<script>`. See
- * `content/injected/bootstrap.ts` for the page-side half.
+ * settings asynchronously, which leaves a window where the *synchronous*
+ * surfaces (`Intl.DateTimeFormat().resolvedOptions().timeZone`,
+ * `Date.prototype.getTimezoneOffset`, `navigator.language`) answer with the
+ * user's real values if a page reads them in its very first `<script>`, and in
+ * every script of a `data:` or sandboxed frame (issue #295).
  *
- * To close that gap we register MAIN-world `userScripts` scripts that run at
- * document_start — before any page script — with the last-saved settings
- * inlined as code, stashing them in a global the injected script consumes
- * synchronously. `userScripts.register` only accepts file paths in Chrome's
- * `scripting` API, but Firefox's MV3 `userScripts` API accepts inline `code`,
- * which is what makes this possible on Firefox specifically.
+ * To close it the background registers packaged MAIN-world files
+ * (`shared/seed/catalog.ts`) with `scripting.registerContentScripts`. They run
+ * at document_start, right after the manifest's `injected.js` and before any
+ * page script, and hand the saved values to it over the document's private
+ * channel (`content/injected/seed.ts`). Which files are registered for which
+ * pages is what carries the settings; there is no generated code, so it needs
+ * no permission beyond `scripting` and `<all_urls>`, which the extension
+ * already holds. It is on unless the user turns it off (`earlyProtection`,
+ * Firefox's popup toggle). They reach opaque frames through
+ * `matchOriginAsFallback`.
+ *
+ * Why not `userScripts` (the previous Firefox opt-in, which inlined the
+ * settings as code): Mozilla's add-on policy allows that API only for user
+ * script managers, and Chrome needs a manual per-extension switch for it.
  *
  * Per-site plan. The async path decides per tab, from the top-level URL, whether
  * GeoSpoof is on (Filters) and which location applies (site locations). The
- * bootstrap has to agree with it, but it can only use Firefox match patterns,
- * which can't express ports, paths, "subdomains but not the apex", or
+ * seeds have to agree with it, but they can only use match patterns, which
+ * can't express ports, paths, "subdomains but not the apex", or
  * most-specific-wins. `planBootstrapScripts` therefore emits one main script
  * (the main location) plus one script per site location, under one invariant:
  *
@@ -41,40 +39,32 @@
  * under-approximate the URLs a script's settings are right for, and
  * `excludeMatches` always over-approximate the URLs they're wrong for. In
  * particular:
- *   - Scripts run in the top frame only whenever any site location exists or
- *     Filters aren't "all": `allFrames` matches each frame's OWN URL, but the
- *     async path decides from the top-level URL.
+ *   - Seeds apply in the top frame only (plus opaque frames the page made)
+ *     whenever any site location exists or Filters aren't "all": a
+ *     registration matches each frame's OWN URL, but the async path decides
+ *     from the top-level URL (scope `top`, `content/injected/frame-context.ts`).
  *   - Patterns with a port, or (allowlist) a path, get no seed: match patterns
  *     ignore ports and paths. Their hosts are excluded from broader scripts.
  *   - A denylist entry excludes its whole host on every scheme and port; a
  *     denylist that matches every host (`*`) means no scripts at all.
  *   - `file:` and other non-http(s) pages are never seeded.
  *   - Exact entries (`=host`) get exact-host match patterns.
- *   - Site group and link tokens can't be match patterns. A script that must
- *     honor them inlines the groups' `"\n"`-framed strings into a small host
- *     gate in front of the seed (`buildBootstrapCode`), which runs the same
- *     test as `hostInGroupStrings`. Per-site-location scripts never get group
- *     data: they seed typed patterns only, which beat any group, and in
- *     denylist mode they leave out any typed pattern whose hosts a denied group
- *     touches (`groupsTouchHost`).
+ *   - Site groups and links (Firefox) become one match pattern per entry: a
+ *     domain entry matches the host and its subdomains, a full entry the host
+ *     alone, which is `hostInGroupStrings`. Allowed groups go in a script's
+ *     `matches`; denied groups and the site locations' groups go in
+ *     `excludeMatches`. An entry that can't be written as a pattern drops the
+ *     script that had to exclude it, and is left out of one that had to match
+ *     it. A plan registers at most MAX_GROUP_PATTERNS of them (see there for
+ *     the memory each costs); a script that would pass the cap is dropped.
+ *     Per-site-location scripts never get group data: they seed typed patterns
+ *     only, which beat any group, and in denylist mode they leave out any typed
+ *     pattern whose hosts a denied group touches (`groupsTouchHost`).
+ *   - Chromium registers no site group patterns (their memory cost there is
+ *     unmeasured), so a script that would need them is dropped, as before.
  *
- * Why Firefox-only:
- *   - Firefox: `userScripts` is an *optional-only* permission. The user grants
- *     it at runtime via the popup's "Instant timezone protection" toggle
- *     (`permissions.request`). Once granted, `browser.userScripts` appears and
- *     this registration takes effect on the next navigation.
- *   - Chrome: `chrome.userScripts` exists but, since Chrome 138, requires the
- *     user to manually flip a per-extension "Allow User Scripts" toggle in
- *     chrome://extensions that cannot be granted programmatically — a
- *     non-starter for a normal install.
- *   - Safari: no dependable inline early-injection primitive.
- * On engines/installs without the granted API the global is simply never set
- * and the page-side seed is a no-op, leaving the pre-existing (tiny) cold-start
- * window documented as a known limitation.
- *
- * Everything here is best-effort and fully guarded: if the `userScripts` API is
- * unavailable or a call throws, we log and no-op, preserving current behavior
- * (no regression).
+ * Everything here is best-effort and fully guarded: if a call throws, we log
+ * and register nothing, which leaves the async path.
  */
 
 import type { Settings, SiteLocation } from "@/shared/types/settings";
@@ -98,7 +88,6 @@ import {
   seedScopePath,
   seedZonePath,
 } from "@/shared/seed/catalog";
-import { buildBootstrapPayload } from "./page-payload";
 import { RESTRICTED_DOMAINS } from "./restricted-url";
 import {
   currentSiteGroupData,
@@ -108,19 +97,15 @@ import {
   siteGroupCacheLoaded,
 } from "./site-groups-store";
 
-/* eslint-disable no-var */
-declare var process: { env: Record<string, string | undefined> };
-/* eslint-enable no-var */
-
 const logger = createLogger("BG");
 
-/** Stable id for the main-location bootstrap user script. */
+/** Stable id for the main-location script. */
 const SCRIPT_ID = "gs-tz-bootstrap";
 
-/** Id of the allowlist's site-group script (main location, gated on the allowed groups). */
+/** Id of the allowlist's site-group script (main location, on the allowed groups' hosts). */
 const GROUPS_SCRIPT_ID = "gs-tz-bootstrap-groups";
 
-/** Id prefix for the per-site-location bootstrap scripts. */
+/** Id prefix for the per-site-location scripts. */
 const SITE_SCRIPT_ID_PREFIX = "gs-tz-bootstrap-site-";
 
 /** The match pattern for every http(s) page; excluding it excludes everything. */
@@ -130,88 +115,52 @@ const ALL_HOSTS = "*://*/*";
 const HTTP_HOSTS = ["http://*/*", "https://*/*"];
 
 /**
- * Global name the bootstrap code writes to. MUST match `BOOT_KEY` in
- * `content/injected/bootstrap.ts` (same derivation from the EVENT_NAME secret).
+ * The most site group match patterns one plan registers (Firefox).
+ *
+ * Firefox keeps every registered match pattern in every page process. Measured
+ * on Firefox 162: about 0.5 KB per pattern per process (16 MB at 30,000, 118 MB
+ * at 250,000, 232 MB at 500,000). Protection wins over memory (Anthony,
+ * 2026-12-26): the popup says what large lists cost and the toggle turns it
+ * off. Nothing above this size has been tested, so a script that would pass it
+ * is dropped (absent, never wrong) and the popup says so.
  */
-const BOOT_KEY: string = (process.env.EVENT_NAME || "__x_evt") + "_b";
+export const MAX_GROUP_PATTERNS = 500_000;
 
-/**
- * Minimal structural type for the slice of the `userScripts` API we use.
- * `webextension-polyfill` doesn't type the MV3 userScripts namespace yet.
- */
-interface UserScriptsApi {
-  register: (scripts: Array<Record<string, unknown>>) => Promise<void>;
-  unregister: (filter?: { ids?: string[] }) => Promise<void>;
-  getScripts?: (filter?: { ids?: string[] }) => Promise<Array<{ id: string }>>;
+/** A hostname a match pattern can name. */
+const PATTERN_HOST = /^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/;
+
+/** A bracketed IPv6 literal, which only an exact pattern can name. */
+const PATTERN_IPV6 = /^\[[0-9a-f:.]+\]$/;
+
+/** A group's match patterns, and whether every entry could be written as one. */
+interface GroupPatterns {
+  patterns: string[];
+  complete: boolean;
 }
 
-function getUserScriptsApi(): UserScriptsApi | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const api = (browser as any).userScripts as UserScriptsApi | undefined;
-    if (api && typeof api.register === "function" && typeof api.unregister === "function") {
-      return api;
-    }
-  } catch {
-    /* namespace not present */
+const NO_PATTERNS: GroupPatterns = { patterns: [], complete: true };
+
+/** Match patterns for exactly the hosts `hostInGroupStrings` accepts. */
+function groupPatterns(g: SiteGroupStrings | null): GroupPatterns {
+  if (g === null) return NO_PATTERNS;
+  const patterns: string[] = [];
+  let complete = true;
+  for (const domain of g.d.split("\n")) {
+    if (domain === "") continue;
+    if (PATTERN_HOST.test(domain)) patterns.push(`*://*.${domain}/*`);
+    else complete = false;
   }
-  return null;
-}
-
-/**
- * The site group checks a script runs on the page's hostname before it seeds.
- * Each field is the union of some groups' `"\n"`-framed strings.
- */
-export interface BootstrapGate {
-  /** Seed only when the host is in these groups (the allowlist's groups). */
-  allow?: SiteGroupStrings;
-  /** Don't seed when the host is in these groups (the denylist's groups). */
-  deny?: SiteGroupStrings;
-  /** Don't seed when the host is in these groups (the site locations' groups). */
-  skip?: SiteGroupStrings;
-}
-
-/**
- * The gate's prelude: `h` is the page's hostname and `m(d, f)` is
- * `hostInGroupStrings(d, f, h)`, written for a page script. It runs at
- * document_start in the MAIN world, before any page script can patch
- * `location` or `String.prototype`. An empty hostname seeds nothing.
- */
-const GATE_PRELUDE =
-  '(function(){var h=location.hostname;function m(d,f){if(f.indexOf("\\n"+h+"\\n")>=0)return true;' +
-  'var s=h;while(s.length>0){if(d.indexOf("\\n"+s+"\\n")>=0)return true;var i=s.indexOf(".");' +
-  "if(i<0)return false;s=s.slice(i+1);}return false;}if(!h)return;";
-
-/** The gate's call of `m` for one pair of framed strings. */
-function gateCall(g: SiteGroupStrings): string {
-  return `m(${JSON.stringify(g.d)},${JSON.stringify(g.f)})`;
-}
-
-/**
- * Build the inline bootstrap code that stashes settings in the page global.
- * With no gate the code is the bare seed. With a gate, the seed runs inside a
- * function that returns first when the host is in `skip` or `deny`, or isn't
- * in `allow`.
- */
-export function buildBootstrapCode(payload: unknown, gate: BootstrapGate | null = null): string {
-  // Non-enumerable so it doesn't show up in a casual `Object.keys(window)`
-  // sweep; the injected script deletes it on first read regardless.
-  const json = JSON.stringify(payload);
-  const key = JSON.stringify(BOOT_KEY);
-  const seed =
-    `try{Object.defineProperty(globalThis,${key},` +
-    `{value:${json},configurable:true,enumerable:false,writable:true});}catch(e){}`;
-  if (gate === null) return seed;
-  let checks = "";
-  if (gate.skip) checks += `if(${gateCall(gate.skip)})return;`;
-  if (gate.deny) checks += `if(${gateCall(gate.deny)})return;`;
-  if (gate.allow) checks += `if(!${gateCall(gate.allow)})return;`;
-  return `${GATE_PRELUDE}${checks}${seed}})();`;
+  for (const host of g.f.split("\n")) {
+    if (host === "") continue;
+    if (PATTERN_HOST.test(host) || PATTERN_IPV6.test(host)) patterns.push(`*://${host}/*`);
+    else complete = false;
+  }
+  return { patterns, complete };
 }
 
 // ─────────────────────────────── Planner ───────────────────────────────
 
-/** One planned registration: where it runs, and the settings its payload is built from. */
+/** One planned registration: where it runs, and the settings its files are chosen from. */
 export interface BootstrapPlanItem {
   id: string;
   matches: string[];
@@ -219,11 +168,8 @@ export interface BootstrapPlanItem {
   allFrames: boolean;
   /** The effective settings for this script's pages (main, or overlaid by a site location). */
   settings: Settings;
-  /**
-   * The site group checks the script's code runs before seeding. Absent when
-   * there are none, so a plan for settings without site groups is unchanged.
-   */
-  gate?: BootstrapGate;
+  /** How many of its patterns came from site groups. Absent when none did. */
+  groupPatterns?: number;
 }
 
 /**
@@ -409,55 +355,40 @@ function groupsTouchHost(g: SiteGroupStrings, p: string): boolean {
   }
 }
 
-/** A gate from its checks, or null when it has none. */
-function makeGate(checks: {
-  allow?: SiteGroupStrings | null;
-  deny?: SiteGroupStrings | null;
-  skip?: SiteGroupStrings | null;
-}): BootstrapGate | null {
-  const gate: BootstrapGate = {};
-  if (checks.allow) gate.allow = checks.allow;
-  if (checks.deny) gate.deny = checks.deny;
-  if (checks.skip) gate.skip = checks.skip;
-  return Object.keys(gate).length > 0 ? gate : null;
-}
-
-/** `item` with `gate` attached when there is one. */
-function withGate(item: BootstrapPlanItem, gate: BootstrapGate | null): BootstrapPlanItem {
-  return gate === null ? item : { ...item, gate };
-}
-
 function dedupeSorted(list: readonly string[]): string[] {
   return [...new Set(list)].sort();
 }
 
 /**
- * Plan the Firefox bootstrap registrations for `settings`: the main script
- * first, then the allowlist's site-group script, then one per site location
- * (sorted by id). `groups` is the site group data by token (the background
- * passes `currentSiteGroupData()`); a token without data matches nothing, as
- * on the async path. Pure. See the module doc for the invariant every item
- * satisfies.
+ * Plan the seed registrations for `settings`: the main script first, then the
+ * allowlist's site-group script, then one per site location (sorted by id).
+ * `groups` is the site group data by token (the background passes
+ * `currentSiteGroupData()`); a token without data matches nothing, as on the
+ * async path. `groupPatternLimit` caps the site group patterns of the whole
+ * plan: MAX_GROUP_PATTERNS on Firefox, 0 on Chromium, where a script that
+ * would need any is dropped. Pure. See the module doc for the invariant every
+ * item satisfies.
  */
 export function planBootstrapScripts(
   settings: Settings,
-  groups: Readonly<Record<string, SiteGroupStrings>> = {}
+  groups: Readonly<Record<string, SiteGroupStrings>> = {},
+  groupPatternLimit: number = __FIREFOX__ ? MAX_GROUP_PATTERNS : 0
 ): BootstrapPlanItem[] {
-  if (!settings.enabled) return [];
+  if (!settings.enabled || settings.earlyProtection === false) return [];
 
   const entries: SiteLocation[] = [
     ...computeEffectiveSiteLocations(settings.siteLocations, settings.proFeaturesBlocked),
   ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const mode = settings.scopeMode;
-  // userScripts match each frame's own URL, but the async path follows the
+  // Content scripts match each frame's own URL, but the async path follows the
   // top-level page, so subframes are only safe when every page gets one value.
   const allFrames = mode === "all" && entries.length === 0;
 
   // The async path says `enabled: false` on restricted hosts.
   const restricted = RESTRICTED_DOMAINS.map((d) => `*://*.${d}/*`);
 
-  // Site group and link tokens match by hostname, so they never become match
-  // patterns; the gates check them in the page instead.
+  // Site group and link tokens match by hostname; `groupPatterns` turns their
+  // data into match patterns.
   const allow =
     mode === "allowlist"
       ? unionGroupStrings(groups, settings.allowlist.filter(isSiteGroupToken))
@@ -485,6 +416,12 @@ export function planBootstrapScripts(
   }
 
   const plan: BootstrapPlanItem[] = [];
+  const denied = groupPatterns(deny);
+  const skipped = groupPatterns(skip);
+  // Group lists are large and already free of duplicates, so they're appended
+  // as they are rather than sorted with the rest.
+  const withGroups = (item: BootstrapPlanItem, count: number): BootstrapPlanItem =>
+    count === 0 ? item : { ...item, groupPatterns: count };
 
   // Main script: the main location, wherever no site location could apply.
   if (settings.timezone) {
@@ -500,34 +437,35 @@ export function planBootstrapScripts(
       matches = [...HTTP_HOSTS];
     }
     excludes.push(...siteExcludes);
-    if (matches.length > 0) {
+    // Missing even one excluded host would give that page the wrong value.
+    if (matches.length > 0 && denied.complete && skipped.complete) {
       plan.push(
-        withGate(
+        withGroups(
           {
             id: SCRIPT_ID,
             matches: dedupeSorted(matches),
-            excludeMatches: dedupeSorted(excludes),
+            excludeMatches: dedupeSorted(excludes).concat(denied.patterns, skipped.patterns),
             allFrames,
             settings,
           },
-          makeGate({ deny, skip })
+          denied.patterns.length + skipped.patterns.length
         )
       );
     }
 
-    // Allowlist groups: every http(s) page, seeded in the page only when its
-    // host is in an allowed group and in no site location's group.
-    if (allow !== null) {
+    // Allowlist groups: the allowed groups' hosts, minus every site location's.
+    const allowed = groupPatterns(allow);
+    if (allowed.patterns.length > 0 && skipped.complete) {
       plan.push(
-        withGate(
+        withGroups(
           {
             id: GROUPS_SCRIPT_ID,
-            matches: [...HTTP_HOSTS],
-            excludeMatches: dedupeSorted([...restricted, ...siteExcludes]),
+            matches: allowed.patterns,
+            excludeMatches: dedupeSorted([...restricted, ...siteExcludes]).concat(skipped.patterns),
             allFrames: false,
             settings,
           },
-          makeGate({ allow, skip })
+          allowed.patterns.length + skipped.patterns.length
         )
       );
     }
@@ -581,14 +519,41 @@ export function planBootstrapScripts(
     });
   });
 
-  return plan;
+  let total = 0;
+  return plan.filter((item) => {
+    const count = item.groupPatterns ?? 0;
+    if (total + count > groupPatternLimit) return false;
+    total += count;
+    return true;
+  });
+}
+
+/**
+ * The site group patterns early protection needs for `settings`, whether or
+ * not it's on, and the cap a plan registers. The popup tells the user when the
+ * lists are over the cap, so the pages they decide don't silently lose the
+ * early values. Firefox only; 0 needed elsewhere.
+ */
+export async function earlyGroupPatternCount(
+  settings: Settings
+): Promise<{ groupPatterns: number; limit: number }> {
+  if (!__FIREFOX__) return { groupPatterns: 0, limit: 0 };
+  if (!siteGroupCacheLoaded() && referencedSiteGroupTokens(settings).length > 0) {
+    await loadSiteGroupCache();
+  }
+  const groupPatterns = planBootstrapScripts(
+    { ...settings, enabled: true, earlyProtection: true },
+    currentSiteGroupData(),
+    Number.POSITIVE_INFINITY
+  ).reduce((total, item) => total + (item.groupPatterns ?? 0), 0);
+  return { groupPatterns, limit: MAX_GROUP_PATTERNS };
 }
 
 // ─────────────────────────────── Registration ───────────────────────────────
 
 /**
  * How long a write (settings, or site group data that changes a referenced
- * token) waits for the old early scripts to be removed.
+ * token) waits for the old seeds to be removed.
  */
 export const BOOTSTRAP_INVALIDATION_TIMEOUT_MS = 1000;
 
@@ -632,20 +597,21 @@ if (!__SAFARI__) {
   onSiteGroupCacheLoaded(() => {
     if (!waitingForSiteGroups || latestSettings === null) return;
     waitingForSiteGroups = false;
-    logger.debug("[bootstrap] site group data loaded; registering the scripts skipped earlier");
+    logger.debug("[bootstrap] site group data loaded; registering the seeds skipped earlier");
     void updateBootstrapRegistration(latestSettings);
   });
 }
 
 /**
- * The bootstrap side of one write, of settings or of site group data; see
+ * The seed side of one write, of settings or of site group data; see
  * {@link openBootstrapWriteWindow}.
  */
 export interface BootstrapWriteWindow {
   /**
-   * Settles once the scripts registered before this write are gone, or after
-   * the timeout. Null when there's nothing to wait for (no userScripts, or an
-   * earlier wait is still stuck). Never rejects.
+   * Settles once the seeds registered before this write are gone (or found
+   * safe to keep, see `next`), or after the timeout. Null when there's
+   * nothing to wait for (no `scripting`, or an earlier wait is still stuck).
+   * Never rejects.
    */
   readonly removed: Promise<void> | null;
   /**
@@ -659,41 +625,50 @@ export interface BootstrapWriteWindow {
 }
 
 /**
- * Open a write window. Firefox and Chromium; call once per write that changes what the
- * early scripts seed, before the storage write: every `saveSettings`, and every
- * site group data write that changes what a referenced token matches
+ * Open a write window. Firefox and Chromium; call once per write that changes
+ * what the seeds carry, before the storage write: every `saveSettings`, and
+ * every site group data write that changes what a referenced token matches
  * (`writeSiteGroupDataReplacingBootstrap` in `site-groups.ts`). A settings
  * window and a site group window can be open at the same time.
  *
  * Until the window closes, no registration built from older settings or data
- * is installed, and the window queues an unfiltered `unregister` so the
- * scripts built from them are gone before the write. A page that loads in
- * between gets no seed rather than an old one. The loader for `failed` is
- * passed in, so this module never imports `./settings`: the bootstrap queue
- * must never wait on the settings-write queue.
+ * is installed, and the window queues the removal of the registered seeds so
+ * a page that loads in between gets no seed rather than one for pages its
+ * settings no longer cover.
+ *
+ * Except when `next`, the settings about to be written, keeps every
+ * registration's id, matches, frames and scope and changes only the files it
+ * names (a new zone, Reported Language or WebRTC flag): then the seeds stay
+ * registered through the write, and the registration after it swaps the files
+ * in place (`updateContentScripts`). A page that loads in between gets the
+ * previous values, which every open page also shows until its push arrives.
+ * Removing them instead meant an opaque frame made in that moment read the
+ * real zone (issue #295 verification, P5). A write that changes nothing the
+ * seeds carry leaves them alone.
+ *
+ * The loader for `failed` is passed in, so this module never imports
+ * `./settings`: the bootstrap queue must never wait on the settings-write
+ * queue.
  */
-export function openBootstrapWriteWindow(): BootstrapWriteWindow {
+export function openBootstrapWriteWindow(next?: Settings): BootstrapWriteWindow {
   // From here no queued or building older registerNow registers. Counted
-  // whether or not userScripts exists, so a permission grant during the write
-  // can't register the pre-write settings early.
+  // whether or not `scripting` exists.
   openWrites += 1;
   generation += 1;
 
   let removed: Promise<void> | null = null;
-  const api = __FIREFOX__ ? getUserScriptsApi() : null;
   const seeds = getSeedApi();
-  if (api || seeds) {
+  if (seeds) {
     // Queued, so it runs after any in-flight register has settled. Never rejects.
     const job = queue.then(async () => {
       try {
-        // Unfiltered, as in registerNow.
-        if (api) await api.unregister();
-        if (seeds) await removeSeeds(seeds);
+        if (next && (await seedsKeepTheirShape(seeds, next))) {
+          logger.debug("[bootstrap] the write changes only seed files; swapping them after it");
+          return;
+        }
+        await removeSeeds(seeds);
       } catch (error) {
-        logger.warn(
-          "[bootstrap] couldn't remove the early scripts before a write (continuing):",
-          error
-        );
+        logger.warn("[bootstrap] couldn't remove the seeds before a write (continuing):", error);
       }
     });
     queue = job;
@@ -722,7 +697,7 @@ export function openBootstrapWriteWindow(): BootstrapWriteWindow {
     async failed(load: () => Promise<Settings>): Promise<void> {
       if (closed) return;
       try {
-        if (!(__FIREFOX__ && getUserScriptsApi()) && !getSeedApi()) return;
+        if (!getSeedApi()) return;
         const s = await load();
         logger.debug("[bootstrap] write failed; re-registering what's still stored");
         stored(s); // closes, then registers
@@ -736,14 +711,14 @@ export function openBootstrapWriteWindow(): BootstrapWriteWindow {
 /**
  * Resolve when `job` settles or after BOOTSTRAP_INVALIDATION_TIMEOUT_MS,
  * whichever comes first. On timeout, later windows skip their wait until `job`
- * settles, so a hung userScripts delays at most one save by the timeout.
+ * settles, so a hung `scripting` call delays at most one save by the timeout.
  */
 function boundedWait(job: Promise<void>): Promise<void> {
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
       removalStalled = true;
       logger.warn(
-        `[bootstrap] userScripts didn't answer within ${BOOTSTRAP_INVALIDATION_TIMEOUT_MS} ms; writing without waiting`
+        `[bootstrap] scripting didn't answer within ${BOOTSTRAP_INVALIDATION_TIMEOUT_MS} ms; writing without waiting`
       );
       void job.finally(() => {
         removalStalled = false;
@@ -758,23 +733,23 @@ function boundedWait(job: Promise<void>): Promise<void> {
 }
 
 /**
- * Register (or refresh) the document_start bootstrap user scripts to reflect
- * the current settings, or remove them when there's nothing to seed.
+ * Register (or refresh) the document_start seeds to reflect the current
+ * settings, or remove them when there's nothing to seed.
  *
- * Firefox and Chromium, best-effort; safe to call on any settings change and on
- * startup. Idempotent. Calls run one after another in call order, and the last
- * call wins: without that, two overlapping calls could unregister twice, then
- * register A, then fail to register B on the duplicate ids and leave A's stale
- * code in place. A call whose settings are older (by settings revision) than a
- * call already made is skipped without cancelling anything, so a caller that
- * loaded settings before a write can't replace the write's registration with
- * the older settings. While a write window is open, nothing registers. A
+ * Firefox and Chromium, best-effort; safe to call on any settings change and
+ * on startup. Idempotent. Calls run one after another in call order, and the
+ * last call wins: without that, two overlapping calls could unregister twice,
+ * then register A, then fail to register B on the duplicate ids and leave A's
+ * stale files in place. A call whose settings are older (by settings revision)
+ * than a call already made is skipped without cancelling anything, so a caller
+ * that loaded settings before a write can't replace the write's registration
+ * with the older settings. While a write window is open, nothing registers. A
  * call overtaken by a newer call or a write stops before registering, or
- * removes what it registered, so scripts for settings that are no longer
- * stored don't stay installed.
+ * removes what it registered, so seeds for settings that are no longer stored
+ * don't stay installed.
  */
 export function updateBootstrapRegistration(settings: Settings): Promise<void> {
-  // Compiled out entirely on Safari builds: no seeds, no userScripts.
+  // Compiled out entirely on Safari builds: no seeds.
   if (__SAFARI__) return Promise.resolve();
 
   const r = readRevision(settings.revision);
@@ -795,95 +770,14 @@ export function updateBootstrapRegistration(settings: Settings): Promise<void> {
 
 async function registerNow(settings: Settings, gen: number): Promise<void> {
   const seeds = getSeedApi();
-  const api = __FIREFOX__ ? getUserScriptsApi() : null;
-  if (!api && !seeds) {
-    logger.debug("[bootstrap] no scripting or userScripts API; skipping registration");
+  if (!seeds) {
+    logger.debug("[bootstrap] no scripting API; skipping registration");
     return;
   }
-  if (!api) {
-    // userScripts permission not yet granted (it's an optional-only permission
-    // the user opts into via the popup), or not Firefox: only the static seeds.
-    logger.debug("[bootstrap] browser.userScripts unavailable; registering the static seeds only");
-  }
-
-  // The static seeds first: they need no payloads, so they're in place soonest.
-  if (seeds) {
-    const ready = await siteGroupsReadyFor(settings, gen);
-    if (ready === "stale") return;
-    if (ready === "ok") await syncSeeds(seeds, settings, gen);
-    else await removeSeeds(seeds).catch(() => undefined);
-  }
-  if (!api) return;
-
-  try {
-    // Remove the live scripts before building their replacements. They were
-    // built from older settings, so a page loading while the new payloads are
-    // built must get no seed rather than a stale one, and a failed build
-    // leaves no bootstrap at all (absent, never wrong). Re-registering from
-    // scratch is the portable path: userScripts has no in-place "replace code"
-    // guarantee across engines.
-    // Unfiltered on purpose: only this module registers user scripts, the ids
-    // vary with the plan, and an id filter naming an unregistered id may
-    // reject the whole call and leave stale scripts behind.
-    await api.unregister();
-    if (gen !== generation) return; // a newer call registers its own settings
-
-    const ready = await siteGroupsReadyFor(settings, gen);
-    if (ready !== "ok") return;
-
-    // Timed for the real-browser checks: build plus register.
-    const started = Date.now();
-    // The cached site group data, loaded for these settings above or by
-    // loadSettings(). A data change re-registers through a write window.
-    const plan = planBootstrapScripts(settings, currentSiteGroupData());
-
-    // Payloads come from the shared page-payload module, so the inlined point
-    // and locale match what the async path delivers moments later.
-    const registrations: Array<Record<string, unknown>> = [];
-    for (const item of plan) {
-      const payload = await buildBootstrapPayload(item.settings);
-      // Overtaken while building: stop early, which shortens a write's wait.
-      if (gen !== generation) return;
-      const registration: Record<string, unknown> = {
-        id: item.id,
-        matches: item.matches,
-        allFrames: item.allFrames,
-        runAt: "document_start",
-        world: "MAIN",
-        js: [{ code: buildBootstrapCode(payload, item.gate ?? null) }],
-      };
-      if (item.excludeMatches.length > 0) {
-        registration.excludeMatches = item.excludeMatches;
-      }
-      registrations.push(registration);
-    }
-
-    // Settings changed again, or a write window opened, while the payloads
-    // were built. The window registers what's stored when it closes.
-    if (gen !== generation || openWrites > 0) return;
-
-    if (registrations.length === 0) {
-      logger.debug("[bootstrap] nothing to seed — removed bootstrap scripts");
-      return;
-    }
-    // One batch, main script first.
-    await api.register(registrations);
-    if (gen !== generation || openWrites > 0) {
-      // Overtaken while registering. The window's removal job is queued behind
-      // this one anyway; removing here keeps the overtaken batch from staying
-      // live until the next job starts.
-      await api.unregister();
-      logger.debug("[bootstrap] overtaken while registering; removed its scripts");
-      return;
-    }
-    logger.debug(
-      `[bootstrap] registered ${plan.map((item) => item.id).join(", ")} in ${Date.now() - started} ms`
-    );
-  } catch (error) {
-    // Never let bootstrap registration break settings flow — the async
-    // CustomEvent path still delivers settings, just slightly later.
-    logger.warn("[bootstrap] registration failed (continuing without it):", error);
-  }
+  const ready = await siteGroupsReadyFor(settings, gen);
+  if (ready === "stale") return;
+  if (ready === "ok") await syncSeeds(seeds, settings, gen);
+  else await removeSeeds(seeds).catch(() => undefined);
 }
 
 /**
@@ -903,10 +797,7 @@ async function siteGroupsReadyFor(
       await loadSiteGroupCache();
     } catch (error) {
       waitingForSiteGroups = true;
-      logger.warn(
-        "[bootstrap] couldn't read site group data; no early scripts until it loads:",
-        error
-      );
+      logger.warn("[bootstrap] couldn't read site group data; no seeds until it loads:", error);
       return "unavailable";
     }
     if (gen !== generation) return "stale";
@@ -917,11 +808,11 @@ async function siteGroupsReadyFor(
 
 // ─────────────────────────────── Static seeds ───────────────────────────────
 //
-// Firefox and Chromium (issue #295). The same plan, registered through
-// `scripting.registerContentScripts` as files from `shared/seed/catalog.ts`
-// instead of inline code, so it needs no optional permission and reaches
-// opaque frames (`matchOriginAsFallback`). A file carries one value and no
-// location; the injected script applies it in `content/injected/seed.ts`.
+// Firefox and Chromium (issue #295). The plan, registered through
+// `scripting.registerContentScripts` as files from `shared/seed/catalog.ts`,
+// so it needs no optional permission and reaches opaque frames
+// (`matchOriginAsFallback`). A file carries one value and no location; the
+// injected script applies it in `content/injected/seed.ts`.
 
 /** Id prefix of every seed registration. The extension version follows it. */
 export const SEED_ID_PREFIX = "gs-seed-";
@@ -942,7 +833,6 @@ export interface SeedRegistration {
 /**
  * Map a bootstrap plan to seed registrations. Pure. Under the plan's
  * invariant (a seed may be absent but never wrong) an item gets no seed when:
- *   - it needs an inline site-group gate, which a static file can't carry;
  *   - it has no time zone, or the zone has no file;
  *   - its Reported Language resolves to a tag without a file, or one whose
  *     file lists other languages (seeding the zone without the language would
@@ -957,7 +847,6 @@ export function planSeedRegistrations(
 ): SeedRegistration[] {
   const out: SeedRegistration[] = [];
   for (const item of plan) {
-    if (item.gate) continue;
     const zone = item.settings.timezone?.identifier;
     if (!zone) continue;
     const zoneFile = seedZonePath(zone);
@@ -994,6 +883,8 @@ interface SeedScriptsApi {
   getRegisteredContentScripts: (filter?: {
     ids?: string[];
   }) => Promise<Array<Record<string, unknown>>>;
+  /** Chrome 96+, Firefox 101+. Replaces the given fields of registered scripts. */
+  updateContentScripts?: (scripts: Array<Record<string, unknown>>) => Promise<void>;
 }
 
 function getSeedApi(): SeedScriptsApi | null {
@@ -1050,6 +941,55 @@ function seedKey(s: Record<string, unknown>): string {
   ]);
 }
 
+/** A registration's key without the value files, which a swap in place may change. */
+function seedShapeKey(s: Record<string, unknown>): string {
+  const list = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return JSON.stringify([
+    s.id,
+    list(s.js)[0],
+    list(s.matches).sort(),
+    list(s.excludeMatches).sort(),
+    s.allFrames === true,
+    s.matchOriginAsFallback === true,
+    s.world,
+    s.runAt,
+  ]);
+}
+
+/**
+ * Whether `wanted` can replace `current` by swapping files in place: the same
+ * ids, each with the same matches, frames, world, timing and scope file.
+ * `current` may have been registered without `matchOriginAsFallback` (an
+ * older Chrome), so either form of `wanted` counts.
+ */
+function sameSeedShape(
+  current: ReadonlyArray<Record<string, unknown>>,
+  wanted: readonly SeedRegistration[]
+): boolean {
+  const have = JSON.stringify(current.map(seedShapeKey).sort());
+  return [true, false].some(
+    (withFallback) =>
+      have === JSON.stringify(wanted.map((r) => seedShapeKey(seedScript(r, withFallback))).sort())
+  );
+}
+
+/**
+ * Whether writing `next` keeps every registered seed's shape (see
+ * `openBootstrapWriteWindow`), so the seeds can stay registered through the
+ * write and have their files swapped after it.
+ */
+async function seedsKeepTheirShape(api: SeedScriptsApi, next: Settings): Promise<boolean> {
+  if (typeof api.updateContentScripts !== "function") return false;
+  // Planning without the group data would be wrong, not absent.
+  if (!siteGroupCacheLoaded() && referencedSiteGroupTokens(next).length > 0) return false;
+  const wanted = planSeedRegistrations(
+    planBootstrapScripts(next, currentSiteGroupData()),
+    extensionVersion()
+  );
+  return sameSeedShape(await registeredSeeds(api), wanted);
+}
+
 /** What `registerContentScripts` gets for a planned seed. */
 function seedScript(r: SeedRegistration, withFallback: boolean): Record<string, unknown> {
   const script: Record<string, unknown> = {
@@ -1088,7 +1028,10 @@ async function registerSeeds(
  * Make the registered seeds match `settings`. Leaves them alone when they
  * already do, which is the usual case when the background restarts (a
  * Chromium service worker restarts many times a day), so a restart doesn't
- * open a window with no seeds. Never rejects.
+ * open a window with no seeds. When only their files differ, swaps the files
+ * in place, so there is never a moment without seeds (see
+ * `openBootstrapWriteWindow`). Otherwise removes them and registers the new
+ * ones. Never rejects.
  */
 async function syncSeeds(api: SeedScriptsApi, settings: Settings, gen: number): Promise<void> {
   try {
@@ -1107,6 +1050,22 @@ async function syncSeeds(api: SeedScriptsApi, settings: Settings, gen: number): 
       JSON.stringify(have) === JSON.stringify(fallbackWant)
     ) {
       return;
+    }
+    if (
+      wanted.length > 0 &&
+      typeof api.updateContentScripts === "function" &&
+      sameSeedShape(current, wanted)
+    ) {
+      try {
+        await api.updateContentScripts(wanted.map((r) => ({ id: r.id, js: r.js })));
+        logger.debug(
+          `[bootstrap] swapped seed files in place: ${wanted.map((r) => r.id).join(", ")}`
+        );
+        return;
+      } catch (error) {
+        logger.debug("[bootstrap] couldn't swap the seed files in place; re-registering:", error);
+        if (gen !== generation || openWrites > 0) return;
+      }
     }
     if (current.length > 0) {
       await api.unregisterContentScripts({ ids: current.map((s) => s.id as string) });

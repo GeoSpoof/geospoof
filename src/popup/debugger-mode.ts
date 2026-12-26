@@ -12,7 +12,7 @@
  * persistent "GeoSpoof started debugging this browser" bar, so it's strictly
  * opt-in.
  *
- * Unlike the Firefox `userScripts` toggle, the `debugger` permission itself is
+ * The `debugger` permission itself is
  * declared *required* in the Chromium manifest (Chrome forbids it as an
  * optional permission, and it adds no new install warning over the existing
  * `<all_urls>`), so the toggle is just a setting — no permission request for the

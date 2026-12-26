@@ -19,14 +19,13 @@ import {
   cadenceWarns,
   deferred,
   flush,
-  installUserScriptsMock,
-  lastRegisteredPayload,
+  installScriptingMock,
   makeCadenceSettings,
   mocks,
   rolloverCreates,
   seedHeldBucket,
   until,
-  type UserScriptsMock,
+  type ScriptingMock,
 } from "../../helpers/cadence";
 
 type Background = typeof import("@/background");
@@ -39,7 +38,7 @@ const boundary = (k: number): number => nextBoundaryMs("hour", SEED, k);
 
 let bg: Background;
 let cad: CadenceModule;
-let userScripts: UserScriptsMock;
+let scripting: ScriptingMock;
 let warn: MockInstance<typeof console.warn>;
 let sent: Array<{ tabId: number; payload: UpdateSettingsPayload }>;
 
@@ -58,13 +57,13 @@ function clearCounted(): void {
     mocks.sessionGet(),
     mocks.sessionSet(),
     mocks.localSet(),
-    userScripts.register,
-    userScripts.unregister,
+    scripting.register,
+    scripting.unregister,
     warn,
   ]) {
     m.mockClear();
   }
-  userScripts.log.length = 0;
+  scripting.log.length = 0;
   sent.length = 0;
 }
 
@@ -110,7 +109,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  userScripts = installUserScriptsMock();
+  scripting = installScriptingMock();
   sent = [];
   mocks.tabsQuery().mockResolvedValue([{ id: 1, url: "https://example.com" }]);
   mocks
@@ -127,7 +126,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  userScripts.restore();
+  scripting.restore();
   vi.restoreAllMocks();
 });
 
@@ -146,8 +145,8 @@ describe("rollover handler", () => {
     expect(sent.filter((m) => m.tabId === 1).map((m) => m.payload.location)).toEqual([
       pointFor(K + 1),
     ]);
-    expect(userScripts.register).toHaveBeenCalledTimes(1);
-    expect(lastRegisteredPayload(userScripts.register).location).toEqual(pointFor(K + 1));
+    // The early files carry no location, so a rollover leaves them alone.
+    expect(scripting.register).not.toHaveBeenCalled();
     expect(rolloverCreates()).toEqual([boundary(K + 1)]);
   });
 
@@ -171,7 +170,7 @@ describe("rollover handler", () => {
     await bg.onPrecisionRolloverAlarm();
 
     expect(mocks.tabsQuery()).not.toHaveBeenCalled();
-    expect(userScripts.register).not.toHaveBeenCalled();
+    expect(scripting.register).not.toHaveBeenCalled();
     expect(mocks.alarmsCreate()).toHaveBeenCalledWith("precision-rollover", { when: boundary(K) });
   });
 
@@ -188,7 +187,7 @@ describe("rollover handler", () => {
 
     expect(await cad.getCurrentPeriod(s)).toEqual({ cadence: "hour", index: K + 1 });
     expect(mocks.tabsQuery()).not.toHaveBeenCalled();
-    expect(userScripts.register).not.toHaveBeenCalled();
+    expect(scripting.register).not.toHaveBeenCalled();
     expect(rolloverCreates()).toEqual([boundary(K + 1)]);
   });
 
@@ -217,11 +216,10 @@ describe("rollover handler", () => {
     await Promise.all([bg.onPrecisionRolloverAlarm(), bg.onPrecisionRolloverAlarm()]);
 
     expect(mocks.tabsQuery()).toHaveBeenCalledTimes(1);
-    expect(userScripts.register).toHaveBeenCalledTimes(1);
     expect(rolloverCreates().at(-1)).toBe(boundary(K + 1));
   });
 
-  test("a failed broadcast is logged, the bootstrap still registers, and it reschedules", async () => {
+  test("a failed broadcast is logged, and it still reschedules", async () => {
     seedHeldBucket("hour", SEED, K);
     await spawn({ now: boundary(K) + 1000 });
     mocks.tabsQuery().mockRejectedValueOnce(new Error("tabs unavailable"));
@@ -231,9 +229,6 @@ describe("rollover handler", () => {
     expect(
       cadenceWarns(warn).filter((m) => m.startsWith("[cadence] rollover push failed"))
     ).toHaveLength(1);
-    // Deterministic: allSettled waits for the registration before rescheduling.
-    expect(userScripts.register).toHaveBeenCalledTimes(1);
-    expect(lastRegisteredPayload(userScripts.register).location).toEqual(pointFor(K + 1));
     expect(rolloverCreates()).toEqual([boundary(K + 1)]);
   });
 
@@ -275,8 +270,7 @@ describe("rollover handler", () => {
       () => mocks.sessionGet().mock.calls.some((c) => c[0] === BUCKET_STORAGE_KEY),
       "the advance's bucket read"
     );
-    // The persistence step of SET_LOCATION; its fire-and-forget bootstrap
-    // registration resolves the period through the same pending read.
+    // The persistence step of SET_LOCATION.
     await bg.updateSettings({ location: NEW_ANCHOR });
 
     gate.resolve();
@@ -285,10 +279,8 @@ describe("rollover handler", () => {
     const expected = pointFor(K + 1, makeCadenceSettings({ location: NEW_ANCHOR }));
     const lastPush = sent.filter((m) => m.tabId === 1).at(-1);
     expect(lastPush?.payload.location).toEqual(expected);
-    expect(lastRegisteredPayload(userScripts.register).location).toEqual(expected);
     for (const old of [pointFor(K), pointFor(K + 1)]) {
       expect(lastPush?.payload.location).not.toEqual(old);
-      expect(lastRegisteredPayload(userScripts.register).location).not.toEqual(old);
     }
   });
 });
