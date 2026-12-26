@@ -1,0 +1,467 @@
+/**
+ * Every built-in the injected script calls, captured when it loads.
+ *
+ * The script runs before any page script, so these are the real ones. A page
+ * can replace any built-in afterwards, and a replacement is handed whatever it
+ * is called with: the native functions the overrides wrap, or a formatter in the
+ * real time zone. So nothing in the injected script may look a built-in up at
+ * run time: no `x.call(...)`, `Reflect.apply(...)`, `date.getTime()`,
+ * `for...of` over an array, or spread. Use these instead. `npm run lint` and
+ * `tests/e2e/intrinsics.spec.ts` enforce it.
+ *
+ * `shared/` files that the background and popup also import use these too, so a
+ * global that context lacks is captured as `undefined`.
+ */
+
+/*
+ * This file is the one place that handles built-ins as untyped values, and each
+ * export gives them back a type.
+ */
+/* eslint-disable @typescript-eslint/unbound-method, @typescript-eslint/no-explicit-any,
+   @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment,
+   @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return,
+   @typescript-eslint/no-unnecessary-type-assertion */
+
+type AnyFn = (...args: any[]) => any;
+
+const reflectApply = Reflect.apply;
+const functionCall = Function.prototype.call;
+const functionBind = Function.prototype.bind;
+const bound = (target: AnyFn, thisArg: unknown): AnyFn =>
+  reflectApply(functionBind as AnyFn, target, [thisArg]) as AnyFn;
+
+/** A method as a function of its receiver: `uncurried(self, ...args)`. */
+type Uncurried<F> = F extends (...args: infer A) => infer R ? (self: any, ...args: A) => R : never;
+
+function uncurry<T, K extends keyof T>(proto: T | undefined, key: K): Uncurried<T[K]> {
+  const method = proto?.[key];
+  return (typeof method === "function" ? bound(functionCall, method) : undefined) as Uncurried<
+    T[K]
+  >;
+}
+
+/** `fn.call(self, ...args)` without looking `call` up on `fn`. */
+export const nativeCall = bound(functionCall, functionCall) as <A extends unknown[], R>(
+  fn: (this: any, ...args: A) => R,
+  self: unknown,
+  ...args: A
+) => R;
+
+/** `fn.bind(self)` without looking `bind` up on `fn`. */
+export const nativeBind = bound(functionCall, functionBind) as {
+  <F extends AnyFn>(fn: F, self: unknown): F;
+  (fn: AnyFn, self: unknown, ...args: unknown[]): () => unknown;
+};
+
+export const nativeApply = Reflect.apply;
+export const nativeConstruct = Reflect.construct;
+
+export const ArrayFrom = Array.from;
+export const ArrayIsArray = Array.isArray;
+export const DateNow = Date.now;
+export const DateUTC = Date.UTC;
+export const JSONStringify = JSON.stringify;
+export const MathAbs = Math.abs;
+export const MathFloor = Math.floor;
+export const MathImul = Math.imul;
+export const MathMax = Math.max;
+export const MathMin = Math.min;
+export const MathRound = Math.round;
+export const MathTrunc = Math.trunc;
+export const NativeAtob = (typeof atob === "undefined" ? undefined : atob) as typeof atob;
+export const NativeBlob = (typeof Blob === "undefined" ? undefined : Blob) as typeof Blob;
+export const NativeCustomEvent = (
+  typeof CustomEvent === "undefined" ? undefined : CustomEvent
+) as typeof CustomEvent;
+export const NativeDecodeURIComponent = (
+  typeof decodeURIComponent === "undefined" ? undefined : decodeURIComponent
+) as typeof decodeURIComponent;
+export const NativeError = (typeof Error === "undefined" ? undefined : Error) as typeof Error;
+export const NativeIsNaN = (typeof isNaN === "undefined" ? undefined : isNaN) as typeof isNaN;
+export const NativeMap = (typeof Map === "undefined" ? undefined : Map) as typeof Map;
+export const NativeMutationObserver = (
+  typeof MutationObserver === "undefined" ? undefined : MutationObserver
+) as typeof MutationObserver;
+export const NativeNumber = (typeof Number === "undefined" ? undefined : Number) as typeof Number;
+export const NativeObject = (typeof Object === "undefined" ? undefined : Object) as typeof Object;
+export const NativeParseInt = (
+  typeof parseInt === "undefined" ? undefined : parseInt
+) as typeof parseInt;
+export const NativePromise = (
+  typeof Promise === "undefined" ? undefined : Promise
+) as typeof Promise;
+export const NativeQueueMicrotask = queueMicrotask;
+export const NativeSet = (typeof Set === "undefined" ? undefined : Set) as typeof Set;
+export const NativeSetTimeout = setTimeout;
+export const NativeString = (typeof String === "undefined" ? undefined : String) as typeof String;
+export const NativeURL = (typeof URL === "undefined" ? undefined : URL) as typeof URL;
+export const NativeUint32Array = (
+  typeof Uint32Array === "undefined" ? undefined : Uint32Array
+) as typeof Uint32Array;
+export const NativeWeakMap = (
+  typeof WeakMap === "undefined" ? undefined : WeakMap
+) as typeof WeakMap;
+export const NativeWeakRef = (
+  typeof WeakRef === "undefined" ? undefined : WeakRef
+) as typeof WeakRef;
+export const NativeWeakSet = (
+  typeof WeakSet === "undefined" ? undefined : WeakSet
+) as typeof WeakSet;
+export const NumberIsFinite = Number.isFinite;
+export const NumberParseInt = Number.parseInt;
+export const ObjectCreate = Object.create;
+export const ObjectEntries = Object.entries;
+export const ObjectFreeze = Object.freeze;
+export const ObjectGetPrototypeOf = Object.getPrototypeOf;
+export const ObjectKeys = Object.keys;
+export const ObjectSetPrototypeOf = Object.setPrototypeOf;
+export const PromiseResolve = bound(
+  Promise.resolve as AnyFn,
+  Promise
+) as unknown as typeof Promise.resolve;
+export const ReflectOwnKeys = Reflect.ownKeys;
+export const arrayEvery = uncurry(Array.prototype, "every") as unknown as <T>(
+  self: ReadonlyArray<T>,
+  test: (value: T, index: number) => unknown
+) => boolean;
+export const arrayFilter = uncurry(Array.prototype, "filter") as unknown as <T>(
+  self: ReadonlyArray<T>,
+  keep: (value: T, index: number) => unknown
+) => T[];
+export const arrayFind = uncurry(Array.prototype, "find") as unknown as <T>(
+  self: ReadonlyArray<T>,
+  match: (value: T, index: number) => unknown
+) => T | undefined;
+export const arrayJoin = uncurry(Array.prototype, "join") as unknown as (
+  self: ReadonlyArray<unknown>,
+  separator?: string
+) => string;
+export const arraySlice = uncurry(Array.prototype, "slice") as unknown as <T>(
+  self: ArrayLike<T>,
+  start?: number,
+  end?: number
+) => T[];
+export const dateGetTime = uncurry(Date.prototype, "getTime");
+export const dateGetUTCDate = uncurry(Date.prototype, "getUTCDate");
+export const dateGetUTCDay = uncurry(Date.prototype, "getUTCDay");
+export const dateGetUTCFullYear = uncurry(Date.prototype, "getUTCFullYear");
+export const dateGetUTCHours = uncurry(Date.prototype, "getUTCHours");
+export const dateGetUTCMinutes = uncurry(Date.prototype, "getUTCMinutes");
+export const dateGetUTCMonth = uncurry(Date.prototype, "getUTCMonth");
+export const dateGetUTCSeconds = uncurry(Date.prototype, "getUTCSeconds");
+export const dateSetUTCFullYear = uncurry(Date.prototype, "setUTCFullYear");
+export const dateTimeFormatFormatToParts = uncurry(Intl.DateTimeFormat.prototype, "formatToParts");
+export const eventPreventDefault = uncurry(
+  typeof Event === "function" ? Event.prototype : undefined,
+  "preventDefault"
+);
+export const eventStopImmediatePropagation = uncurry(
+  typeof Event === "function" ? Event.prototype : undefined,
+  "stopImmediatePropagation"
+);
+/**
+ * The prototype `window` really inherits its event methods from. In a browser it
+ * is `EventTarget.prototype`; test environments can differ.
+ */
+function eventTargetProto(): EventTarget | undefined {
+  let proto: object | null = typeof window === "object" ? (window as object) : null;
+  while (proto && !reflectApply(Object.prototype.hasOwnProperty, proto, ["addEventListener"])) {
+    proto = Object.getPrototypeOf(proto) as object | null;
+  }
+  if (proto) return proto as EventTarget;
+  return typeof EventTarget === "function" ? EventTarget.prototype : undefined;
+}
+const eventProto = eventTargetProto();
+
+export const eventTargetAddEventListener = uncurry(eventProto, "addEventListener");
+export const mapDelete = uncurry(Map.prototype, "delete") as unknown as <K>(
+  self: Map<K, unknown>,
+  key: K
+) => boolean;
+export const mapGet = uncurry(Map.prototype, "get") as unknown as <K, V>(
+  self: ReadonlyMap<K, V>,
+  key: K
+) => V | undefined;
+export const mapHas = uncurry(Map.prototype, "has") as unknown as <K>(
+  self: ReadonlyMap<K, unknown>,
+  key: K
+) => boolean;
+export const mapSet = uncurry(Map.prototype, "set") as unknown as <K, V>(
+  self: Map<K, V>,
+  key: K,
+  value: V
+) => Map<K, V>;
+export const mutationObserverObserve = uncurry(
+  typeof MutationObserver === "function" ? MutationObserver.prototype : undefined,
+  "observe"
+);
+export const numberToFixed = uncurry(Number.prototype, "toFixed");
+export const numberToString = uncurry(Number.prototype, "toString");
+export const regExpExec = uncurry(RegExp.prototype, "exec");
+export const regExpTest = uncurry(RegExp.prototype, "test");
+export const setHas = uncurry(Set.prototype, "has") as unknown as <K>(
+  self: ReadonlySet<K>,
+  value: K
+) => boolean;
+export const stringCharAt = uncurry(String.prototype, "charAt");
+export const stringCharCodeAt = uncurry(String.prototype, "charCodeAt");
+export const stringIncludes = uncurry(String.prototype, "includes");
+export const stringIndexOf = uncurry(String.prototype, "indexOf");
+export const stringMatch = uncurry(String.prototype, "match") as unknown as (
+  self: string,
+  pattern: string | RegExp
+) => RegExpMatchArray | null;
+export const stringPadStart = uncurry(String.prototype, "padStart");
+export const stringReplace = uncurry(String.prototype, "replace") as unknown as (
+  self: string,
+  pattern: string | RegExp,
+  replacement: string | ((match: string, ...groups: any[]) => string)
+) => string;
+export const stringSlice = uncurry(String.prototype, "slice");
+export const stringSplit = uncurry(String.prototype, "split") as unknown as (
+  self: string,
+  separator: string | RegExp,
+  limit?: number
+) => string[];
+export const stringStartsWith = uncurry(String.prototype, "startsWith");
+export const stringSubstring = uncurry(String.prototype, "substring");
+export const stringToLowerCase = uncurry(String.prototype, "toLowerCase");
+export const stringTrim = uncurry(String.prototype, "trim");
+export const weakMapGet = uncurry(WeakMap.prototype, "get") as unknown as <K extends object, V>(
+  self: WeakMap<K, V>,
+  key: K
+) => V | undefined;
+export const weakMapSet = uncurry(WeakMap.prototype, "set") as unknown as <K extends object, V>(
+  self: WeakMap<K, V>,
+  key: K,
+  value: V
+) => WeakMap<K, V>;
+export const weakSetAdd = uncurry(WeakSet.prototype, "add") as unknown as <K extends object>(
+  self: WeakSet<K>,
+  value: K
+) => WeakSet<K>;
+export const weakSetHas = uncurry(WeakSet.prototype, "has") as unknown as <K extends object>(
+  self: WeakSet<K>,
+  value: K
+) => boolean;
+
+// ── Helpers that also keep page getters and setters out ──────────────
+//
+// A page can define accessors on `Object.prototype` and `Array.prototype`. A
+// native that reads an absent field of a plain object, or writes an array slot,
+// then hands that object or value to the page.
+
+const nativeDefine = Object.defineProperty;
+const nativeGetDescriptor = Object.getOwnPropertyDescriptor;
+const nativeCreate = Object.create;
+const nativeSetProto = Object.setPrototypeOf;
+const nativeHasOwn = Object.prototype.hasOwnProperty;
+
+/** `Object.getOwnPropertyDescriptor`, returning an object with no prototype. */
+export function ObjectGetOwnPropertyDescriptor(
+  target: unknown,
+  key: PropertyKey
+): PropertyDescriptor | undefined {
+  const descriptor = nativeGetDescriptor(target as object, key);
+  if (descriptor) nativeSetProto(descriptor, null);
+  return descriptor;
+}
+
+/** A descriptor holding only `source`'s own fields, with no prototype. */
+function bare(source: PropertyDescriptor): PropertyDescriptor {
+  const out = nativeCreate(null) as Record<string, unknown>;
+  const from = source as Record<string, unknown>;
+  if (reflectApply(nativeHasOwn, from, ["value"])) out.value = from.value;
+  if (reflectApply(nativeHasOwn, from, ["writable"])) out.writable = from.writable;
+  if (reflectApply(nativeHasOwn, from, ["enumerable"])) out.enumerable = from.enumerable;
+  if (reflectApply(nativeHasOwn, from, ["configurable"])) out.configurable = from.configurable;
+  if (reflectApply(nativeHasOwn, from, ["get"])) out.get = from.get;
+  if (reflectApply(nativeHasOwn, from, ["set"])) out.set = from.set;
+  return out;
+}
+
+export function ObjectDefineProperty<T>(
+  target: T,
+  key: PropertyKey,
+  descriptor: PropertyDescriptor & ThisType<unknown>
+): T {
+  return nativeDefine(target, key, bare(descriptor));
+}
+
+/** `array.push(value)` that never runs an inherited index setter. */
+export function arrayPush<T>(array: T[], value: T): number {
+  const slot = nativeCreate(null) as PropertyDescriptor;
+  slot.value = value;
+  slot.writable = true;
+  slot.enumerable = true;
+  slot.configurable = true;
+  nativeDefine(array, array.length, slot);
+  return array.length;
+}
+
+/** `new Proxy(target, handler)` whose missing traps can't come from the page. */
+export function createProxy<T extends object>(target: T, handler: ProxyHandler<T>): T {
+  nativeSetProto(handler, null);
+  return new SavedProxy(target, handler);
+}
+const SavedProxy = Proxy;
+
+// ── Promises ─────────────────────────────────────────────────────────
+//
+// `then` reads `promise.constructor[Symbol.species]`, and a page getter there
+// is handed the source promise (for `getStats`, the unfiltered report). So the
+// source gets an own `constructor` that names its realm's saved `Promise`.
+
+const nativeThen = Promise.prototype.then;
+const nativeGetProto = Object.getPrototypeOf;
+
+interface RealmPromise {
+  proto: object;
+  species: object;
+}
+
+function realmPromise(ctor: PromiseConstructor): RealmPromise {
+  const species = nativeCreate(null) as Record<PropertyKey, unknown>;
+  species[Symbol.species] = ctor;
+  return { proto: ctor.prototype as object, species };
+}
+
+const realms: RealmPromise[] = [realmPromise(Promise)];
+
+/** Remember a same-origin frame's `Promise`, before the page can replace it. */
+export function rememberPromiseRealm(ctor: PromiseConstructor | undefined): void {
+  if (typeof ctor === "function") arrayPush(realms, realmPromise(ctor));
+}
+
+/**
+ * Whether `value` is a promise from a realm saved above. A page object that only
+ * has a `then` (a node given one, then appended) is not.
+ */
+export function isNativePromise(value: unknown): value is Promise<unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto = nativeGetProto(value) as object | null;
+  for (let i = 0; i < realms.length; i++) {
+    if (realms[i].proto === proto) return true;
+  }
+  return false;
+}
+
+export function promiseThen<T, R = T>(
+  promise: PromiseLike<T>,
+  onFulfilled?: ((value: T) => R | PromiseLike<R>) | null,
+  onRejected?: ((reason: any) => R | PromiseLike<R>) | null
+): Promise<R> {
+  const proto = nativeGetProto(promise) as object | null;
+  let species: object | undefined;
+  for (let i = 0; i < realms.length; i++) {
+    if (realms[i].proto === proto) species = realms[i].species;
+  }
+  const pin = nativeCreate(null) as PropertyDescriptor;
+  pin.value = species;
+  pin.configurable = true;
+  nativeDefine(promise as object, "constructor", pin);
+  return reflectApply(nativeThen, promise, [onFulfilled, onRejected]) as Promise<R>;
+}
+
+export function promiseCatch<T, R = never>(
+  promise: PromiseLike<T>,
+  onRejected: (reason: any) => R | PromiseLike<R>
+): Promise<T | R> {
+  return promiseThen<T, T | R>(promise, undefined, onRejected);
+}
+
+const nativeDeref = typeof WeakRef === "function" ? WeakRef.prototype.deref : undefined;
+
+export function weakRefDeref<T extends object>(ref: WeakRef<T>): T | undefined {
+  return reflectApply(nativeDeref as (this: WeakRef<T>) => T | undefined, ref, []);
+}
+
+export const eventTargetRemoveEventListener = uncurry(eventProto, "removeEventListener");
+export const eventTargetDispatchEvent = uncurry(eventProto, "dispatchEvent");
+export const rtcStatsForEach = uncurry(
+  typeof RTCStatsReport === "function" ? RTCStatsReport.prototype : undefined,
+  "forEach"
+) as unknown as (report: RTCStatsReport, callback: (value: any, key: string) => void) => void;
+export const nativeCreateObjectURL = (typeof URL === "function" &&
+typeof URL.createObjectURL === "function"
+  ? nativeBind(URL.createObjectURL, URL)
+  : undefined) as unknown as (object: Blob | MediaSource) => string;
+
+export const objectHasOwnProperty = uncurry(Object.prototype, "hasOwnProperty");
+export const objectToString = uncurry(Object.prototype, "toString");
+
+// ── DOM and event readers ────────────────────────────────────────────
+//
+// A page that replaces one of these could keep a frame from being patched, or
+// hand the settings listener settings of its own.
+
+function getter<T>(proto: object | undefined, key: string): (self: unknown) => T {
+  const get = proto && nativeGetDescriptor(proto, key)?.get;
+  return (get ? bound(functionCall, get as AnyFn) : undefined) as (self: unknown) => T;
+}
+
+export const customEventDetail = getter<any>(
+  typeof CustomEvent === "function" ? CustomEvent.prototype : undefined,
+  "detail"
+);
+export const nodeTypeOf = getter<number>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "nodeType"
+);
+export const parentElementOf = getter<Element | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "parentElement"
+);
+export const childNodesOf = getter<NodeList>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "childNodes"
+);
+export const tagNameOf = getter<string>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "tagName"
+);
+export const addedNodesOf = getter<NodeList>(
+  typeof MutationRecord === "function" ? MutationRecord.prototype : undefined,
+  "addedNodes"
+);
+export const urlHref = getter<string>(
+  typeof URL === "function" ? URL.prototype : undefined,
+  "href"
+);
+
+/** The frame's window, read with the native getter captured before the override. */
+export const contentWindowOf = getter<Window | null>(
+  typeof HTMLIFrameElement === "function" ? HTMLIFrameElement.prototype : undefined,
+  "contentWindow"
+);
+
+const elementQueryAll =
+  typeof Element === "function" ? Element.prototype.querySelectorAll : undefined;
+const documentQueryAll =
+  typeof Document === "function" ? Document.prototype.querySelectorAll : undefined;
+const fragmentQueryAll =
+  typeof DocumentFragment === "function" ? DocumentFragment.prototype.querySelectorAll : undefined;
+
+/** `node.querySelectorAll(selector)` for an element, document or fragment. */
+export function queryAll(node: Node, selector: string): ArrayLike<Element> {
+  const type = nodeTypeOf(node);
+  const query =
+    type === 1
+      ? elementQueryAll
+      : type === 9
+        ? documentQueryAll
+        : type === 11
+          ? fragmentQueryAll
+          : undefined;
+  return query ? (reflectApply(query as AnyFn, node, [selector]) as ArrayLike<Element>) : [];
+}
+
+/**
+ * Cut an object literal off `Object.prototype` before a native reads it: the
+ * native looks up the fields it lacks, and a page getter there is handed the
+ * object, real time zone and all.
+ */
+export function bareObject(object: Intl.DateTimeFormatOptions): Intl.DateTimeFormatOptions {
+  nativeSetProto(object, null);
+  return object;
+}

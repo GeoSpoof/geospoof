@@ -35,6 +35,17 @@
  */
 
 import {
+  DateUTC,
+  MathTrunc,
+  NativeIsNaN,
+  NativeNumber,
+  NumberIsFinite,
+  dateGetTime,
+  dateSetUTCFullYear,
+  nativeApply,
+  nativeCall,
+} from "@/shared/intrinsics";
+import {
   spoofingEnabled,
   timezoneData,
   OriginalDate,
@@ -117,13 +128,13 @@ function composeUtcFromSpoofedLocal(
   // If any component is non-finite, propagate NaN (matches native setter
   // behaviour — setHours(undefined) on native yields a NaN epoch).
   if (
-    !Number.isFinite(year) ||
-    !Number.isFinite(month) ||
-    !Number.isFinite(day) ||
-    !Number.isFinite(hour) ||
-    !Number.isFinite(minute) ||
-    !Number.isFinite(second) ||
-    !Number.isFinite(ms)
+    !NumberIsFinite(year) ||
+    !NumberIsFinite(month) ||
+    !NumberIsFinite(day) ||
+    !NumberIsFinite(hour) ||
+    !NumberIsFinite(minute) ||
+    !NumberIsFinite(second) ||
+    !NumberIsFinite(ms)
   ) {
     return NaN;
   }
@@ -138,14 +149,14 @@ function composeUtcFromSpoofedLocal(
   // increments using setUTCFullYear on an intermediate Date.
   let rawUtc: number;
   if (year >= 0 && year <= 99) {
-    const tmp = new OriginalDate(OriginalDate.UTC(2000, month, day, hour, minute, second, ms));
+    const tmp = new OriginalDate(DateUTC(2000, month, day, hour, minute, second, ms));
     // setUTCFullYear accepts any integer year without the 1900 adjustment.
-    tmp.setUTCFullYear(Math.trunc(year));
-    rawUtc = tmp.getTime();
+    dateSetUTCFullYear(tmp, MathTrunc(year));
+    rawUtc = dateGetTime(tmp);
   } else {
-    rawUtc = OriginalDate.UTC(year, month, day, hour, minute, second, ms);
+    rawUtc = DateUTC(year, month, day, hour, minute, second, ms);
   }
-  if (!Number.isFinite(rawUtc)) {
+  if (!NumberIsFinite(rawUtc)) {
     return NaN;
   }
 
@@ -172,7 +183,7 @@ function composeUtcFromSpoofedLocal(
 
 /** Convert an argument to a number the same way the spec's ToNumber step does. */
 function toSetterNumber(value: unknown): number {
-  return Number(value);
+  return NativeNumber(value);
 }
 
 /**
@@ -190,13 +201,7 @@ function passthrough(
   self: Date,
   args: IArguments
 ): number {
-  // Cast to a broad apply signature so TypeScript accepts the
-  // variadic-arity forward (native setters require at least one
-  // typed arg in their declaration, but here we may forward zero).
-  const applyable = fn as unknown as {
-    apply(this: unknown, self: unknown, args: unknown): number;
-  };
-  return applyable.apply(self, args);
+  return nativeApply(fn as (...a: unknown[]) => number, self, args as unknown as unknown[]);
 }
 
 /**
@@ -221,8 +226,8 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           if (!spoofingEnabled || !timezoneData) {
             return passthrough(originals.setHours, this, argsIn);
           }
-          const epoch = this.getTime();
-          if (isNaN(epoch)) {
+          const epoch = dateGetTime(this);
+          if (NativeIsNaN(epoch)) {
             return NaN;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
@@ -233,7 +238,7 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           const newMinute = argsIn.length >= 2 ? toSetterNumber(m) : parts.minute;
           const newSecond = argsIn.length >= 3 ? toSetterNumber(s) : parts.second;
           const newMs =
-            argsIn.length >= 4 ? toSetterNumber(ms) : originals.getMilliseconds.call(this);
+            argsIn.length >= 4 ? toSetterNumber(ms) : nativeCall(originals.getMilliseconds, this);
           const newEpoch = composeUtcFromSpoofedLocal(
             parts.year,
             parts.month - 1,
@@ -245,7 +250,7 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
             timezoneData.identifier,
             timezoneData.offset
           );
-          originals.setTime.call(this, newEpoch);
+          nativeCall(originals.setTime, this, newEpoch);
           logger.trace("setHours: spoofed write", {
             from: epoch,
             to: newEpoch,
@@ -278,8 +283,8 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           if (!spoofingEnabled || !timezoneData) {
             return passthrough(originals.setMinutes, this, argsIn);
           }
-          const epoch = this.getTime();
-          if (isNaN(epoch)) return NaN;
+          const epoch = dateGetTime(this);
+          if (NativeIsNaN(epoch)) return NaN;
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (!parts) {
             return passthrough(originals.setMinutes, this, argsIn);
@@ -287,7 +292,7 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           const newMinute = toSetterNumber(m);
           const newSecond = argsIn.length >= 2 ? toSetterNumber(s) : parts.second;
           const newMs =
-            argsIn.length >= 3 ? toSetterNumber(ms) : originals.getMilliseconds.call(this);
+            argsIn.length >= 3 ? toSetterNumber(ms) : nativeCall(originals.getMilliseconds, this);
           const newEpoch = composeUtcFromSpoofedLocal(
             parts.year,
             parts.month - 1,
@@ -299,7 +304,7 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
             timezoneData.identifier,
             timezoneData.offset
           );
-          originals.setTime.call(this, newEpoch);
+          nativeCall(originals.setTime, this, newEpoch);
           return newEpoch;
         } catch (error) {
           logger.error("Error in setMinutes override:", error);
@@ -324,15 +329,15 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           if (!spoofingEnabled || !timezoneData) {
             return passthrough(originals.setSeconds, this, argsIn);
           }
-          const epoch = this.getTime();
-          if (isNaN(epoch)) return NaN;
+          const epoch = dateGetTime(this);
+          if (NativeIsNaN(epoch)) return NaN;
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (!parts) {
             return passthrough(originals.setSeconds, this, argsIn);
           }
           const newSecond = toSetterNumber(s);
           const newMs =
-            argsIn.length >= 2 ? toSetterNumber(ms) : originals.getMilliseconds.call(this);
+            argsIn.length >= 2 ? toSetterNumber(ms) : nativeCall(originals.getMilliseconds, this);
           const newEpoch = composeUtcFromSpoofedLocal(
             parts.year,
             parts.month - 1,
@@ -344,7 +349,7 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
             timezoneData.identifier,
             timezoneData.offset
           );
-          originals.setTime.call(this, newEpoch);
+          nativeCall(originals.setTime, this, newEpoch);
           return newEpoch;
         } catch (error) {
           logger.error("Error in setSeconds override:", error);
@@ -366,8 +371,8 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
         if (!spoofingEnabled || !timezoneData) {
           return passthrough(originals.setDate, this, argsIn);
         }
-        const epoch = this.getTime();
-        if (isNaN(epoch)) return NaN;
+        const epoch = dateGetTime(this);
+        if (NativeIsNaN(epoch)) return NaN;
         const parts = resolvePartsForDate(this, timezoneData.identifier);
         if (!parts) {
           return passthrough(originals.setDate, this, argsIn);
@@ -380,11 +385,11 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           parts.hour,
           parts.minute,
           parts.second,
-          originals.getMilliseconds.call(this),
+          nativeCall(originals.getMilliseconds, this),
           timezoneData.identifier,
           timezoneData.offset
         );
-        originals.setTime.call(this, newEpoch);
+        nativeCall(originals.setTime, this, newEpoch);
         return newEpoch;
       } catch (error) {
         logger.error("Error in setDate override:", error);
@@ -407,8 +412,8 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           if (!spoofingEnabled || !timezoneData) {
             return passthrough(originals.setMonth, this, argsIn);
           }
-          const epoch = this.getTime();
-          if (isNaN(epoch)) return NaN;
+          const epoch = dateGetTime(this);
+          if (NativeIsNaN(epoch)) return NaN;
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (!parts) {
             return passthrough(originals.setMonth, this, argsIn);
@@ -422,11 +427,11 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
             parts.hour,
             parts.minute,
             parts.second,
-            originals.getMilliseconds.call(this),
+            nativeCall(originals.getMilliseconds, this),
             timezoneData.identifier,
             timezoneData.offset
           );
-          originals.setTime.call(this, newEpoch);
+          nativeCall(originals.setTime, this, newEpoch);
           return newEpoch;
         } catch (error) {
           logger.error("Error in setMonth override:", error);
@@ -451,16 +456,16 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
           if (!spoofingEnabled || !timezoneData) {
             return passthrough(originals.setFullYear, this, argsIn);
           }
-          const epoch = this.getTime();
+          const epoch = dateGetTime(this);
           // Spec quirk: setFullYear on a NaN date starts from epoch 0
           // (1970-01-01T00:00:00Z in UTC). Match that.
-          const parts = isNaN(epoch)
+          const parts = NativeIsNaN(epoch)
             ? resolvePartsForDate(new OriginalDate(0), timezoneData.identifier)
             : resolvePartsForDate(this, timezoneData.identifier);
           if (!parts) {
             return passthrough(originals.setFullYear, this, argsIn);
           }
-          const ms = isNaN(epoch) ? 0 : originals.getMilliseconds.call(this);
+          const ms = NativeIsNaN(epoch) ? 0 : nativeCall(originals.getMilliseconds, this);
           const newYear = toSetterNumber(y);
           const newMonth = argsIn.length >= 2 ? toSetterNumber(m) : parts.month - 1;
           const newDay = argsIn.length >= 3 ? toSetterNumber(d) : parts.day;
@@ -475,7 +480,7 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
             timezoneData.identifier,
             timezoneData.offset
           );
-          originals.setTime.call(this, newEpoch);
+          nativeCall(originals.setTime, this, newEpoch);
           return newEpoch;
         } catch (error) {
           logger.error("Error in setFullYear override:", error);

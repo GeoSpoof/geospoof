@@ -21,6 +21,18 @@
  *   - A zone the engine already reports (Engine-level Spoofing on Chromium) is
  *     left to the engine; overriding it as well would shift local times twice.
  */
+import {
+  DateUTC,
+  MathAbs,
+  bareObject,
+  customEventDetail,
+  dateGetUTCFullYear,
+  eventTargetAddEventListener,
+  stringCharAt,
+  stringIndexOf,
+  stringSlice,
+  stringSplit,
+} from "@/shared/intrinsics";
 import { seedEventName } from "@/shared/seed/event";
 import {
   EVENT_NAME,
@@ -52,33 +64,25 @@ function timezoneDataFor(identifier: string): {
 } | null {
   try {
     // Throws a RangeError for a zone this engine doesn't have.
-    void new OriginalDateTimeFormat("en-US", { timeZone: identifier });
+    void new OriginalDateTimeFormat("en-US", bareObject({ timeZone: identifier }));
   } catch {
     return null;
   }
   // The page-facing Date is already GeoSpoof's; these are the originals.
   const now = new OriginalDate();
-  const year = now.getUTCFullYear();
+  const year = dateGetUTCFullYear(now);
   const offset = getIntlBasedOffset(now, identifier, 0);
-  const winter = getIntlBasedOffset(
-    new OriginalDate(OriginalDate.UTC(year, 0, 1)),
-    identifier,
-    offset
-  );
-  const summer = getIntlBasedOffset(
-    new OriginalDate(OriginalDate.UTC(year, 6, 1)),
-    identifier,
-    offset
-  );
-  return { identifier, offset, dstOffset: Math.abs(summer - winter) };
+  const winter = getIntlBasedOffset(new OriginalDate(DateUTC(year, 0, 1)), identifier, offset);
+  const summer = getIntlBasedOffset(new OriginalDate(DateUTC(year, 6, 1)), identifier, offset);
+  return { identifier, offset, dstOffset: MathAbs(summer - winter) };
 }
 
 /** Apply one seed message. Exported for tests. */
 export function applySeedMessage(message: unknown): void {
   if (settingsReceived || typeof message !== "string" || message.length < 3) return;
-  if (message.charAt(1) !== ":") return;
-  const kind = message.charAt(0);
-  const value = message.slice(2);
+  if (stringCharAt(message, 1) !== ":") return;
+  const kind = stringCharAt(message, 0);
+  const value = stringSlice(message, 2);
   if (kind === "s") {
     if (scope !== "pending") return;
     scope = seedScopeApplies(value) ? "applies" : "ignored";
@@ -97,9 +101,12 @@ export function applySeedMessage(message: unknown): void {
     setSpoofingEnabled(true);
   } else if (kind === "l" && !localeSeeded) {
     localeSeeded = true;
-    const bar = value.indexOf("|");
+    const bar = stringIndexOf(value, "|");
     if (bar < 0) return;
-    const locale = { tag: value.slice(0, bar), languages: value.slice(bar + 1).split(",") };
+    const locale = {
+      tag: stringSlice(value, 0, bar),
+      languages: stringSplit(stringSlice(value, bar + 1), ","),
+    };
     if (!validateLocaleData(locale)) return;
     setLocaleData(locale);
     setSpoofingEnabled(true);
@@ -111,8 +118,8 @@ export function applySeedMessage(message: unknown): void {
 
 /** Listen for the seed event. Call before any registered content script can run. */
 export function installSeedListener(): void {
-  window.addEventListener(SEED_EVENT, (event: Event) => {
-    applySeedMessage((event as CustomEvent<unknown>).detail);
+  eventTargetAddEventListener(window, SEED_EVENT, (event: Event) => {
+    applySeedMessage(customEventDetail(event) as unknown);
   });
 }
 

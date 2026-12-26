@@ -5,6 +5,7 @@
  */
 
 /** Protocols of documents whose content the embedding page supplies. */
+import { nativeCall } from "@/shared/intrinsics";
 function isOpaqueProtocol(protocol: string): boolean {
   return protocol === "data:" || protocol === "about:" || protocol === "blob:";
 }
@@ -37,7 +38,8 @@ export function isPageAuthoredOpaqueDocument(loc: Location = location): boolean 
   const origins = ancestorOrigins(loc);
   if (origins === null || origins.length === 0) return true;
   const top = origins[origins.length - 1];
-  for (const origin of origins) {
+  for (let i = 0; i < origins.length; i++) {
+    const origin = origins[i];
     if (origin !== "null" && origin !== top) return false;
   }
   return true;
@@ -63,7 +65,8 @@ export function topScopedSeedApplies(win: Window = window): boolean {
     if (origins === null || origins.length === 0) return false;
     const first = origins[0];
     if (first === "null") return false;
-    for (const origin of origins) {
+    for (let i = 0; i < origins.length; i++) {
+      const origin = origins[i];
       if (origin !== first) return false;
     }
     return true;
@@ -109,7 +112,8 @@ export function geolocationBlockedByPolicy(doc: Document = document): boolean {
       .featurePolicy;
     if (!policy || typeof policy.allowsFeature !== "function") return false;
     return (
-      (policy.allowsFeature as (feature: string) => boolean).call(policy, "geolocation") === false
+      nativeCall(policy.allowsFeature as (feature: string) => boolean, policy, "geolocation") ===
+      false
     );
   } catch {
     return false;

@@ -37,6 +37,19 @@
  */
 
 import {
+  DateUTC,
+  MathRound,
+  NumberIsFinite,
+  NumberParseInt,
+  ObjectGetOwnPropertyDescriptor,
+  arrayFind,
+  bareObject,
+  dateGetTime,
+  dateTimeFormatFormatToParts,
+  nativeCall,
+  regExpExec,
+} from "@/shared/intrinsics";
+import {
   OriginalDate,
   OriginalDateTimeFormat,
   originalGetTimezoneOffset,
@@ -85,10 +98,10 @@ const LAST_MODIFIED_FORMAT = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})
  * read as if it were UTC, in ms. Null when the format doesn't match.
  */
 export function parseLastModifiedWallClock(str: string): number | null {
-  const m = LAST_MODIFIED_FORMAT.exec(str);
+  const m = regExpExec(LAST_MODIFIED_FORMAT, str);
   if (!m) return null;
-  const ms = OriginalDate.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6]);
-  return Number.isFinite(ms) ? ms : null;
+  const ms = DateUTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6]);
+  return NumberIsFinite(ms) ? ms : null;
 }
 
 /**
@@ -99,7 +112,7 @@ export function parseLastModifiedWallClock(str: string): number | null {
 export function osOffsetMinutesEast(osNow: string, nowMs: number): number | null {
   const wall = parseLastModifiedWallClock(osNow);
   if (wall === null) return null;
-  return Math.round((wall - nowMs) / 60000);
+  return MathRound((wall - nowMs) / 60000);
 }
 
 /** What {@link lastModifiedEpoch} needs from the realm; a seam for tests. */
@@ -170,21 +183,21 @@ export function lastModifiedEpoch(native: string, ctx: LastModifiedContext): num
  * epoch. Returns `null` when the format doesn't match.
  */
 function parseNativeLastModified(str: string): number | null {
-  const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(str);
+  const match = regExpExec(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/, str);
   if (!match) return null;
-  const month = Number.parseInt(match[1], 10) - 1;
-  const day = Number.parseInt(match[2], 10);
-  const year = Number.parseInt(match[3], 10);
-  const hours = Number.parseInt(match[4], 10);
-  const minutes = Number.parseInt(match[5], 10);
-  const seconds = Number.parseInt(match[6], 10);
+  const month = NumberParseInt(match[1], 10) - 1;
+  const day = NumberParseInt(match[2], 10);
+  const year = NumberParseInt(match[3], 10);
+  const hours = NumberParseInt(match[4], 10);
+  const minutes = NumberParseInt(match[5], 10);
+  const seconds = NumberParseInt(match[6], 10);
   if (
-    !Number.isFinite(year) ||
-    !Number.isFinite(month) ||
-    !Number.isFinite(day) ||
-    !Number.isFinite(hours) ||
-    !Number.isFinite(minutes) ||
-    !Number.isFinite(seconds)
+    !NumberIsFinite(year) ||
+    !NumberIsFinite(month) ||
+    !NumberIsFinite(day) ||
+    !NumberIsFinite(hours) ||
+    !NumberIsFinite(minutes) ||
+    !NumberIsFinite(seconds)
   ) {
     return null;
   }
@@ -192,8 +205,8 @@ function parseNativeLastModified(str: string): number | null {
   // in the REAL system local timezone, which is exactly what the
   // native `lastModified` emitted. `.getTime()` then returns UTC.
   const d = new OriginalDate(year, month, day, hours, minutes, seconds);
-  const epoch = d.getTime();
-  if (!Number.isFinite(epoch)) return null;
+  const epoch = dateGetTime(d);
+  if (!NumberIsFinite(epoch)) return null;
   return epoch;
 }
 
@@ -206,18 +219,21 @@ function parseNativeLastModified(str: string): number | null {
  */
 function formatInSpoofedZone(epoch: number, timezoneId: string): string {
   const d = new OriginalDate(epoch);
-  const fmt = new OriginalDateTimeFormat("en-US", {
-    timeZone: timezoneId,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-  const parts = fmt.formatToParts(d);
-  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? "00";
+  const fmt = new OriginalDateTimeFormat(
+    "en-US",
+    bareObject({
+      timeZone: timezoneId,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    })
+  );
+  const parts = dateTimeFormatFormatToParts(fmt, d);
+  const get = (type: string): string => arrayFind(parts, (p) => p.type === type)?.value ?? "00";
   // `en-US` with `hour12: false` can emit "24" for midnight on some
   // engines — normalize to "00" so the output format is stable.
   let hour = get("hour");
@@ -232,7 +248,7 @@ function formatInSpoofedZone(epoch: number, timezoneId: string): string {
  * calls it with the main window's Document prototype.
  */
 export function installLastModifiedOverride(documentProto: object): void {
-  const desc = Object.getOwnPropertyDescriptor(documentProto, "lastModified");
+  const desc = ObjectGetOwnPropertyDescriptor(documentProto, "lastModified");
   if (!desc?.get) {
     logger.debug("[lastModified-install] getter not found on Document.prototype, skipping", {
       isTopLevel: documentProto === (typeof Document !== "undefined" ? Document.prototype : null),
@@ -262,7 +278,7 @@ export function installLastModifiedOverride(documentProto: object): void {
     // DOMParser / parseHTMLUnsafe / iframe variants that share this getter):
     // seed from the early bootstrap global if it hasn't been consumed yet.
     seedFromBootstrap();
-    const native = originalGet.call(this) as string;
+    const native = nativeCall(originalGet, this) as string;
     // Where the engine owns Date/Intl (Engine-level Spoofing), `timezoneData`
     // is null but this getter still has to follow the page's zone.
     const zone = spoofingEnabled ? (timezoneData ?? engineTimezoneData) : null;
@@ -284,11 +300,11 @@ export function installLastModifiedOverride(documentProto: object): void {
         // The blank document first, then the epoch, so the rounding in
         // osOffsetMinutesEast absorbs the gap.
         const blank = getBlankDocument();
-        osNow = blank ? (originalGet.call(blank) as string) : null;
+        osNow = blank ? (nativeCall(originalGet, blank) as string) : null;
         nowMs = originalDateNow();
       }
       const engineOffsetEastAt = (ms: number): number =>
-        -originalGetTimezoneOffset.call(new OriginalDate(ms));
+        -nativeCall(originalGetTimezoneOffset, new OriginalDate(ms));
       const osOffset = emulatedOsOffset({
         engineCanBeEmulated: __CHROMIUM__,
         nowMs,

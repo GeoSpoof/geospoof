@@ -22,13 +22,15 @@
  */
 
 // ArrayBuffer-backed, matching getRandomValues: it rejects SharedArrayBuffer views.
+import { NativeUint32Array, nativeBind } from "@/shared/intrinsics";
 type Fill = (array: Uint32Array<ArrayBuffer>) => Uint32Array<ArrayBuffer>;
 
 function captureFill(): Fill | null {
   try {
     const c = globalThis.crypto;
     if (c && typeof c.getRandomValues === "function") {
-      return c.getRandomValues.bind(c);
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+      return nativeBind(c.getRandomValues, c);
     }
   } catch {
     // Treated the same as a missing `crypto`; see randomUnit().
@@ -37,7 +39,7 @@ function captureFill(): Fill | null {
 }
 
 const fill = captureFill();
-const buffer = new Uint32Array(2);
+const buffer = new NativeUint32Array(2);
 
 /**
  * A uniform float in [0, 1) with 53 bits of entropy, drawn without touching

@@ -15,6 +15,14 @@
  *     and cannot drift apart.
  */
 
+import {
+  NativeIsNaN,
+  ObjectDefineProperty,
+  ObjectSetPrototypeOf,
+  dateGetTime,
+  nativeBind,
+  nativeConstruct,
+} from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { OriginalDate as CapturedOriginalDate, spoofingEnabled, timezoneData } from "./state";
 import { isAmbiguousDateString, computeEpochAdjustment } from "./timezone-helpers";
@@ -60,7 +68,7 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   // `OriginalDate` locally so the shared body below reads identically for
   // every realm.
   const OriginalDate = realm.originalDate;
-  const OriginalDateParse = OriginalDate.parse.bind(OriginalDate);
+  const OriginalDateParse = nativeBind(OriginalDate.parse, OriginalDate);
 
   // ── Date constructor override ────────────────────────────────────────
 
@@ -115,7 +123,7 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
       // DateOverride itself, whose prototype IS OriginalDate.prototype — so the
       // result is identical to `new OriginalDate(...)`.
       const construct = (ctorArgs: ReadonlyArray<unknown>): object =>
-        Reflect.construct(
+        nativeConstruct(
           OriginalDate as unknown as new (...a: unknown[]) => object,
           ctorArgs,
           nt as unknown as new (...a: unknown[]) => object
@@ -146,7 +154,7 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
           try {
             const parsed = new OriginalDate(arg);
             // If unparseable (NaN), construct an invalid Date (with nt.prototype)
-            if (isNaN(parsed.getTime())) {
+            if (NativeIsNaN(dateGetTime(parsed))) {
               return construct([arg]);
             }
             // If ambiguous, apply epoch adjustment
@@ -159,10 +167,10 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
               logger.trace("Date constructor (string): epoch adjustment", {
                 input: arg,
                 adjustment,
-                original: parsed.getTime(),
-                adjusted: parsed.getTime() + adjustment,
+                original: dateGetTime(parsed),
+                adjusted: dateGetTime(parsed) + adjustment,
               });
-              return construct([parsed.getTime() + adjustment]);
+              return construct([dateGetTime(parsed) + adjustment]);
             }
             // Explicit timezone string — pass through
             return construct([arg]);
@@ -187,7 +195,7 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
         args[6] ?? 0,
       ];
       try {
-        const parsed = Reflect.construct(
+        const parsed = nativeConstruct(
           OriginalDate as unknown as new (...a: unknown[]) => object,
           multiArgs
         ) as Date;
@@ -199,10 +207,10 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
         logger.trace("Date constructor (multi-arg): epoch adjustment", {
           input: args,
           adjustment,
-          original: parsed.getTime(),
-          adjusted: parsed.getTime() + adjustment,
+          original: dateGetTime(parsed),
+          adjusted: dateGetTime(parsed) + adjustment,
         });
-        return construct([parsed.getTime() + adjustment]);
+        return construct([dateGetTime(parsed) + adjustment]);
       } catch {
         // Fall back to original behavior on error
         return construct(multiArgs);
@@ -229,7 +237,7 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
       try {
         const epoch = OriginalDateParse(str);
         // If unparseable, return NaN
-        if (isNaN(epoch)) {
+        if (NativeIsNaN(epoch)) {
           return NaN;
         }
         // If ambiguous, apply epoch adjustment
@@ -262,14 +270,14 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
 
   // ── Install Date constructor override and preserve static methods/prototype ──
   // Fix name property: "DateOverride" → "Date"
-  Object.defineProperty(DateOverride, "name", {
+  ObjectDefineProperty(DateOverride, "name", {
     value: "Date",
     configurable: true,
     enumerable: false,
     writable: false,
   });
   // Fix length property to match native Date.length (7)
-  Object.defineProperty(DateOverride, "length", {
+  ObjectDefineProperty(DateOverride, "length", {
     value: 7,
     configurable: true,
     enumerable: false,
@@ -287,7 +295,7 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   });
   // `functionProto` is what mirrorConstructorShape just set (the native Date's
   // [[Prototype]]); kept explicit for callers that pass it.
-  Object.setPrototypeOf(DateOverride, functionProto);
+  ObjectSetPrototypeOf(DateOverride, functionProto);
   // Replace the realm's Date constructor
   (target as unknown as Record<string, unknown>).Date = DateOverride as unknown;
   // Register overrides for toString masking

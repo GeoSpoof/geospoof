@@ -6,6 +6,14 @@
  */
 
 import {
+  ObjectCreate,
+  ObjectDefineProperty,
+  PromiseResolve,
+  nativeCall,
+  promiseCatch,
+  promiseThen,
+} from "@/shared/intrinsics";
+import {
   spoofingEnabled,
   settingsReceived,
   preserveGeolocationPrompt,
@@ -40,26 +48,26 @@ function createSpoofedPermissionStatus(
   name: PermissionName = "geolocation"
 ): PermissionStatus {
   const target = PermissionStatusCtor?.prototype
-    ? (Object.create(PermissionStatusCtor.prototype) as PermissionStatus)
+    ? (ObjectCreate(PermissionStatusCtor.prototype) as PermissionStatus)
     : (new EventTarget() as unknown as PermissionStatus);
 
   let onchangeHandler: ((this: PermissionStatus, ev: Event) => unknown) | null = null;
 
-  Object.defineProperty(target, "state", {
+  ObjectDefineProperty(target, "state", {
     value: "granted",
     writable: false,
     enumerable: true,
     configurable: false,
   });
 
-  Object.defineProperty(target, "name", {
+  ObjectDefineProperty(target, "name", {
     value: name,
     writable: false,
     enumerable: true,
     configurable: false,
   });
 
-  Object.defineProperty(target, "onchange", {
+  ObjectDefineProperty(target, "onchange", {
     get: () => onchangeHandler,
     set: (value: ((this: PermissionStatus, ev: Event) => unknown) | null) => {
       onchangeHandler = value;
@@ -137,12 +145,12 @@ export function buildPermissionsQueryOverride(
     if (realm.nativeQueryUnbound && realm.Permissions && !(this instanceof realm.Permissions)) {
       let result: Promise<PermissionStatus>;
       try {
-        result = realm.nativeQueryUnbound.call(this, descriptor);
+        result = nativeCall(realm.nativeQueryUnbound, this, descriptor);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;
       }
-      return result.catch((err: unknown) => {
+      return promiseCatch(result, (err: unknown) => {
         stripExtensionFramesFromStack(err);
         throw err;
       });
@@ -156,11 +164,11 @@ export function buildPermissionsQueryOverride(
           preserveGeolocationPrompt,
         });
         if (settingsReceived) {
-          return Promise.resolve(spoofedOrGenuine(descriptor));
+          return PromiseResolve(spoofedOrGenuine(descriptor));
         }
         // Settings not yet received — defer so we don't answer before we know
         // whether spoofing (and preserve-prompt) is on.
-        return waitForSettings().then(() => spoofedOrGenuine(descriptor));
+        return promiseThen(waitForSettings(), () => spoofedOrGenuine(descriptor));
       }
       return realm.boundQuery(descriptor);
     } catch (error) {

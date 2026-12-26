@@ -67,6 +67,16 @@
  * override travels with the cascade's usual coverage).
  */
 
+import {
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  arraySlice,
+  mapHas,
+  nativeApply,
+  nativeConstruct,
+  promiseThen,
+  rtcStatsForEach,
+} from "@/shared/intrinsics";
 import { OriginalRTCPeerConnection, webrtcProtectionEnabled, overrideRegistry } from "./state";
 import {
   registerOverride,
@@ -113,7 +123,7 @@ function buildBlockingConfig(original: RTCConfiguration | undefined): RTCConfigu
  * check the page performs.
  */
 function scrubLocalCandidateAddresses(report: RTCStatsReport): RTCStatsReport {
-  report.forEach((entry) => {
+  rtcStatsForEach(report, (entry) => {
     if (!entry || typeof entry !== "object") return;
     const e = entry as unknown as {
       type?: string;
@@ -180,7 +190,7 @@ export function buildRTCPeerConnectionWrapper(
     try {
       if (new.target === undefined) {
         // Called without `new`: let the native throw its own TypeError.
-        return Reflect.apply(
+        return nativeApply(
           NativeCtor as unknown as (...a: unknown[]) => RTCPeerConnection,
           this,
           args
@@ -197,9 +207,14 @@ export function buildRTCPeerConnectionWrapper(
             blockedConfig: blocked,
           }
         );
-        ctorArgs = [blocked, ...args.slice(1)];
+        if (args.length > 1) {
+          ctorArgs = arraySlice(args);
+          ctorArgs[0] = blocked;
+        } else {
+          ctorArgs = [blocked];
+        }
       }
-      return Reflect.construct(NativeFn, ctorArgs, new.target as unknown as typeof NativeFn);
+      return nativeConstruct(NativeFn, ctorArgs, new.target as unknown as typeof NativeFn);
     } catch (err) {
       // A config the native constructor rejects (e.g. a non-object argument)
       // throws through this frame, which lives in the injected script. Scrub
@@ -255,8 +270,8 @@ export function installRTCGetStatsOverride(proto: RTCPeerConnection): void {
     proto,
     "getStats",
     function (this: RTCPeerConnection, ...args: unknown[]): Promise<RTCStatsReport> {
-      const pending = Reflect.apply(originalGetStats, this, args) as Promise<RTCStatsReport>;
-      return pending.then((report) =>
+      const pending = nativeApply(originalGetStats, this, args) as Promise<RTCStatsReport>;
+      return promiseThen(pending, (report) =>
         webrtcProtectionEnabled ? scrubLocalCandidateAddresses(report) : report
       );
     }
@@ -279,11 +294,17 @@ export function installRTCPeerConnectionGlobal(
   NativeCtor: typeof RTCPeerConnection,
   Wrapped: typeof RTCPeerConnection
 ): void {
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+  for (
+    let index = 0, list = ["RTCPeerConnection", "webkitRTCPeerConnection"];
+    index < list.length;
+    index++
+  ) {
+    const name = list[index];
+
     try {
-      const desc = Object.getOwnPropertyDescriptor(target, name);
+      const desc = ObjectGetOwnPropertyDescriptor(target, name);
       if (name !== "RTCPeerConnection" && desc?.value !== NativeCtor) continue;
-      Object.defineProperty(target, name, {
+      ObjectDefineProperty(target, name, {
         value: Wrapped,
         configurable: desc?.configurable ?? true,
         enumerable: desc?.enumerable ?? false,
@@ -322,7 +343,9 @@ export function installWebRTCOverride(): void {
   // page cached a reference pre-install) still reports native-
   // looking text. The wrapped class is already registered in
   // `buildRTCPeerConnectionWrapper`.
-  if (!overrideRegistry.has(OriginalRTCPeerConnection as unknown as (...a: unknown[]) => unknown)) {
+  if (
+    !mapHas(overrideRegistry, OriginalRTCPeerConnection as unknown as (...a: unknown[]) => unknown)
+  ) {
     registerOverride(
       OriginalRTCPeerConnection as unknown as (...args: unknown[]) => unknown,
       "RTCPeerConnection"

@@ -544,6 +544,10 @@ Anti-fingerprinting infrastructure. Key exports:
 - `stripConstruct(fn)` — Wrap in method shorthand to remove `[[Construct]]` and `prototype`
 - `installOverride(target, prop, overrideFn)` — Full install: register, disguise, define property. Auto-wraps function expressions via `stripConstruct`.
 
+### Built-ins the page can replace
+
+A page can replace any built-in after the extension has installed, and the replacement is handed whatever is called through it. So the injected script and the worker payload capture every built-in they use before any page script runs (`src/shared/intrinsics.ts`, and the block at the top of `SPOOF_MASK_HELPERS`), and look none up afterwards: no `.call` / `.apply`, live `Reflect`, prototype methods on their own values, `for...of` or spread. Objects a native reads are cut off `Object.prototype`, and the DOM readers that frame patching and the settings listener depend on are captured too. Without this a few lines of page script could read the real time zone and location: a replaced `Reflect.construct` was handed the native `Intl.DateTimeFormat`. `tests/e2e/intrinsics.spec.ts` hooks everything it can reach and fails on any call from the extension.
+
 #### safe-random.ts
 
 Randomness the page can't observe. Overrides must never call the page's `Math.random`: a page can wrap it and see calls native code never makes, and its xorshift128+ stream (V8, SpiderMonkey, JavaScriptCore) is predictable, so a consumed value shows as a skip.
