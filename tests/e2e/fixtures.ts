@@ -144,6 +144,15 @@ function handler(otherOrigin: () => string) {
       case "/early-subclass":
         return send("text/html", EARLY_SUBCLASS);
       case "/frame-probe":
+        if (url.searchParams.has("csp-sandbox")) {
+          // Served sandboxed by its own CSP: an opaque origin on the page's own site.
+          res.writeHead(200, {
+            "content-type": "text/html",
+            "cache-control": "no-store",
+            "content-security-policy": "sandbox allow-scripts",
+          });
+          return res.end(probeDocument());
+        }
         return send("text/html", probeDocument());
       case "/makes-data-frame": {
         // A frame that creates its own data: frame, which reports with the tag.

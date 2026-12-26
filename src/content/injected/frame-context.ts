@@ -27,22 +27,48 @@ function ancestorOrigins(loc: Location): string[] | null {
   }
 }
 
-/**
- * A `data:` or `srcdoc` document the page wrote itself: no ancestor with an
- * origin other than the top page's. A `data:` frame that a third-party frame
- * creates names that frame's origin among its ancestors and isn't one. Where
- * the engine has no `ancestorOrigins`, the protocol decides alone.
- */
-export function isPageAuthoredOpaqueDocument(loc: Location = location): boolean {
-  if (loc.protocol !== "data:" && loc.href !== "about:srcdoc") return false;
-  const origins = ancestorOrigins(loc);
-  if (origins === null || origins.length === 0) return true;
+/** Whether every ancestor is the top page's origin or opaque (`"null"`). */
+function ancestorsAreThePage(origins: readonly string[]): boolean {
   const top = origins[origins.length - 1];
   for (let i = 0; i < origins.length; i++) {
     const origin = origins[i];
     if (origin !== "null" && origin !== top) return false;
   }
   return true;
+}
+
+/**
+ * A document the page wrote itself that is cross-origin to the top only because
+ * it's opaque, so its workers would keep the real zone (issue #295 and its
+ * verification, P8):
+ *   - `data:` and `srcdoc` documents;
+ *   - `blob:` documents (one a `data:` frame made, whose origin is opaque);
+ *   - `about:blank` with an opaque origin (one a `data:` frame wrote into);
+ *   - an http(s) document of the top page's own origin that the browser
+ *     sandboxed (CSP `sandbox`, or a sandboxed frame of the page's own URL).
+ * In each case no ancestor may have an origin other than the top page's: a
+ * third-party frame's own opaque children are left alone, as the frame is.
+ * Where the engine has no `ancestorOrigins`, the first three are decided by
+ * the protocol alone and the last isn't accepted.
+ */
+export function isPageAuthoredOpaqueDocument(
+  loc: Location = location,
+  win: Window = window
+): boolean {
+  const origins = ancestorOrigins(loc);
+  const protocol = loc.protocol;
+  if (protocol === "http:" || protocol === "https:") {
+    if (!hasOpaqueOrigin(win) || origins === null || origins.length === 0) return false;
+    return loc.origin === origins[origins.length - 1] && ancestorsAreThePage(origins);
+  }
+  const opaque =
+    protocol === "data:" ||
+    protocol === "blob:" ||
+    loc.href === "about:srcdoc" ||
+    (protocol === "about:" && hasOpaqueOrigin(win));
+  if (!opaque) return false;
+  if (origins === null || origins.length === 0) return true;
+  return ancestorsAreThePage(origins);
 }
 
 /**
