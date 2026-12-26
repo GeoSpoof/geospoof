@@ -42,6 +42,7 @@ and update with the next uploaded version.
 | `listing-copy.pt-BR.md` | Portuguese (Brazil)  | pt-BR      |
 | `listing-copy.ru.md`    | Russian              | ru         |
 | `listing-copy.sv.md`    | Swedish              | sv-SE      |
+| `listing-copy.uk.md`    | Ukrainian            | uk         |
 | `listing-copy.vi.md`    | Vietnamese           | vi         |
 | `listing-copy.zh-CN.md` | Chinese (China)      | zh-CN      |
 | `listing-copy.zh-TW.md` | Chinese (Taiwan)     | zh-TW      |

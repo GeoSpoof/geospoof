@@ -680,7 +680,7 @@
     "description": "Header for the date/time overrides section."
   },
   "details_section_temporal": {
-    "message": "Часові параметри",
+    "message": "Temporal",
     "description": "Header for the Temporal API overrides section."
   },
   "details_section_xslt": {
@@ -696,7 +696,7 @@
     "description": "Header for the anti-fingerprinting and structural overrides section."
   },
   "details_keyOverrides": {
-    "message": "Перевизначення ключів (де доступно)",
+    "message": "Основні перевизначення (де доступно)",
     "description": "Title of the summary line above the grouped list of overridden APIs."
   },
   "advanced_button": {
@@ -866,11 +866,11 @@
     "description": "A distance, 10 kilometers, in metric units. Shown in the Distance list ('Within 2 km') and alone on the Settings row 'Randomize location' ('2 km · Hourly'). Use the local short unit symbol and number format, with a space before the unit."
   },
   "randomize_value_100m_imperial": {
-    "message": "330 футів",
+    "message": "330 фт",
     "description": "A distance, 330 feet: the label for 100 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
   },
   "randomize_value_200m_imperial": {
-    "message": "660 футів",
+    "message": "660 фт",
     "description": "A distance, 660 feet: the label for 200 meters where distances are shown in US units (the computer's time zone is in the United States, Liberia or Myanmar). Use the local short unit symbol and number format, with a space before the unit."
   },
   "randomize_value_500m_imperial": {
