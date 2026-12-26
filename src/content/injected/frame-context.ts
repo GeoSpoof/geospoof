@@ -5,7 +5,7 @@
  */
 
 /** Protocols of documents whose content the embedding page supplies. */
-import { nativeCall } from "@/shared/intrinsics";
+import { nativeCall, stringStartsWith } from "@/shared/intrinsics";
 function isOpaqueProtocol(protocol: string): boolean {
   return protocol === "data:" || protocol === "about:" || protocol === "blob:";
 }
@@ -19,7 +19,9 @@ function ancestorOrigins(loc: Location): string[] | null {
     for (let i = 0; i < list.length; i++) {
       const origin = list.item(i);
       if (typeof origin !== "string") return null;
-      out.push(origin);
+      // Firefox lists an opaque ancestor as `moz-nullprincipal:{…}?<creator>`
+      // where Chromium lists `"null"`. Read both as opaque.
+      out.push(stringStartsWith(origin, "moz-nullprincipal:") ? "null" : origin);
     }
     return out;
   } catch {

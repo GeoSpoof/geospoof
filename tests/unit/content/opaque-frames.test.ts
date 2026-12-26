@@ -197,6 +197,13 @@ describe("isPageAuthoredOpaqueDocument: worker patching in data: and srcdoc docu
       expect(check(opaqueWin("blob:null/1234", ["null", "https://b.example", PAGE]))).toBe(false);
     });
 
+    test("Firefox's moz-nullprincipal ancestor reads as opaque", () => {
+      const moz = "moz-nullprincipal:{ab06f333-5d09-40ac-a31d-996f9e8a06e1}?https://a.example";
+      expect(check(opaqueWin("about:blank", [moz, PAGE]))).toBe(true);
+      expect(check(opaqueWin("blob:null/1", [moz, PAGE]))).toBe(true);
+      expect(check(opaqueWin("about:blank", [moz, "https://b.example", PAGE]))).toBe(false);
+    });
+
     test("an about:blank frame a data: frame wrote into, but not a same-origin one", () => {
       expect(check(opaqueWin("about:blank", ["null", PAGE]))).toBe(true);
       const sameOrigin = fakeWindow({ href: "about:blank", ancestors: [PAGE] });
