@@ -355,8 +355,8 @@ describe("Location precision cadence keys are present in every locale", () => {
     "advanced_precisionCadence_day",
   ];
 
-  test("all 13 locales are covered", () => {
-    expect(listLocales()).toHaveLength(13);
+  test("all 14 locales are covered", () => {
+    expect(listLocales()).toHaveLength(14);
   });
 
   describe.each(listLocales())("%s", (locale) => {
@@ -464,6 +464,7 @@ describe("Randomize location keys are present in every locale", () => {
     pt_BR: ["m", "km", "ft", "mi"],
     ru: ["м", "км", "фт", "ми"],
     sv: ["m", "km", "fot", "mi"],
+    uk: ["м", "км", "фт", "милі"],
     vi: ["m", "km", "ft", "dặm"],
     zh_CN: ["米", "公里", "英尺", "英里"],
     zh_TW: ["公尺", "公里", "英尺", "英里"],
