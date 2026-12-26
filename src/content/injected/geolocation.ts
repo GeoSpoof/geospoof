@@ -19,6 +19,7 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { waitForSettings } from "./settings-listener";
+import { geolocationBlockedByPolicy, hasOpaqueOrigin } from "./frame-context";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { now } from "@/shared/utils/safe-time";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
@@ -432,6 +433,23 @@ export interface GeolocationOverrideRealm {
   nativeClearWatch: NativeGeoMethod;
   buildPosition: () => SpoofedGeolocationPosition;
   isAlive: () => boolean;
+  /**
+   * The realm's Permissions Policy forbids geolocation
+   * (`geolocationBlockedByPolicy`). The browser then refuses every request,
+   * so the overrides hand each call to the native method, which fails the way
+   * a page without GeoSpoof sees. No position reaches the page either way.
+   */
+  policyDenies?: boolean;
+  /**
+   * The realm's document has an opaque origin (`data:`, sandboxed). The
+   * browser refuses geolocation there unless the embedder delegated it, and
+   * Firefox exposes no policy to read that from. So each request asks the
+   * native API first, as with "keep the location prompt": a refusal reaches
+   * the page as the browser gave it, and on success the real position is
+   * discarded and the spoofed one delivered. The real position never reaches
+   * the page.
+   */
+  nativeFirst?: boolean;
 }
 
 /** The three geolocation method overrides produced for a realm. */
@@ -543,6 +561,11 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       reproduceNativeGeoError(this, realm.nativeGetCurrentPosition, arguments);
       return;
     }
+    if (realm.policyDenies === true) {
+      realm.origGetCurrentPosition(successCallback, errorCallback, options);
+      return;
+    }
+    const askNative = preserveGeolocationPrompt || realm.nativeFirst === true;
     logger.debug(
       "getCurrentPosition called — settingsReceived:",
       settingsReceived,
@@ -571,7 +594,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     if (settingsReceived) {
       // Settings already loaded — respond immediately
       if (spoofingEnabled && spoofedLocation) {
-        if (preserveGeolocationPrompt) {
+        if (askNative) {
           respondViaNativePrompt(successCallback, errorCallback, options);
         } else {
           emitSpoofedPosition(successCallback);
@@ -607,7 +630,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
         }
         logger.debug(`getCurrentPosition: waitForSettings resolved after ${waited.toFixed(1)}ms`);
         if (spoofingEnabled && spoofedLocation) {
-          if (preserveGeolocationPrompt) {
+          if (askNative) {
             respondViaNativePrompt(successCallback, errorCallback, options);
           } else {
             emitSpoofedPosition(successCallback);
@@ -644,8 +667,11 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       // invalid input); this return only satisfies the number return type.
       return 0;
     }
+    if (realm.policyDenies === true) {
+      return realm.origWatchPosition(successCallback, errorCallback, options);
+    }
     if (spoofingEnabled && spoofedLocation) {
-      if (preserveGeolocationPrompt) {
+      if (preserveGeolocationPrompt || realm.nativeFirst === true) {
         // Preserve-prompt mode: let the real API drive both the native permission
         // prompt and the native re-fire cadence, but substitute spoofed coords on
         // every update so the real location never reaches the page. Denials/errors
@@ -788,6 +814,9 @@ export function installGeolocationOverrides(): void {
     // Top-level realm: build in the default (top) realm; always alive.
     buildPosition: () => createGeolocationPosition(spoofedLocation!),
     isAlive: () => true,
+    policyDenies: geolocationBlockedByPolicy(),
+    // Not Safari (unchanged and unmeasured there).
+    nativeFirst: !__SAFARI__ && hasOpaqueOrigin(),
   });
   installOverride(Geolocation.prototype, "getCurrentPosition", overrides.getCurrentPosition, 1);
   installOverride(Geolocation.prototype, "watchPosition", overrides.watchPosition, 1);

@@ -1,0 +1,371 @@
+/**
+ * Opaque frames (issue #295), page side: which frames the scripts leave to
+ * the parent, which frames a top-scoped seed reaches, the seed listener, and
+ * geolocation where the browser would refuse it.
+ */
+import { describe, test, expect, vi, beforeEach } from "vitest";
+import { isParentPatchedFrame } from "@/content/frame-guard";
+import {
+  geolocationBlockedByPolicy,
+  hasOpaqueOrigin,
+  isPageAuthoredOpaqueDocument,
+  topScopedSeedApplies,
+} from "@/content/injected/frame-context";
+
+const SECURITY_ERROR = () => {
+  throw new DOMException("Blocked a frame", "SecurityError");
+};
+
+interface FakeWindowOptions {
+  protocol?: string;
+  href?: string;
+  parentReadable?: boolean;
+  topReadable?: boolean;
+  isTop?: boolean;
+  ancestors?: string[] | null;
+  origin?: string;
+}
+
+/** A frame window whose parent and top windows throw on `location` reads when cross-origin. */
+function fakeWindow(o: FakeWindowOptions): Window {
+  const readable = (ok: boolean) =>
+    ({
+      get location() {
+        if (!ok) SECURITY_ERROR();
+        return { href: "https://a.example/" };
+      },
+    }) as unknown as Window;
+  const top = readable(o.topReadable ?? true);
+  const list = o.ancestors ?? null;
+  const location = {
+    protocol: o.protocol ?? "about:",
+    href: o.href ?? `${o.protocol ?? "about:"}blank`,
+    ancestorOrigins:
+      list === null ? undefined : { length: list.length, item: (i: number) => list[i] ?? null },
+  };
+  const win = {
+    location,
+    origin: o.origin ?? "https://a.example",
+    parent: readable(o.parentReadable ?? true),
+    top,
+  } as unknown as Window & { top: Window };
+  if (o.isTop) win.top = win;
+  return win;
+}
+
+describe("isParentPatchedFrame: the about:blank double-patch guard", () => {
+  test("a same-origin about:blank or srcdoc frame under a readable parent and top", () => {
+    expect(isParentPatchedFrame(fakeWindow({}))).toBe(true);
+    expect(isParentPatchedFrame(fakeWindow({ href: "about:srcdoc" }))).toBe(true);
+  });
+
+  test("the top window is never skipped", () => {
+    expect(isParentPatchedFrame(fakeWindow({ isTop: true }))).toBe(false);
+  });
+
+  test("http(s), data: and blob: frames are never skipped", () => {
+    for (const protocol of ["https:", "http:", "data:", "blob:"]) {
+      expect(isParentPatchedFrame(fakeWindow({ protocol })), protocol).toBe(false);
+    }
+  });
+
+  test("about:blank under an unreadable parent (an opaque frame) installs its own", () => {
+    expect(isParentPatchedFrame(fakeWindow({ parentReadable: false }))).toBe(false);
+  });
+
+  test("about:blank inside a cross-origin frame installs its own: that frame doesn't patch iframes", () => {
+    expect(isParentPatchedFrame(fakeWindow({ topReadable: false }))).toBe(false);
+  });
+});
+
+describe("topScopedSeedApplies: seeds that follow the top page", () => {
+  test("the top frame", () => {
+    expect(topScopedSeedApplies(fakeWindow({ isTop: true, protocol: "https:" }))).toBe(true);
+  });
+
+  test("an opaque frame whose ancestors all have the top page's origin", () => {
+    for (const protocol of ["data:", "about:", "blob:"]) {
+      const w = fakeWindow({ protocol, ancestors: ["https://a.example", "https://a.example"] });
+      expect(topScopedSeedApplies(w), protocol).toBe(true);
+    }
+  });
+
+  test("not an http(s) subframe, even a same-origin one", () => {
+    expect(
+      topScopedSeedApplies(fakeWindow({ protocol: "https:", ancestors: ["https://a.example"] }))
+    ).toBe(false);
+  });
+
+  test("not an opaque frame inside a third-party frame", () => {
+    const w = fakeWindow({
+      protocol: "data:",
+      ancestors: ["https://b.example", "https://a.example"],
+    });
+    expect(topScopedSeedApplies(w)).toBe(false);
+  });
+
+  test("not an opaque frame nested in another opaque frame: its creator can't be known", () => {
+    // A sandboxed third-party frame also reads "null", and a data: frame it
+    // creates is matched as that third party.
+    const w = fakeWindow({ protocol: "data:", ancestors: ["null", "https://a.example"] });
+    expect(topScopedSeedApplies(w)).toBe(false);
+  });
+
+  test("not where the engine has no ancestorOrigins", () => {
+    expect(topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: null }))).toBe(false);
+    expect(topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: [] }))).toBe(false);
+  });
+});
+
+describe("isPageAuthoredOpaqueDocument: worker patching in data: and srcdoc documents", () => {
+  const loc = (href: string, ancestors: string[] | null) =>
+    fakeWindow({ protocol: href.slice(0, href.indexOf(":") + 1), href, ancestors }).location;
+
+  test("data: and srcdoc documents the page made", () => {
+    expect(isPageAuthoredOpaqueDocument(loc("data:text/html,x", ["https://a.example"]))).toBe(true);
+    expect(isPageAuthoredOpaqueDocument(loc("about:srcdoc", ["https://a.example"]))).toBe(true);
+    expect(
+      isPageAuthoredOpaqueDocument(loc("data:text/html,x", ["null", "https://a.example"]))
+    ).toBe(true);
+    expect(isPageAuthoredOpaqueDocument(loc("data:text/html,x", null))).toBe(true);
+  });
+
+  test("not one a third-party frame made, and not other documents", () => {
+    expect(
+      isPageAuthoredOpaqueDocument(
+        loc("data:text/html,x", ["https://b.example", "https://a.example"])
+      )
+    ).toBe(false);
+    expect(isPageAuthoredOpaqueDocument(loc("https://b.example/", ["https://a.example"]))).toBe(
+      false
+    );
+    expect(isPageAuthoredOpaqueDocument(loc("about:blank", ["https://a.example"]))).toBe(false);
+  });
+});
+
+describe("geolocation policy and opaque origins", () => {
+  const doc = (allows: unknown) =>
+    ({ featurePolicy: { allowsFeature: allows } }) as unknown as Document;
+
+  test("blocked only when the policy says geolocation isn't allowed", () => {
+    expect(geolocationBlockedByPolicy(doc(() => false))).toBe(true);
+    expect(geolocationBlockedByPolicy(doc(() => true))).toBe(false);
+    expect(geolocationBlockedByPolicy({} as Document)).toBe(false); // Firefox: no featurePolicy
+    expect(
+      geolocationBlockedByPolicy(
+        doc(() => {
+          throw new Error("x");
+        })
+      )
+    ).toBe(false);
+  });
+
+  test("an opaque origin serializes as null", () => {
+    expect(hasOpaqueOrigin(fakeWindow({ origin: "null" }))).toBe(true);
+    expect(hasOpaqueOrigin(fakeWindow({ origin: "https://a.example" }))).toBe(false);
+  });
+});
+
+// ─────────────────────────────── Seed listener ───────────────────────────────
+
+describe("applySeedMessage", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  async function load() {
+    const state = await import("@/content/injected/state");
+    const seed = await import("@/content/injected/seed");
+    return { state, seed };
+  }
+
+  test("scope any: zone, locale and WebRTC apply before settings arrive", async () => {
+    const { state, seed } = await load();
+    seed.applySeedMessage("s:a");
+    seed.applySeedMessage("z:Asia/Tokyo");
+    seed.applySeedMessage("l:ja-JP|ja-JP,ja");
+    seed.applySeedMessage("w:1");
+    expect(state.spoofingEnabled).toBe(true);
+    expect(state.timezoneData).toMatchObject({
+      identifier: "Asia/Tokyo",
+      offset: 540,
+      dstOffset: 0,
+    });
+    expect(state.localeData).toEqual({ tag: "ja-JP", languages: ["ja-JP", "ja"] });
+    expect(state.webrtcProtectionEnabled).toBe(true);
+    // A seed carries no location and never stands in for the settings.
+    expect(state.spoofedLocation).toBeNull();
+    expect(state.settingsReceived).toBe(false);
+  });
+
+  test("a DST zone gets its seasonal difference", async () => {
+    const { state, seed } = await load();
+    seed.applySeedMessage("s:a");
+    seed.applySeedMessage("z:Europe/Paris");
+    expect(state.timezoneData?.dstOffset).toBe(60);
+  });
+
+  test("nothing applies without a scope first, and each kind applies once", async () => {
+    const { state, seed } = await load();
+    seed.applySeedMessage("z:Asia/Tokyo");
+    expect(state.timezoneData).toBeNull();
+    seed.applySeedMessage("s:a");
+    seed.applySeedMessage("z:Asia/Tokyo");
+    seed.applySeedMessage("z:Europe/Paris");
+    expect(state.timezoneData?.identifier).toBe("Asia/Tokyo");
+  });
+
+  test("scope top: applies in the top window (jsdom's)", async () => {
+    const { state, seed } = await load();
+    seed.applySeedMessage("s:t");
+    seed.applySeedMessage("z:Asia/Tokyo");
+    expect(state.timezoneData?.identifier).toBe("Asia/Tokyo");
+  });
+
+  test("ignored once the real settings have arrived", async () => {
+    const { state, seed } = await load();
+    state.setSettingsReceived(true);
+    seed.applySeedMessage("s:a");
+    seed.applySeedMessage("z:Asia/Tokyo");
+    expect(state.timezoneData).toBeNull();
+    expect(state.spoofingEnabled).toBe(false);
+  });
+
+  test("malformed messages and zones the engine doesn't know change nothing", async () => {
+    const { state, seed } = await load();
+    seed.applySeedMessage(42);
+    seed.applySeedMessage("s:a");
+    seed.applySeedMessage("z:Not/AZone");
+    seed.applySeedMessage("l:fr-FR|en-US");
+    seed.applySeedMessage("l:nobar");
+    expect(state.timezoneData).toBeNull();
+    expect(state.localeData).toBeNull();
+  });
+
+  test("the zone the engine already reports is left to the engine", async () => {
+    const { state, seed } = await load();
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    seed.applySeedMessage("s:a");
+    seed.applySeedMessage(`z:${own}`);
+    expect(state.timezoneData).toBeNull();
+    expect(state.spoofingEnabled).toBe(true);
+  });
+
+  test("the listener takes the per-build seed event", async () => {
+    const { state, seed } = await load();
+    seed.installSeedListener();
+    const name = `${state.EVENT_NAME}_s`;
+    window.dispatchEvent(new CustomEvent(name, { detail: "s:a" }));
+    window.dispatchEvent(new CustomEvent(name, { detail: "z:Asia/Tokyo" }));
+    expect(state.timezoneData?.identifier).toBe("Asia/Tokyo");
+  });
+});
+
+// ─────────────────────────────── Geolocation ───────────────────────────────
+
+describe("geolocation where the browser would refuse it", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  const DENIED = { code: 1, message: "User denied Geolocation" };
+
+  async function overrides(
+    realm: { policyDenies?: boolean; nativeFirst?: boolean },
+    native: "deny" | "grant"
+  ) {
+    const state = await import("@/content/injected/state");
+    const { buildGeolocationOverrides } = await import("@/content/injected/geolocation");
+    state.setSettingsReceived(true);
+    state.setSpoofingEnabled(true);
+    state.setSpoofedLocation({ latitude: 35.6762, longitude: 139.6503, accuracy: 45 });
+    const realGet = vi.fn((ok: PositionCallback, err?: PositionErrorCallback | null) => {
+      if (native === "deny") err?.(DENIED as GeolocationPositionError);
+      else ok({ coords: { latitude: 1, longitude: 2 } } as GeolocationPosition);
+    });
+    const realWatch = vi.fn(() => 77);
+    class Geo {}
+    const o = buildGeolocationOverrides({
+      Geolocation: Geo,
+      origGetCurrentPosition: realGet,
+      origWatchPosition: realWatch,
+      origClearWatch: vi.fn(),
+      nativeGetCurrentPosition: vi.fn(),
+      nativeWatchPosition: vi.fn(),
+      nativeClearWatch: vi.fn(),
+      buildPosition: () => ({
+        coords: {
+          latitude: 35.6762,
+          longitude: 139.6503,
+          accuracy: 45,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          speed: null,
+        },
+        timestamp: 0,
+      }),
+      isAlive: () => true,
+      ...realm,
+    });
+    return { o, geo: new Geo(), realGet, realWatch };
+  }
+
+  const call = (o: Awaited<ReturnType<typeof overrides>>) =>
+    new Promise<string>((resolve) => {
+      o.o.getCurrentPosition.call(
+        o.geo,
+        (p) => resolve(`pos ${p.coords.latitude}`),
+        (e) => resolve(`err${e.code}`)
+      );
+    });
+
+  test("a policy that forbids geolocation: the native refusal, as without GeoSpoof", async () => {
+    const o = await overrides({ policyDenies: true }, "deny");
+    expect(await call(o)).toBe("err1");
+    expect(o.o.watchPosition.call(o.geo, () => undefined)).toBe(77);
+  });
+
+  test("an opaque frame asks the native API first: a refusal passes through", async () => {
+    const o = await overrides({ nativeFirst: true }, "deny");
+    expect(await call(o)).toBe("err1");
+    expect(o.realGet).toHaveBeenCalledOnce();
+  });
+
+  test("an opaque frame the embedder delegated to: the real position is replaced", async () => {
+    const o = await overrides({ nativeFirst: true }, "grant");
+    expect(await call(o)).toBe("pos 35.6762");
+  });
+
+  test("other frames stay prompt-free", async () => {
+    const o = await overrides({}, "deny");
+    expect(await call(o)).toBe("pos 35.6762");
+    expect(o.realGet).not.toHaveBeenCalled();
+  });
+
+  test("permissions.query gives the browser's answer where geolocation is refused or native-first", async () => {
+    const state = await import("@/content/injected/state");
+    const { buildPermissionsQueryOverride } = await import("@/content/injected/permissions");
+    state.setSettingsReceived(true);
+    state.setSpoofingEnabled(true);
+    class Perms {}
+    const boundQuery = vi.fn(() => Promise.resolve({ state: "denied" } as PermissionStatus));
+    for (const realm of [{ policyDenies: true }, { nativeFirst: true }]) {
+      const q = buildPermissionsQueryOverride({
+        Permissions: Perms,
+        nativeQueryUnbound: undefined,
+        boundQuery,
+        PermissionStatusCtor: undefined,
+        ...realm,
+      });
+      expect((await q.call(new Perms(), { name: "geolocation" })).state).toBe("denied");
+    }
+    const open = buildPermissionsQueryOverride({
+      Permissions: Perms,
+      nativeQueryUnbound: undefined,
+      boundQuery,
+      PermissionStatusCtor: undefined,
+    });
+    expect((await open.call(new Perms(), { name: "geolocation" })).state).toBe("granted");
+  });
+});

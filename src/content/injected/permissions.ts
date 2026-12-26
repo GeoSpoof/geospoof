@@ -15,6 +15,7 @@ import {
 } from "./state";
 import { installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { waitForSettings } from "./settings-listener";
+import { geolocationBlockedByPolicy, hasOpaqueOrigin } from "./frame-context";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -89,6 +90,18 @@ export interface PermissionsRealm {
   boundQuery: (descriptor: PermissionDescriptor) => Promise<PermissionStatus>;
   /** The realm's `PermissionStatus` constructor, for a prototype-correct spoofed status. */
   PermissionStatusCtor: { prototype: object } | undefined;
+  /**
+   * The realm's Permissions Policy forbids geolocation
+   * (`geolocationBlockedByPolicy`): a geolocation query gets the browser's own
+   * answer, matching the native refusal `getCurrentPosition` gives there.
+   */
+  policyDenies?: boolean;
+  /**
+   * The realm's document has an opaque origin: a geolocation query gets the
+   * browser's own answer, as `getCurrentPosition` asks the native API first
+   * there (`GeolocationOverrideRealm.nativeFirst`).
+   */
+  nativeFirst?: boolean;
 }
 
 /**
@@ -109,7 +122,7 @@ export function buildPermissionsQueryOverride(
   const spoofedOrGenuine = (
     descriptor: PermissionDescriptor
   ): Promise<PermissionStatus> | PermissionStatus =>
-    spoofingEnabled && !preserveGeolocationPrompt
+    spoofingEnabled && !preserveGeolocationPrompt && realm.nativeFirst !== true
       ? createSpoofedPermissionStatus(realm.PermissionStatusCtor)
       : realm.boundQuery(descriptor);
 
@@ -136,6 +149,7 @@ export function buildPermissionsQueryOverride(
     }
     try {
       if (descriptor?.name === "geolocation") {
+        if (realm.policyDenies === true) return realm.boundQuery(descriptor);
         logger.debug("permissions.query: intercepted geolocation check", {
           spoofingEnabled,
           settingsReceived,
@@ -191,6 +205,8 @@ export function installPermissionsOverride(): void {
     nativeQueryUnbound: nativePermissionsQuery as PermissionsRealm["nativeQueryUnbound"],
     boundQuery: originalPermissionsQuery,
     PermissionStatusCtor: typeof PermissionStatus !== "undefined" ? PermissionStatus : undefined,
+    policyDenies: geolocationBlockedByPolicy(),
+    nativeFirst: !__SAFARI__ && hasOpaqueOrigin(),
   });
 
   installOverride(Permissions.prototype, "query", override, 1);

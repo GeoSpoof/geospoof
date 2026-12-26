@@ -1,5 +1,16 @@
 /**
- * Early-bootstrap registration (Firefox only).
+ * Early-bootstrap registration (Firefox and Chromium).
+ *
+ * Two channels share one plan (`planBootstrapScripts`), one queue and one
+ * write window:
+ *   - Static seeds (Firefox and Chromium, always on): MAIN-world content
+ *     scripts registered with `scripting.registerContentScripts` whose files
+ *     carry the time zone, Reported Language and WebRTC flag, one value per
+ *     file (`shared/seed/catalog.ts`, `planSeedRegistrations` below). They
+ *     reach opaque frames through `matchOriginAsFallback` (issue #295).
+ *   - The `userScripts` bootstrap (Firefox, opt-in "Instant timezone
+ *     protection"), described below, which inlines a full payload with the
+ *     location and can carry a site-group gate.
  *
  * The injected content script runs at document_start but receives the spoofing
  * settings asynchronously, which leaves a brief window where the *synchronous*
@@ -79,6 +90,14 @@ import { hostToASCII } from "@/shared/utils/idn";
 import { computeEffectiveSiteLocations, decomposePattern, isValidIpv4 } from "@/shared/utils/scope";
 import { compareSpecificity, siteLocationSpecificity } from "@/shared/utils/site-locations";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
+import { resolvePageLocale } from "@/shared/locale/resolver";
+import {
+  SEED_WEBRTC_PATH,
+  seedLanguages,
+  seedLocalePath,
+  seedScopePath,
+  seedZonePath,
+} from "@/shared/seed/catalog";
 import { buildBootstrapPayload } from "./page-payload";
 import { RESTRICTED_DOMAINS } from "./restricted-url";
 import {
@@ -609,7 +628,7 @@ let latestSettings: Settings | null = null;
  */
 let waitingForSiteGroups = false;
 
-if (__FIREFOX__) {
+if (!__SAFARI__) {
   onSiteGroupCacheLoaded(() => {
     if (!waitingForSiteGroups || latestSettings === null) return;
     waitingForSiteGroups = false;
@@ -640,7 +659,7 @@ export interface BootstrapWriteWindow {
 }
 
 /**
- * Open a write window. Firefox-only; call once per write that changes what the
+ * Open a write window. Firefox and Chromium; call once per write that changes what the
  * early scripts seed, before the storage write: every `saveSettings`, and every
  * site group data write that changes what a referenced token matches
  * (`writeSiteGroupDataReplacingBootstrap` in `site-groups.ts`). A settings
@@ -661,13 +680,15 @@ export function openBootstrapWriteWindow(): BootstrapWriteWindow {
   generation += 1;
 
   let removed: Promise<void> | null = null;
-  const api = getUserScriptsApi();
-  if (api) {
+  const api = __FIREFOX__ ? getUserScriptsApi() : null;
+  const seeds = getSeedApi();
+  if (api || seeds) {
     // Queued, so it runs after any in-flight register has settled. Never rejects.
     const job = queue.then(async () => {
       try {
         // Unfiltered, as in registerNow.
-        await api.unregister();
+        if (api) await api.unregister();
+        if (seeds) await removeSeeds(seeds);
       } catch (error) {
         logger.warn(
           "[bootstrap] couldn't remove the early scripts before a write (continuing):",
@@ -701,7 +722,7 @@ export function openBootstrapWriteWindow(): BootstrapWriteWindow {
     async failed(load: () => Promise<Settings>): Promise<void> {
       if (closed) return;
       try {
-        if (!getUserScriptsApi()) return;
+        if (!(__FIREFOX__ && getUserScriptsApi()) && !getSeedApi()) return;
         const s = await load();
         logger.debug("[bootstrap] write failed; re-registering what's still stored");
         stored(s); // closes, then registers
@@ -740,7 +761,7 @@ function boundedWait(job: Promise<void>): Promise<void> {
  * Register (or refresh) the document_start bootstrap user scripts to reflect
  * the current settings, or remove them when there's nothing to seed.
  *
- * Firefox-only and best-effort; safe to call on any settings change and on
+ * Firefox and Chromium, best-effort; safe to call on any settings change and on
  * startup. Idempotent. Calls run one after another in call order, and the last
  * call wins: without that, two overlapping calls could unregister twice, then
  * register A, then fail to register B on the duplicate ids and leave A's stale
@@ -753,8 +774,8 @@ function boundedWait(job: Promise<void>): Promise<void> {
  * stored don't stay installed.
  */
 export function updateBootstrapRegistration(settings: Settings): Promise<void> {
-  // Compiled out entirely on Chromium / Safari builds.
-  if (!__FIREFOX__) return Promise.resolve();
+  // Compiled out entirely on Safari builds: no seeds, no userScripts.
+  if (__SAFARI__) return Promise.resolve();
 
   const r = readRevision(settings.revision);
   if (isOlderRevision(r, newestRevision)) {
@@ -773,17 +794,26 @@ export function updateBootstrapRegistration(settings: Settings): Promise<void> {
 }
 
 async function registerNow(settings: Settings, gen: number): Promise<void> {
-  const api = getUserScriptsApi();
-  if (!api) {
-    // userScripts permission not yet granted (it's an optional-only permission
-    // the user opts into via the popup) or the API is unavailable on this
-    // build. Nothing to register; the async settings path still applies the
-    // spoof shortly after document_start.
-    logger.debug(
-      "[bootstrap] browser.userScripts unavailable — permission not granted yet; skipping registration"
-    );
+  const seeds = getSeedApi();
+  const api = __FIREFOX__ ? getUserScriptsApi() : null;
+  if (!api && !seeds) {
+    logger.debug("[bootstrap] no scripting or userScripts API; skipping registration");
     return;
   }
+  if (!api) {
+    // userScripts permission not yet granted (it's an optional-only permission
+    // the user opts into via the popup), or not Firefox: only the static seeds.
+    logger.debug("[bootstrap] browser.userScripts unavailable; registering the static seeds only");
+  }
+
+  // The static seeds first: they need no payloads, so they're in place soonest.
+  if (seeds) {
+    const ready = await siteGroupsReadyFor(settings, gen);
+    if (ready === "stale") return;
+    if (ready === "ok") await syncSeeds(seeds, settings, gen);
+    else await removeSeeds(seeds).catch(() => undefined);
+  }
+  if (!api) return;
 
   try {
     // Remove the live scripts before building their replacements. They were
@@ -798,25 +828,8 @@ async function registerNow(settings: Settings, gen: number): Promise<void> {
     await api.unregister();
     if (gen !== generation) return; // a newer call registers its own settings
 
-    // The plan needs these settings' group data. loadSettings() normally
-    // loaded it, but if that read failed the cache is still unloaded, and
-    // planning with `{}` would seed the main zone on a denied group's hosts.
-    // Try once more; if storage still can't be read, register nothing (absent,
-    // never wrong) until a later read fills the cache (`waitingForSiteGroups`).
-    if (!siteGroupCacheLoaded() && referencedSiteGroupTokens(settings).length > 0) {
-      try {
-        await loadSiteGroupCache();
-      } catch (error) {
-        waitingForSiteGroups = true;
-        logger.warn(
-          "[bootstrap] couldn't read site group data; no early scripts until it loads:",
-          error
-        );
-        return;
-      }
-      if (gen !== generation) return;
-    }
-    waitingForSiteGroups = false;
+    const ready = await siteGroupsReadyFor(settings, gen);
+    if (ready !== "ok") return;
 
     // Timed for the real-browser checks: build plus register.
     const started = Date.now();
@@ -870,5 +883,243 @@ async function registerNow(settings: Settings, gen: number): Promise<void> {
     // Never let bootstrap registration break settings flow — the async
     // CustomEvent path still delivers settings, just slightly later.
     logger.warn("[bootstrap] registration failed (continuing without it):", error);
+  }
+}
+
+/**
+ * The plan needs these settings' group data. loadSettings() normally loaded
+ * it, but if that read failed the cache is still unloaded, and planning with
+ * `{}` would seed the main zone on a denied group's hosts. Try once more; if
+ * storage still can't be read, register nothing (absent, never wrong) until a
+ * later read fills the cache (`waitingForSiteGroups`). `stale` when a newer
+ * call or a write overtook this one while it read.
+ */
+async function siteGroupsReadyFor(
+  settings: Settings,
+  gen: number
+): Promise<"ok" | "unavailable" | "stale"> {
+  if (!siteGroupCacheLoaded() && referencedSiteGroupTokens(settings).length > 0) {
+    try {
+      await loadSiteGroupCache();
+    } catch (error) {
+      waitingForSiteGroups = true;
+      logger.warn(
+        "[bootstrap] couldn't read site group data; no early scripts until it loads:",
+        error
+      );
+      return "unavailable";
+    }
+    if (gen !== generation) return "stale";
+  }
+  waitingForSiteGroups = false;
+  return "ok";
+}
+
+// ─────────────────────────────── Static seeds ───────────────────────────────
+//
+// Firefox and Chromium (issue #295). The same plan, registered through
+// `scripting.registerContentScripts` as files from `shared/seed/catalog.ts`
+// instead of inline code, so it needs no optional permission and reaches
+// opaque frames (`matchOriginAsFallback`). A file carries one value and no
+// location; the injected script applies it in `content/injected/seed.ts`.
+
+/** Id prefix of every seed registration. The extension version follows it. */
+export const SEED_ID_PREFIX = "gs-seed-";
+
+/** One planned seed registration. */
+export interface SeedRegistration {
+  id: string;
+  matches: string[];
+  excludeMatches: string[];
+  /** Scope file first, then the zone, then the locale and WebRTC files when they apply. */
+  js: string[];
+  /** Every frame: the files' scope decides in the page. */
+  allFrames: true;
+  /** Reach opaque frames by the origin that created them. Only where every match has the path `*`. */
+  matchOriginAsFallback: boolean;
+}
+
+/**
+ * Map a bootstrap plan to seed registrations. Pure. Under the plan's
+ * invariant (a seed may be absent but never wrong) an item gets no seed when:
+ *   - it needs an inline site-group gate, which a static file can't carry;
+ *   - it has no time zone, or the zone has no file;
+ *   - its Reported Language resolves to a tag without a file, or one whose
+ *     file lists other languages (seeding the zone without the language would
+ *     pair a spoofed zone with the real language for a moment).
+ * An item the plan limits to top frames gets scope `top`, which the page
+ * widens only to opaque frames whose ancestors all share one origin.
+ * `version` (the extension's) goes into the ids, so an update re-registers.
+ */
+export function planSeedRegistrations(
+  plan: readonly BootstrapPlanItem[],
+  version: string
+): SeedRegistration[] {
+  const out: SeedRegistration[] = [];
+  for (const item of plan) {
+    if (item.gate) continue;
+    const zone = item.settings.timezone?.identifier;
+    if (!zone) continue;
+    const zoneFile = seedZonePath(zone);
+    if (zoneFile === null) continue;
+    const js = [seedScopePath(item.allFrames ? "any" : "top"), zoneFile];
+    const locale = resolvePageLocale(
+      item.settings.localeSpoofing,
+      zone,
+      item.settings.proFeaturesBlocked
+    );
+    if (locale !== null) {
+      const localeFile = seedLocalePath(locale.tag);
+      if (localeFile === null) continue;
+      if (seedLanguages(locale.tag).join(",") !== locale.languages.join(",")) continue;
+      js.push(localeFile);
+    }
+    if (item.settings.webrtcProtection) js.push(SEED_WEBRTC_PATH);
+    out.push({
+      id: `${SEED_ID_PREFIX}${version}-${item.id}`,
+      matches: item.matches,
+      excludeMatches: item.excludeMatches,
+      js,
+      allFrames: true,
+      matchOriginAsFallback: item.matches.every((m) => m.endsWith("/*")),
+    });
+  }
+  return out;
+}
+
+/** The slice of `scripting` the seeds use. */
+interface SeedScriptsApi {
+  registerContentScripts: (scripts: Array<Record<string, unknown>>) => Promise<void>;
+  unregisterContentScripts: (filter?: { ids?: string[] }) => Promise<void>;
+  getRegisteredContentScripts: (filter?: {
+    ids?: string[];
+  }) => Promise<Array<Record<string, unknown>>>;
+}
+
+function getSeedApi(): SeedScriptsApi | null {
+  if (__SAFARI__) return null;
+  try {
+    const api = (browser as unknown as { scripting?: Partial<SeedScriptsApi> }).scripting;
+    if (
+      api &&
+      typeof api.registerContentScripts === "function" &&
+      typeof api.unregisterContentScripts === "function" &&
+      typeof api.getRegisteredContentScripts === "function"
+    ) {
+      return api as SeedScriptsApi;
+    }
+  } catch {
+    /* namespace not present */
+  }
+  return null;
+}
+
+function extensionVersion(): string {
+  try {
+    return browser.runtime.getManifest().version;
+  } catch {
+    return "0";
+  }
+}
+
+/** The ids of the seed registrations currently registered. */
+async function registeredSeeds(api: SeedScriptsApi): Promise<Array<Record<string, unknown>>> {
+  const all = await api.getRegisteredContentScripts();
+  return all.filter((s) => typeof s.id === "string" && s.id.startsWith(SEED_ID_PREFIX));
+}
+
+/** Remove every seed registration. Throws when the browser does. */
+async function removeSeeds(api: SeedScriptsApi): Promise<void> {
+  const ids = (await registeredSeeds(api)).map((s) => s.id as string);
+  if (ids.length > 0) await api.unregisterContentScripts({ ids });
+}
+
+/** A registration in a comparable form. */
+function seedKey(s: Record<string, unknown>): string {
+  const list = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return JSON.stringify([
+    s.id,
+    list(s.js),
+    list(s.matches).sort(),
+    list(s.excludeMatches).sort(),
+    s.allFrames === true,
+    s.matchOriginAsFallback === true,
+    s.world,
+    s.runAt,
+  ]);
+}
+
+/** What `registerContentScripts` gets for a planned seed. */
+function seedScript(r: SeedRegistration, withFallback: boolean): Record<string, unknown> {
+  const script: Record<string, unknown> = {
+    id: r.id,
+    matches: r.matches,
+    js: r.js,
+    allFrames: true,
+    runAt: "document_start",
+    world: "MAIN",
+    persistAcrossSessions: true,
+  };
+  if (r.excludeMatches.length > 0) script.excludeMatches = r.excludeMatches;
+  if (withFallback && r.matchOriginAsFallback) script.matchOriginAsFallback = true;
+  return script;
+}
+
+/**
+ * Register `wanted`. Chrome added `matchOriginAsFallback` to
+ * `registerContentScripts` in 119 and rejects the key before that; then the
+ * seeds register without it, so opaque frames go unseeded and the rest stay.
+ */
+async function registerSeeds(
+  api: SeedScriptsApi,
+  wanted: readonly SeedRegistration[]
+): Promise<void> {
+  try {
+    await api.registerContentScripts(wanted.map((r) => seedScript(r, true)));
+  } catch (error) {
+    if (!String(error).includes("matchOriginAsFallback")) throw error;
+    logger.debug("[bootstrap] matchOriginAsFallback unsupported; seeding without opaque frames");
+    await api.registerContentScripts(wanted.map((r) => seedScript(r, false)));
+  }
+}
+
+/**
+ * Make the registered seeds match `settings`. Leaves them alone when they
+ * already do, which is the usual case when the background restarts (a
+ * Chromium service worker restarts many times a day), so a restart doesn't
+ * open a window with no seeds. Never rejects.
+ */
+async function syncSeeds(api: SeedScriptsApi, settings: Settings, gen: number): Promise<void> {
+  try {
+    if (gen !== generation || openWrites > 0) return;
+    const wanted = planSeedRegistrations(
+      planBootstrapScripts(settings, currentSiteGroupData()),
+      extensionVersion()
+    );
+    const current = await registeredSeeds(api);
+    const have = current.map(seedKey).sort();
+    const want = wanted.map((r) => seedKey({ ...seedScript(r, true) })).sort();
+    const fallbackWant = wanted.map((r) => seedKey({ ...seedScript(r, false) })).sort();
+    if (gen !== generation || openWrites > 0) return;
+    if (
+      JSON.stringify(have) === JSON.stringify(want) ||
+      JSON.stringify(have) === JSON.stringify(fallbackWant)
+    ) {
+      return;
+    }
+    if (current.length > 0) {
+      await api.unregisterContentScripts({ ids: current.map((s) => s.id as string) });
+    }
+    if (gen !== generation || openWrites > 0 || wanted.length === 0) return;
+    await registerSeeds(api, wanted);
+    if (gen !== generation || openWrites > 0) {
+      // Overtaken while registering; the newer job registers its own.
+      await api.unregisterContentScripts({ ids: wanted.map((r) => r.id) });
+      return;
+    }
+    logger.debug(`[bootstrap] registered seeds ${wanted.map((r) => r.id).join(", ")}`);
+  } catch (error) {
+    logger.warn("[bootstrap] seed registration failed (continuing without it):", error);
   }
 }

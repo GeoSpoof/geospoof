@@ -219,6 +219,11 @@ In this repository:
    `npm install` in `cdk/` to update `cdk/package-lock.json`. Commit the lock.
 2. Set the same version in `src/shared/geo-tz-data.json` (extension).
 3. Sanity-check: `npx cdk synth` in `cdk/` must succeed — it runs the CDK guard.
+   Then regenerate the early-seed zone list from the new data with
+   `node scripts/generate-seed-catalog.mjs` and commit
+   `src/shared/seed/catalog-data.ts`. `tests/unit/shared/seed-catalog.test.ts`
+   fails until its geo-tz version matches (see
+   [API.md](API.md#opaque-frames-and-early-seeds)).
 
 In `geospoof-site`:
 

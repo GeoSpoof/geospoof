@@ -52,6 +52,7 @@ import {
 } from "./function-masking";
 import { installErrorReportSanitizerOn } from "./error-report-sanitizer";
 import { buildPermissionsQueryOverride } from "./permissions";
+import { geolocationBlockedByPolicy } from "./frame-context";
 import {
   createGeolocationPosition,
   installGeolocationObjectModel,
@@ -310,6 +311,7 @@ function installIframeOverrides(iframeWindow: Window): void {
       nativeClearWatch: iframeNativeClearWatch,
       buildPosition: () => createGeolocationPosition(spoofedLocation!, iframeGeoRealm),
       isAlive: iframeIsAlive,
+      policyDenies: geolocationBlockedByPolicy(iframeWindow.document),
     });
 
     // Install on the iframe's own `Geolocation.prototype`. `installOverride`
@@ -379,6 +381,7 @@ function installIframeOverrides(iframeWindow: Window): void {
       nativeQueryUnbound: iframeNativeQueryUnbound,
       boundQuery: iframeOrigQuery,
       PermissionStatusCtor: iframePermissionStatusCtor,
+      policyDenies: geolocationBlockedByPolicy(iframeWindow.document),
     });
 
     installOverride(iframePermsCtor.prototype, "query", iframePermissionsQuery, 1);

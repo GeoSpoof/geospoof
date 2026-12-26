@@ -1,0 +1,331 @@
+/**
+ * Opaque and nested frames (issue #295): `data:`, sandboxed, `<object>`,
+ * `<embed>` and `blob:` frames read the spoofed zone in their first script,
+ * same-origin `about:blank` frames aren't patched twice, geolocation in opaque
+ * frames answers as the browser would, and per-site locations never hand a
+ * frame another site's zone.
+ */
+import { test, expect, REAL_TZ, SPOOF, probeDocument } from "./fixtures";
+import type { Page } from "@playwright/test";
+import type { SiteLocation } from "../../src/shared/types/settings";
+
+const TOKYO = SPOOF.timezone.identifier;
+const PARIS = "Europe/Paris";
+
+const KNOWN_LIMITATIONS =
+  "https://github.com/GeoSpoof/geospoof/blob/main/docs/API.md#known-limitations";
+
+interface FrameReport {
+  first: string;
+  later: string;
+  worker: string;
+}
+
+/** Frame kinds, built in the page. `doc(tag)` is the probe document. */
+const KINDS = [
+  "data",
+  "dataInnerHTML",
+  "dataAfterJavascriptFalse",
+  "sandboxedSrcdoc",
+  "sandboxedData",
+  "nestedData",
+  "objectData",
+  "embedData",
+  "blob",
+  "srcdoc",
+  "sandboxedCrossOrigin",
+  "crossOrigin",
+] as const;
+type Kind = (typeof KINDS)[number];
+
+/** Frames whose workers keep the real zone: worker patching is skipped in third-party frames. */
+const WORKER_LIMITED: readonly Kind[] = ["sandboxedCrossOrigin", "crossOrigin"];
+
+async function probeFrame(page: Page, kind: Kind, crossOrigin: string): Promise<FrameReport> {
+  const tag = `${kind}-${Math.random().toString(36).slice(2, 8)}`;
+  const doc = probeDocument(tag);
+  const outer = `<!doctype html><script>const f=document.createElement("iframe");f.src=${JSON.stringify(
+    "data:text/html," + encodeURIComponent(doc)
+  ).replace(/</g, "\\u003c")};document.documentElement.append(f)</script>`;
+  return page.evaluate(
+    ({ kind, tag, doc, outer, crossOrigin }) =>
+      new Promise<FrameReport>((resolve, reject) => {
+        const onMessage = (e: MessageEvent) => {
+          const d = e.data as { tag?: string; r?: FrameReport };
+          if (d && d.tag === tag && d.r) {
+            removeEventListener("message", onMessage);
+            resolve(d.r);
+          }
+        };
+        addEventListener("message", onMessage);
+        setTimeout(() => reject(new Error(`${kind}: no report`)), 8000);
+        const data = "data:text/html," + encodeURIComponent(doc);
+        const frame = () => document.createElement("iframe");
+        const f = frame();
+        switch (kind) {
+          case "data":
+            f.src = data;
+            document.body.append(f);
+            break;
+          case "dataInnerHTML": {
+            const div = document.createElement("div");
+            div.innerHTML = `<iframe src="${data.replace(/"/g, "&quot;")}"></iframe>`;
+            document.body.append(div);
+            break;
+          }
+          case "dataAfterJavascriptFalse":
+            f.setAttribute("src", "javascript:false");
+            document.body.append(f);
+            f.src = data;
+            break;
+          case "sandboxedSrcdoc":
+            f.sandbox.add("allow-scripts");
+            f.srcdoc = doc;
+            document.body.append(f);
+            break;
+          case "sandboxedData":
+            f.sandbox.add("allow-scripts");
+            f.src = data;
+            document.body.append(f);
+            break;
+          case "nestedData":
+            f.src = "data:text/html," + encodeURIComponent(outer);
+            document.body.append(f);
+            break;
+          case "objectData": {
+            const o = document.createElement("object");
+            o.type = "text/html";
+            o.data = data;
+            document.body.append(o);
+            break;
+          }
+          case "embedData": {
+            const o = document.createElement("embed");
+            o.type = "text/html";
+            o.src = data;
+            document.body.append(o);
+            break;
+          }
+          case "blob":
+            f.src = URL.createObjectURL(new Blob([doc], { type: "text/html" }));
+            document.body.append(f);
+            break;
+          case "srcdoc":
+            f.srcdoc = doc;
+            document.body.append(f);
+            break;
+          case "sandboxedCrossOrigin":
+            f.sandbox.add("allow-scripts");
+            f.src = `${crossOrigin}/frame-probe?tag=${tag}`;
+            document.body.append(f);
+            break;
+          case "crossOrigin":
+            f.src = `${crossOrigin}/frame-probe?tag=${tag}`;
+            document.body.append(f);
+            break;
+        }
+      }),
+    { kind, tag, doc, outer, crossOrigin }
+  );
+}
+
+test.describe("default settings", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof();
+  });
+
+  for (const kind of KINDS) {
+    test(`timezone: the ${kind} frame's first script, later reads and worker agree`, async ({
+      context,
+      server,
+    }) => {
+      const page = await context.newPage();
+      await page.goto(`${server.origin}/blank`);
+      const r = await probeFrame(page, kind, server.crossOrigin);
+      expect.soft(r.first, "first script").toBe(TOKYO);
+      expect.soft(r.later, "a second later").toBe(TOKYO);
+      if (WORKER_LIMITED.includes(kind)) {
+        // Known Limitation #4: worker patching is skipped in third-party frames.
+        expect.soft(r.worker, "blob: worker (real zone, known limitation)").toBe(REAL_TZ);
+      } else {
+        expect.soft(r.worker, "blob: worker").toBe(TOKYO);
+      }
+    });
+  }
+
+  test("same-origin about:blank frames build local times like the top frame", async ({
+    context,
+    server,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    const out = await page.evaluate(async () => {
+      const read = (w: Window) =>
+        (w as unknown as { eval(s: string): string }).eval(
+          "[new Date(2020, 0, 1, 12).getHours(), new Date(2020, 0, 1, 12).getTime(), Intl.DateTimeFormat().resolvedOptions().timeZone].join()"
+        );
+      const res: Record<string, string> = { top: read(window) };
+      const made = document.createElement("iframe");
+      document.body.append(made);
+      const div = document.createElement("div");
+      div.innerHTML = "<iframe></iframe>";
+      document.body.append(div);
+      const srcdoc = document.createElement("iframe");
+      srcdoc.srcdoc = "<p>";
+      document.body.append(srcdoc);
+      // Long enough for the browser to run the content scripts in them.
+      await new Promise((r) => setTimeout(r, 700));
+      res.createElement = read(made.contentWindow!);
+      res.innerHTML = read((div.firstChild as HTMLIFrameElement).contentWindow!);
+      res.srcdoc = read(srcdoc.contentWindow!);
+      return res;
+    });
+    expect(out.top.startsWith("12,")).toBe(true);
+    expect.soft(out.createElement).toBe(out.top);
+    expect.soft(out.innerHTML).toBe(out.top);
+    expect.soft(out.srcdoc).toBe(out.top);
+  });
+
+  test("geolocation in opaque frames answers as the browser does", async ({
+    context,
+    reference,
+    server,
+  }) => {
+    const probe = (page: Page) =>
+      page.evaluate(async () => {
+        const code =
+          "<script>navigator.geolocation.getCurrentPosition(" +
+          "p => parent.postMessage('pos ' + p.coords.latitude.toFixed(4), '*')," +
+          "e => parent.postMessage('err' + e.code, '*'), { timeout: 3000 })</script>";
+        const out: Record<string, string> = {};
+        const kinds: Record<string, (f: HTMLIFrameElement) => void> = {
+          data: (f) => (f.src = "data:text/html," + encodeURIComponent(code)),
+          sandboxedSrcdoc: (f) => {
+            f.sandbox.add("allow-scripts");
+            f.srcdoc = code;
+          },
+          delegatedData: (f) => {
+            f.allow = "geolocation *";
+            f.src = "data:text/html," + encodeURIComponent(code);
+          },
+        };
+        for (const [k, set] of Object.entries(kinds)) {
+          const f = document.createElement("iframe");
+          set(f);
+          out[k] = await new Promise<string>((resolve) => {
+            addEventListener("message", (e) => resolve(String(e.data)), { once: true });
+            setTimeout(() => resolve("no answer"), 5000);
+            document.body.append(f);
+          });
+          f.remove();
+        }
+        return out;
+      });
+    // The same grant as the reference, so only GeoSpoof differs.
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation({ latitude: 51.5074, longitude: -0.1278 });
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    const nativePage = await reference.newPage();
+    await nativePage.goto(`${server.origin}/blank`);
+    const [ours, native] = await Promise.all([probe(page), probe(nativePage)]);
+    for (const k of Object.keys(native)) {
+      const kind = (v: string) => (v.startsWith("pos") ? "pos" : v);
+      expect.soft(kind(ours[k]), k).toBe(kind(native[k]));
+      // A position the browser allows is still the spoofed one.
+      if (ours[k].startsWith("pos"))
+        expect.soft(ours[k], k).toBe(`pos ${SPOOF.latitude.toFixed(4)}`);
+    }
+    expect(native.data).toBe("err1");
+  });
+
+  test("turning protection off removes the early seeds", async ({ extension }) => {
+    const seeds = () =>
+      extension.serviceWorker.evaluate(async () =>
+        (await browser.scripting.getRegisteredContentScripts())
+          .map((s) => s.id)
+          .filter((id) => id.startsWith("gs-seed-"))
+      );
+    await expect.poll(seeds).toHaveLength(1);
+    const popup = await extension.openPopup();
+    await popup.locator("#mainView").getByText("Location Protection", { exact: true }).click();
+    await expect(popup.locator("#protectionToggle")).not.toBeChecked();
+    await expect.poll(seeds).toEqual([]);
+  });
+});
+
+test.describe("per-site location", () => {
+  const paris: SiteLocation = {
+    id: "1",
+    kind: "location",
+    patterns: ["localhost"],
+    location: { latitude: 48.8566, longitude: 2.3522, accuracy: 45 },
+    timezone: { identifier: PARIS, offset: 60, dstOffset: 60 },
+    locationName: { city: "Paris", country: "France", displayName: "Paris, France" },
+    label: null,
+    updatedAt: 1,
+  };
+
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof({ siteLocations: [paris] });
+  });
+
+  for (const [site, host, zone, otherZone] of [
+    ["the main location's site", "127.0.0.1", TOKYO, PARIS],
+    ["the per-site location's site", "localhost", PARIS, TOKYO],
+  ] as const) {
+    test(`no frame on ${site} gets another site's zone`, async ({ context, server }) => {
+      const origin = server.origin.replace("127.0.0.1", host);
+      const otherHost = host === "localhost" ? "127.0.0.1" : "localhost";
+      const crossOrigin = server.crossOrigin.replace("127.0.0.1", otherHost);
+
+      const early = await context.newPage();
+      await early.goto(`${origin}/early`);
+      expect(
+        await early.evaluate(() => (window as unknown as { __early: { tz: string } }).__early.tz),
+        "top frame's first script"
+      ).toBe(zone);
+
+      const page = await context.newPage();
+      await page.goto(`${origin}/blank`);
+      const direct = await probeFrame(page, "data", crossOrigin);
+      expect.soft(direct.first, "a data: frame's first script").toBe(zone);
+      expect.soft(direct.later).toBe(zone);
+
+      // A data: frame inside another site's frame: matched as that site, so
+      // never seeded; it may read the real zone first, never the other site's.
+      const tag = `third-${Math.random().toString(36).slice(2, 8)}`;
+      const inside = await page.evaluate(
+        ({ src, tag }) =>
+          new Promise<FrameReport>((resolve, reject) => {
+            addEventListener("message", (e) => {
+              const d = e.data as { tag?: string; r?: FrameReport };
+              if (d && d.tag === tag && d.r) resolve(d.r);
+            });
+            setTimeout(() => reject(new Error("no report")), 8000);
+            const f = document.createElement("iframe");
+            f.src = src;
+            document.body.append(f);
+          }),
+        { src: `${crossOrigin}/makes-data-frame?tag=${tag}`, tag }
+      );
+      expect.soft(inside.first, "first script inside a third-party frame").not.toBe(otherZone);
+      expect.soft(inside.later).toBe(zone);
+    });
+  }
+
+  test("a data: frame nested in another data: frame never gets another site's zone", async ({
+    context,
+    server,
+  }) => {
+    test.info().annotations.push({
+      type: "known limitation",
+      description: `#4: with per-site locations, an opaque frame inside another opaque frame isn't seeded, so its first script can read the real zone. ${KNOWN_LIMITATIONS}`,
+    });
+    const page = await context.newPage();
+    await page.goto(`${server.origin.replace("127.0.0.1", "localhost")}/blank`);
+    const r = await probeFrame(page, "nestedData", server.crossOrigin);
+    expect([REAL_TZ, PARIS]).toContain(r.first);
+    expect(r.later).toBe(PARIS);
+  });
+});

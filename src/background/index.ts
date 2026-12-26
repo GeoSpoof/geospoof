@@ -270,11 +270,13 @@ async function initialize(): Promise<void> {
   setDebugEnabled(settings.debugLogging);
   setVerbosityLevel(settings.verbosityLevel);
 
-  // Firefox: (re-)register the document_start bootstrap user script from the
-  // persisted settings so the synchronous-timezone cold-start race is closed
-  // on the very next navigation, even when nothing has changed this session
-  // (registrations may not survive a browser restart). No-op elsewhere.
-  if (__FIREFOX__) {
+  // Firefox and Chromium: (re-)register the document_start early seeds (the
+  // static seed files, and on Firefox the opt-in bootstrap user script) from
+  // the persisted settings, so the synchronous-timezone cold-start race is
+  // closed on the very next navigation, even when nothing has changed this
+  // session (registrations may not survive a browser restart). Seeds that
+  // already match are left in place. No-op on Safari.
+  if (!__SAFARI__) {
     await updateBootstrapRegistration(settings);
   }
 

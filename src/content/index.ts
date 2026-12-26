@@ -12,6 +12,7 @@ import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 import { createLogger, setDebugEnabled, setVerbosityLevel } from "@/shared/utils/debug-logger";
 import { now } from "@/shared/utils/safe-time";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
+import { isParentPatchedFrame } from "./frame-guard";
 
 const logger = createLogger("CS");
 
@@ -83,23 +84,33 @@ const EVENT_NAME: string = process.env.EVENT_NAME || "__x_evt";
  */
 const ANNOUNCE_EVENT_NAME: string = (process.env.EVENT_NAME || "__x_evt") + "_announce";
 
+/**
+ * Same-origin `about:blank` and `about:srcdoc` frames the parent's iframe
+ * patching covers: the injected script installs nothing there
+ * (`frame-guard.ts`), so this script stays idle too instead of asking the
+ * background for settings no one will apply. The browser only runs content
+ * scripts in these frames since `match_origin_as_fallback`.
+ */
+const idleFrame = !__SAFARI__ && isParentPatchedFrame();
+
 // Listen for worker-fetch announcements from the injected (page-world)
 // script and forward them to the background. The injected script can't
 // call browser.runtime.sendMessage from MAIN world, so it dispatches a
 // CustomEvent on window which we catch here and relay.
-window.addEventListener(ANNOUNCE_EVENT_NAME, ((event: CustomEvent<{ url: string }>) => {
-  const url = event.detail?.url;
-  if (typeof url !== "string" || !url) return;
-  // Fire-and-forget — don't await, don't fail the worker construction
-  // if the background is slow to respond. If the message is lost the
-  // worker will just not get the payload prepended, which degrades
-  // gracefully to the pre-feature behaviour.
-  void browser.runtime
-    .sendMessage({ type: "ANNOUNCE_WORKER_FETCH", payload: { url } })
-    .catch((err: unknown) => {
-      logger.debug("Failed to forward ANNOUNCE_WORKER_FETCH:", err);
-    });
-}) as EventListener);
+if (!idleFrame)
+  window.addEventListener(ANNOUNCE_EVENT_NAME, ((event: CustomEvent<{ url: string }>) => {
+    const url = event.detail?.url;
+    if (typeof url !== "string" || !url) return;
+    // Fire-and-forget — don't await, don't fail the worker construction
+    // if the background is slow to respond. If the message is lost the
+    // worker will just not get the payload prepended, which degrades
+    // gracefully to the pre-feature behaviour.
+    void browser.runtime
+      .sendMessage({ type: "ANNOUNCE_WORKER_FETCH", payload: { url } })
+      .catch((err: unknown) => {
+        logger.debug("Failed to forward ANNOUNCE_WORKER_FETCH:", err);
+      });
+  }) as EventListener);
 
 /** Data dispatched to the injected script via CustomEvent. */
 interface SettingsEventDetail {
@@ -221,7 +232,7 @@ function updateInjectedScript(): void {
 // as a content script with world: "MAIN" and run_at: "document_start", so it
 // runs synchronously before any page scripts — no XHR injection needed.
 // Firefox 128+ supports world: "MAIN"; our minimum is Firefox 140.
-logger.info("Injected script loaded via manifest world:MAIN");
+if (!idleFrame) logger.info("Injected script loaded via manifest world:MAIN");
 
 // NOTE: we deliberately do NOT call updateInjectedScript() here at
 // module load. At this point our module-scope settings variables are
@@ -300,23 +311,24 @@ function applySettings(settings: ReceivedSettings, logLabel: string): void {
 }
 
 // Listen for settings updates from background script
-browser.runtime.onMessage.addListener(
-  (message: { type: string; payload?: UpdateSettingsPayload; revision?: unknown }) => {
-    logger.debug("Received message from background:", {
-      type: message.type,
-      payload: message.payload,
-    });
+if (!idleFrame)
+  browser.runtime.onMessage.addListener(
+    (message: { type: string; payload?: UpdateSettingsPayload; revision?: unknown }) => {
+      logger.debug("Received message from background:", {
+        type: message.type,
+        payload: message.payload,
+      });
 
-    if (message.type === "UPDATE_SETTINGS" && message.payload) {
-      if (!acceptDelivery(message.revision, "an UPDATE_SETTINGS push")) return;
-      applySettings(message.payload, "Settings updated:");
-      updateInjectedScript();
-    } else if (message.type === "PING") {
-      // Respond to ping to confirm content script is injected
-      return Promise.resolve({ pong: true });
+      if (message.type === "UPDATE_SETTINGS" && message.payload) {
+        if (!acceptDelivery(message.revision, "an UPDATE_SETTINGS push")) return;
+        applySettings(message.payload, "Settings updated:");
+        updateInjectedScript();
+      } else if (message.type === "PING") {
+        // Respond to ping to confirm content script is injected
+        return Promise.resolve({ pong: true });
+      }
     }
-  }
-);
+  );
 
 /**
  * Whether this document is its tab's top frame. Sent with GET_SETTINGS so the
@@ -394,17 +406,18 @@ function requestSettings(reason: SettingsRequestReason): void {
 // retries ran on the first dispatch), and unchanged settings re-apply
 // identical state. Registered with addEventListener in the isolated world:
 // never `window.onpageshow`, which the page could read.
-window.addEventListener("pageshow", (event: Event) => {
-  if ((event as PageTransitionEvent).persisted === true) {
-    requestSettings("pageshow");
-  }
-});
+if (!idleFrame)
+  window.addEventListener("pageshow", (event: Event) => {
+    if ((event as PageTransitionEvent).persisted === true) {
+      requestSettings("pageshow");
+    }
+  });
 
 // A page Chrome prerenders gets its settings while hidden, and its subframes
 // are judged by the page being left (Known Limitation 14). Ask again when it's
 // shown. `document.prerendering` is Chrome-only and undefined elsewhere, so
 // nothing is registered there.
-if ((document as Document & { prerendering?: boolean }).prerendering === true) {
+if (!idleFrame && (document as Document & { prerendering?: boolean }).prerendering === true) {
   document.addEventListener(
     "prerenderingchange",
     () => {
@@ -415,5 +428,7 @@ if ((document as Document & { prerendering?: boolean }).prerendering === true) {
 }
 
 // Request initial settings on load
-logger.info("Content script loaded, requesting initial settings");
-requestSettings("load");
+if (!idleFrame) {
+  logger.info("Content script loaded, requesting initial settings");
+  requestSettings("load");
+}
