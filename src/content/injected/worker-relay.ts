@@ -92,6 +92,8 @@ const nativeWorkerTerminate: TerminateFn | null =
   workerProto && typeof workerProto.terminate === "function"
     ? (workerProto.terminate as TerminateFn)
     : null;
+const reflectConstruct: typeof Reflect.construct | null =
+  typeof Reflect === "object" && typeof Reflect.construct === "function" ? Reflect.construct : null;
 const reflectApply: typeof Reflect.apply | null =
   typeof Reflect === "object" && typeof Reflect.apply === "function" ? Reflect.apply : null;
 const objectCreate: ((proto: null) => object) | null =
@@ -488,7 +490,8 @@ export function relayApplies(): boolean {
 }
 
 /**
- * Construct a held worker: a native `Worker` running the relay, with the init
+ * Construct a held worker: a native `Worker` running the relay, built through
+ * the page's `newTarget` so a subclass keeps its class, with the init
  * message posted and the worker recorded for the flush. Returns null (the
  * caller takes today's path) when the relay can't be used here or anything
  * fails; a relay that was already constructed is terminated first, so the
@@ -496,6 +499,7 @@ export function relayApplies(): boolean {
  */
 export function createRelayedWorker(
   RealWorker: typeof Worker,
+  newTarget: new (...args: unknown[]) => Worker,
   scriptURL: unknown,
   source: RelaySource,
   options: WorkerOptions | undefined
@@ -504,6 +508,7 @@ export function createRelayedWorker(
     !nativeWorkerPostMessage ||
     !nativeWorkerTerminate ||
     !reflectApply ||
+    !reflectConstruct ||
     !nativeSetTimeout ||
     !nativeClearTimeout ||
     !objectCreate ||
@@ -518,7 +523,11 @@ export function createRelayedWorker(
 
   let r: Worker;
   try {
-    r = new RealWorker(relayUrl, options);
+    r = reflectConstruct(
+      RealWorker as unknown as new (...args: unknown[]) => Worker,
+      [relayUrl, options],
+      newTarget
+    );
   } catch (err) {
     logger.debug("[worker-relay] relay construction failed, falling back:", err);
     return null;

@@ -154,6 +154,28 @@ const OriginalWorker: typeof Worker | undefined =
 const OriginalSharedWorker: typeof SharedWorker | undefined =
   typeof SharedWorker !== "undefined" ? SharedWorker : undefined;
 
+// ── Native construction ──────────────────────────────────────────────
+
+// Captured before page scripts can replace them.
+const reflectConstruct = Reflect.construct;
+const reflectApply = Reflect.apply;
+
+type NativeConstructible<T> = new (...args: unknown[]) => T;
+
+/**
+ * For a call without `new` or with no arguments: hand it to the native
+ * constructor, which throws its own `TypeError`.
+ */
+function rejectLikeNative(
+  native: unknown,
+  thisArg: unknown,
+  newTarget: NativeConstructible<unknown> | undefined
+): unknown {
+  return newTarget
+    ? reflectConstruct(native as NativeConstructible<unknown>, [], newTarget)
+    : reflectApply(native as (...args: unknown[]) => unknown, thisArg, []);
+}
+
 // ── Blob-URL tracking ────────────────────────────────────────────────
 //
 // Strict-CSP origins (like geospoof.com) may allow `worker-src blob:`
@@ -475,6 +497,8 @@ function lookupNestedBlob(url) {
 (function() {
   if (typeof self.Worker === "undefined") return;
   var OrigW = self.Worker;
+  var reflectConstruct = Reflect.construct;
+  var reflectApply = Reflect.apply;
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
 
@@ -492,8 +516,14 @@ function lookupNestedBlob(url) {
   }
 
   var spoofedNestedWorker = function Worker(url, opts) {
+    // As in the page's wrapper: the native throws for misuse, and everything
+    // else is constructed through new.target so subclasses work (#311).
+    var newTarget = new.target;
+    if (newTarget === undefined) return reflectApply(OrigW, this, []);
+    if (arguments.length === 0) return reflectConstruct(OrigW, [], newTarget);
+    function construct(u) { return reflectConstruct(OrigW, [u, opts], newTarget); }
     if (opts && opts.type === "module") {
-      return new OrigW(url, opts);
+      return construct(url);
     }
     try {
       var urlStr = url instanceof URL ? url.href : String(url);
@@ -503,10 +533,10 @@ function lookupNestedBlob(url) {
         // No fetch, no XHR, no importScripts — strictly in-memory
         // concatenation, which no CSP directive gates.
         var origBlob = lookupNestedBlob(urlStr);
-        if (!origBlob) return new OrigW(url, opts);
+        if (!origBlob) return construct(url);
         var payload = buildNestedPayload(urlStr);
         var blob = new Blob([payload + "\\n", origBlob], { type: "application/javascript" });
-        return new OrigW(URL.createObjectURL(blob), opts);
+        return construct(URL.createObjectURL(blob));
       }
       if (urlStr.indexOf("data:") === 0) {
         if (__gsSelfIsData) {
@@ -515,7 +545,7 @@ function lookupNestedBlob(url) {
           // is the page URL: self.location.href here is the whole composed
           // URL. If composing fails, it starts unpatched from its own URL.
           var composed = __gsComposeData(urlStr, buildNestedPayload(__gsScriptBase));
-          return new OrigW(composed !== null ? composed : url, opts);
+          return construct(composed !== null ? composed : url);
         }
         var commaIdx = urlStr.indexOf(",");
         var meta = urlStr.substring(5, commaIdx);
@@ -525,16 +555,20 @@ function lookupNestedBlob(url) {
           : decodeURIComponent(encoded);
         var payload2 = buildNestedPayload(self.location.href);
         var newBlob = new Blob([payload2 + "\\n" + decoded], { type: "application/javascript" });
-        return new OrigW(URL.createObjectURL(newBlob), opts);
+        return construct(URL.createObjectURL(newBlob));
       }
       // URL-based nested worker: pass through unpatched. We can't
       // announce from worker context to the background.
-      return new OrigW(url, opts);
+      return construct(url);
     } catch(e) {
-      return new OrigW(url, opts);
+      return construct(url);
     }
   };
   spoofedNestedWorker.prototype = OrigW.prototype;
+  // As natively, Worker.prototype.constructor is Worker.
+  try {
+    Object.defineProperty(OrigW.prototype, "constructor", { value: spoofedNestedWorker });
+  } catch(e) { /* frozen prototype: leave the native constructor in place */ }
   if (typeof __register === "function") __register(spoofedNestedWorker, "Worker");
   __installWorkerGlobal("Worker", spoofedNestedWorker);
 })();
@@ -804,6 +838,18 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
     // on the scriptURL, or a native constructor rejection) so the extension id
     // can't be read off the stack. Raw constructor — bypasses stripConstruct.
     try {
+      const newTarget = new.target as unknown as NativeConstructible<Worker> | undefined;
+      if (!newTarget || arguments.length === 0) {
+        return rejectLikeNative(RealWorker, this, newTarget) as Worker;
+      }
+      // Construct through `new.target`, or `class X extends Worker` gets a plain
+      // Worker back, without X's methods (#311).
+      const construct = (url: string | URL): Worker =>
+        reflectConstruct(
+          RealWorker as unknown as NativeConstructible<Worker>,
+          [url, options],
+          newTarget
+        );
       seedFromBootstrap();
       const urlStr = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
       const isInline = urlStr.startsWith("blob:") || urlStr.startsWith("data:");
@@ -815,7 +861,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       if (!isInline) {
         const announceUrl = resolveAnnounceableUrl(scriptURL, realm.baseUrl());
         if (announceUrl) announceWorkerFetch(announceUrl);
-        return new RealWorker(scriptURL, options);
+        return construct(scriptURL);
       }
 
       // Module workers with inline URLs: blob-wrapping breaks relative
@@ -823,7 +869,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       // workers with blob/data URLs are rare — bundlers ship module
       // workers as http URLs which hit the announce path above.
       if (options?.type === "module") {
-        return new RealWorker(scriptURL, options);
+        return construct(scriptURL);
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -834,7 +880,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         try {
           const source = resolveRelaySource(urlStr);
           if (source) {
-            const relayed = createRelayedWorker(RealWorker, scriptURL, source, options);
+            const relayed = createRelayedWorker(RealWorker, newTarget, scriptURL, source, options);
             if (relayed) return relayed;
           }
         } catch (err) {
@@ -847,29 +893,29 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       // worker becomes blob:, which a CSP that allows data: workers but not
       // blob: ones refuses (a known gap, not fixed here).
       const payload = generateInlineWorkerPayload(realm.baseUrl());
-      if (!payload) return new RealWorker(scriptURL, options);
+      if (!payload) return construct(scriptURL);
 
       try {
         if (urlStr.startsWith("blob:")) {
           const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
-          if (blobUrl) return new RealWorker(blobUrl, options);
+          if (blobUrl) return construct(blobUrl);
           // Couldn't read the source (revoked, cross-origin, etc.) —
           // fall through to unpatched rather than re-injecting an
           // `importScripts(blob:)` bootstrap that would be blocked
           // under strict `script-src` CSPs.
-          return new RealWorker(scriptURL, options);
+          return construct(scriptURL);
         }
         // data: URL — decode inline, prepend payload, create fresh blob.
         const source = decodeDataUrl(urlStr);
         if (source !== null) {
           const patchedUrl = createPatchedBlobUrl(source, payload);
-          return new RealWorker(patchedUrl, options);
+          return construct(patchedUrl);
         }
         // Couldn't decode — fall through to unpatched.
-        return new RealWorker(scriptURL, options);
+        return construct(scriptURL);
       } catch (err) {
         logger.debug("[worker-patching] inline Worker wrap failed, falling back:", err);
-        return new RealWorker(scriptURL, options);
+        return construct(scriptURL);
       }
     } catch (err) {
       stripExtensionFramesFromStack(err);
@@ -896,6 +942,18 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
   ): SharedWorker {
     // Scrub injected frames from any native throw (see SpoofedWorker above).
     try {
+      const newTarget = new.target as unknown as NativeConstructible<SharedWorker> | undefined;
+      if (!newTarget || arguments.length === 0) {
+        return rejectLikeNative(RealSharedWorker, this, newTarget) as SharedWorker;
+      }
+      // Construct through `new.target`, or `class X extends SharedWorker` gets a plain
+      // SharedWorker back, without X's methods (#311).
+      const construct = (url: string | URL): SharedWorker =>
+        reflectConstruct(
+          RealSharedWorker as unknown as NativeConstructible<SharedWorker>,
+          [url, options],
+          newTarget
+        );
       seedFromBootstrap();
       const opts: WorkerOptions | undefined =
         typeof options === "string" ? { name: options } : options;
@@ -906,31 +964,31 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
       if (!isInline) {
         const announceUrl = resolveAnnounceableUrl(scriptURL, realm.baseUrl());
         if (announceUrl) announceWorkerFetch(announceUrl);
-        return new RealSharedWorker(scriptURL, options);
+        return construct(scriptURL);
       }
 
       if (opts?.type === "module") {
-        return new RealSharedWorker(scriptURL, options);
+        return construct(scriptURL);
       }
 
       const payload = generateInlineWorkerPayload(realm.baseUrl());
-      if (!payload) return new RealSharedWorker(scriptURL, options);
+      if (!payload) return construct(scriptURL);
 
       try {
         if (urlStr.startsWith("blob:")) {
           const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
-          if (blobUrl) return new RealSharedWorker(blobUrl, options);
-          return new RealSharedWorker(scriptURL, options);
+          if (blobUrl) return construct(blobUrl);
+          return construct(scriptURL);
         }
         const source = decodeDataUrl(urlStr);
         if (source !== null) {
           const patchedUrl = createPatchedBlobUrl(source, payload);
-          return new RealSharedWorker(patchedUrl, options);
+          return construct(patchedUrl);
         }
-        return new RealSharedWorker(scriptURL, options);
+        return construct(scriptURL);
       } catch (err) {
         logger.debug("[worker-patching] inline SharedWorker wrap failed, falling back:", err);
-        return new RealSharedWorker(scriptURL, options);
+        return construct(scriptURL);
       }
     } catch (err) {
       stripExtensionFramesFromStack(err);

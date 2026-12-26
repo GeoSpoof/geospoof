@@ -59,6 +59,19 @@ const WORKER_JS = `self.onmessage = () => postMessage({
   offset: new Date().getTimezoneOffset(),
 });`;
 
+/** A page that subclasses `Worker` before settings can have arrived (#311). */
+const EARLY_SUBCLASS = `<!doctype html><html><head><title>early subclass</title><script>
+class Sub extends Worker { mine() {} }
+const early = new Sub(URL.createObjectURL(new Blob([
+  "self.onmessage = () => postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)",
+])));
+window.__earlySubclass = new Promise((resolve) => {
+  early.onmessage = (e) =>
+    resolve({ isSub: early instanceof Sub, mine: typeof early.mine, tz: e.data });
+});
+early.postMessage(null);
+</script></head><body></body></html>`;
+
 function handler(otherOrigin: () => string) {
   return (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -69,6 +82,8 @@ function handler(otherOrigin: () => string) {
     switch (url.pathname) {
       case "/early":
         return send("text/html", EARLY);
+      case "/early-subclass":
+        return send("text/html", EARLY_SUBCLASS);
       case "/worker.js":
         return send("text/javascript", WORKER_JS);
       case "/with-cross-origin-frame":
@@ -103,7 +118,10 @@ export interface ExtensionHandle {
    * resolves (that path needs the network: geocoding and the geo-tz CDN), then
    * turns protection and WebRTC protection on through the popup's own toggles.
    */
-  setUpSpoof(options?: { webrtcProtection?: boolean }): Promise<void>;
+  setUpSpoof(options?: {
+    webrtcProtection?: boolean;
+    localeSpoofing?: Settings["localeSpoofing"];
+  }): Promise<void>;
 }
 
 async function listen(server: ReturnType<typeof createServer>): Promise<string> {
@@ -177,7 +195,7 @@ export const test = base.extend<
       return popup;
     };
 
-    const setUpSpoof = async (options: { webrtcProtection?: boolean } = {}) => {
+    const setUpSpoof: ExtensionHandle["setUpSpoof"] = async (options = {}) => {
       const settings: Settings = {
         ...DEFAULT_SETTINGS,
         enabled: false,
@@ -191,6 +209,7 @@ export const test = base.extend<
         locationName: { city: "Tokyo", country: "Japan", displayName: "Tokyo, Japan" },
         // Fixed, so pages can be checked for an exact accuracy (auto derives one).
         accuracySetting: { mode: "fixed", meters: SPOOF.accuracy },
+        localeSpoofing: options.localeSpoofing ?? DEFAULT_SETTINGS.localeSpoofing,
         lastUpdated: Date.now(),
       };
       await serviceWorker.evaluate(async (s) => {
