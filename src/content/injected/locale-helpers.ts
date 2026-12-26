@@ -8,6 +8,7 @@
  * need lives here instead.
  */
 
+import { ArrayIsArray, arrayEvery } from "@/shared/intrinsics";
 import type { LocaleData } from "./types";
 
 /**
@@ -24,8 +25,8 @@ export function validateLocaleData(value: unknown): value is LocaleData {
   if (!value || typeof value !== "object") return false;
   const data = value as { tag?: unknown; languages?: unknown };
   if (typeof data.tag !== "string" || data.tag === "") return false;
-  if (!Array.isArray(data.languages) || data.languages.length === 0) return false;
-  if (!data.languages.every((l) => typeof l === "string" && l !== "")) return false;
+  if (!ArrayIsArray(data.languages) || data.languages.length === 0) return false;
+  if (!arrayEvery(data.languages, (l) => typeof l === "string" && l !== "")) return false;
   // The invariant every consumer relies on.
   if (data.languages[0] !== data.tag) return false;
   return true;

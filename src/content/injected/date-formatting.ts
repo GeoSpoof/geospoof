@@ -20,6 +20,19 @@
  */
 
 import {
+  NativeString,
+  dateGetTime,
+  dateGetUTCDate,
+  dateGetUTCDay,
+  dateGetUTCFullYear,
+  dateGetUTCHours,
+  dateGetUTCMinutes,
+  dateGetUTCMonth,
+  dateGetUTCSeconds,
+  nativeCall,
+  stringPadStart,
+} from "@/shared/intrinsics";
+import {
   spoofingEnabled,
   timezoneData,
   componentsViaShortOffset,
@@ -63,7 +76,7 @@ const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Zero-pad a number to 2 digits. */
 function pad2(n: number): string {
-  return String(n).padStart(2, "0");
+  return stringPadStart(NativeString(n), 2, "0");
 }
 
 /**
@@ -110,12 +123,12 @@ export function installDateFormattingOverridesOn(
           if (componentsViaShortOffset) {
             // V8/JavaScriptCore: use shortOffset-derived local date (matches native getter path)
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const weekday = SHORT_DAYS[local.getUTCDay()];
-            const month = SHORT_MONTHS[local.getUTCMonth()];
-            const day = pad2(local.getUTCDate());
-            const year = local.getUTCFullYear();
+            const weekday = SHORT_DAYS[dateGetUTCDay(local)];
+            const month = SHORT_MONTHS[dateGetUTCMonth(local)];
+            const day = pad2(dateGetUTCDate(local));
+            const year = dateGetUTCFullYear(local);
             const result = `${weekday} ${month} ${day} ${year}`;
-            logger.trace("toDateString: spoofed", this.getTime(), true, result);
+            logger.trace("toDateString: spoofed", dateGetTime(this), true, result);
             return result;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
@@ -125,16 +138,16 @@ export function installDateFormattingOverridesOn(
             const day = pad2(parts.day);
             const year = parts.year;
             const result = `${weekday} ${month} ${day} ${year}`;
-            logger.trace("toDateString: spoofed", this.getTime(), false, result);
+            logger.trace("toDateString: spoofed", dateGetTime(this), false, result);
             return result;
           }
         }
         logger.debug("toDateString: fallback", "spoofing disabled");
-        return originals.toDateString.call(this);
+        return nativeCall(originals.toDateString, this);
       } catch (error) {
         logger.error("Error in toDateString override:", error);
         logger.debug("toDateString: fallback", "error");
-        return originals.toDateString.call(this);
+        return nativeCall(originals.toDateString, this);
       }
     });
   } catch (error) {
@@ -153,17 +166,17 @@ export function installDateFormattingOverridesOn(
               timezoneData.identifier,
               timezoneData.offset
             );
-            const weekday = SHORT_DAYS[local.getUTCDay()];
-            const month = SHORT_MONTHS[local.getUTCMonth()];
-            const day = pad2(local.getUTCDate());
-            const year = local.getUTCFullYear();
-            const hours = pad2(local.getUTCHours());
-            const minutes = pad2(local.getUTCMinutes());
-            const seconds = pad2(local.getUTCSeconds());
+            const weekday = SHORT_DAYS[dateGetUTCDay(local)];
+            const month = SHORT_MONTHS[dateGetUTCMonth(local)];
+            const day = pad2(dateGetUTCDate(local));
+            const year = dateGetUTCFullYear(local);
+            const hours = pad2(dateGetUTCHours(local));
+            const minutes = pad2(dateGetUTCMinutes(local));
+            const seconds = pad2(dateGetUTCSeconds(local));
             const gmtOffset = formatGMTOffset(offsetMinutes);
             const longName = getLongTimezoneName(this, timezoneData.identifier);
             const result = `${weekday} ${month} ${day} ${year} ${hours}:${minutes}:${seconds} ${gmtOffset} (${longName})`;
-            logger.trace("toString: spoofed", this.getTime(), true, offsetMinutes, result);
+            logger.trace("toString: spoofed", dateGetTime(this), true, offsetMinutes, result);
             return result;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
@@ -179,16 +192,16 @@ export function installDateFormattingOverridesOn(
             const gmtOffset = formatGMTOffset(offsetMinutes ?? 0);
             const longName = getLongTimezoneName(this, timezoneData.identifier);
             const result = `${weekday} ${month} ${day} ${year} ${hours}:${minutes}:${seconds} ${gmtOffset} (${longName})`;
-            logger.trace("toString: spoofed", this.getTime(), false, offsetMinutes ?? 0, result);
+            logger.trace("toString: spoofed", dateGetTime(this), false, offsetMinutes ?? 0, result);
             return result;
           }
         }
         logger.debug("toString: fallback", "spoofing disabled");
-        return originals.toString.call(this);
+        return nativeCall(originals.toString, this);
       } catch (error) {
         logger.error("Error in toString override:", error);
         logger.debug("toString: fallback", "error");
-        return originals.toString.call(this);
+        return nativeCall(originals.toString, this);
       }
     });
   } catch (error) {
@@ -207,13 +220,13 @@ export function installDateFormattingOverridesOn(
               timezoneData.identifier,
               timezoneData.offset
             );
-            const hours = pad2(local.getUTCHours());
-            const minutes = pad2(local.getUTCMinutes());
-            const seconds = pad2(local.getUTCSeconds());
+            const hours = pad2(dateGetUTCHours(local));
+            const minutes = pad2(dateGetUTCMinutes(local));
+            const seconds = pad2(dateGetUTCSeconds(local));
             const gmtOffset = formatGMTOffset(offsetMinutes);
             const longName = getLongTimezoneName(this, timezoneData.identifier);
             const result = `${hours}:${minutes}:${seconds} ${gmtOffset} (${longName})`;
-            logger.trace("toTimeString: spoofed", this.getTime(), true, offsetMinutes, result);
+            logger.trace("toTimeString: spoofed", dateGetTime(this), true, offsetMinutes, result);
             return result;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
@@ -227,7 +240,7 @@ export function installDateFormattingOverridesOn(
             const result = `${hours}:${minutes}:${seconds} ${gmtOffset} (${longName})`;
             logger.trace(
               "toTimeString: spoofed",
-              this.getTime(),
+              dateGetTime(this),
               false,
               offsetMinutes ?? 0,
               result
@@ -236,11 +249,11 @@ export function installDateFormattingOverridesOn(
           }
         }
         logger.debug("toTimeString: fallback", "spoofing disabled");
-        return originals.toTimeString.call(this);
+        return nativeCall(originals.toTimeString, this);
       } catch (error) {
         logger.error("Error in toTimeString override:", error);
         logger.debug("toTimeString: fallback", "error");
-        return originals.toTimeString.call(this);
+        return nativeCall(originals.toTimeString, this);
       }
     });
   } catch (error) {
@@ -271,16 +284,16 @@ export function installDateFormattingOverridesOn(
                 ...options,
                 timeZone: timezoneData.identifier,
               };
-              return originals.toLocaleString.call(this, effectiveLocales as string, opts);
+              return nativeCall(originals.toLocaleString, this, effectiveLocales as string, opts);
             }
-            return originals.toLocaleString.call(this, effectiveLocales, options);
+            return nativeCall(originals.toLocaleString, this, effectiveLocales, options);
           }
           logger.debug("toLocaleString: fallback", "spoofing disabled");
-          return originals.toLocaleString.call(this, effectiveLocales as string, options);
+          return nativeCall(originals.toLocaleString, this, effectiveLocales as string, options);
         } catch (error) {
           logger.error("Error in toLocaleString override:", error);
           logger.debug("toLocaleString: fallback", "error");
-          return originals.toLocaleString.call(this, locales as string, options);
+          return nativeCall(originals.toLocaleString, this, locales as string, options);
         }
       }
     );
@@ -312,16 +325,26 @@ export function installDateFormattingOverridesOn(
                 ...options,
                 timeZone: timezoneData.identifier,
               };
-              return originals.toLocaleDateString.call(this, effectiveLocales as string, opts);
+              return nativeCall(
+                originals.toLocaleDateString,
+                this,
+                effectiveLocales as string,
+                opts
+              );
             }
-            return originals.toLocaleDateString.call(this, effectiveLocales, options);
+            return nativeCall(originals.toLocaleDateString, this, effectiveLocales, options);
           }
           logger.debug("toLocaleDateString: fallback", "spoofing disabled");
-          return originals.toLocaleDateString.call(this, effectiveLocales as string, options);
+          return nativeCall(
+            originals.toLocaleDateString,
+            this,
+            effectiveLocales as string,
+            options
+          );
         } catch (error) {
           logger.error("Error in toLocaleDateString override:", error);
           logger.debug("toLocaleDateString: fallback", "error");
-          return originals.toLocaleDateString.call(this, locales as string, options);
+          return nativeCall(originals.toLocaleDateString, this, locales as string, options);
         }
       }
     );
@@ -353,16 +376,26 @@ export function installDateFormattingOverridesOn(
                 ...options,
                 timeZone: timezoneData.identifier,
               };
-              return originals.toLocaleTimeString.call(this, effectiveLocales as string, opts);
+              return nativeCall(
+                originals.toLocaleTimeString,
+                this,
+                effectiveLocales as string,
+                opts
+              );
             }
-            return originals.toLocaleTimeString.call(this, effectiveLocales, options);
+            return nativeCall(originals.toLocaleTimeString, this, effectiveLocales, options);
           }
           logger.debug("toLocaleTimeString: fallback", "spoofing disabled");
-          return originals.toLocaleTimeString.call(this, effectiveLocales as string, options);
+          return nativeCall(
+            originals.toLocaleTimeString,
+            this,
+            effectiveLocales as string,
+            options
+          );
         } catch (error) {
           logger.error("Error in toLocaleTimeString override:", error);
           logger.debug("toLocaleTimeString: fallback", "error");
-          return originals.toLocaleTimeString.call(this, locales as string, options);
+          return nativeCall(originals.toLocaleTimeString, this, locales as string, options);
         }
       }
     );

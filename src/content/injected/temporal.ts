@@ -14,6 +14,7 @@
  *     implementation and cannot drift apart.
  */
 
+import { ObjectGetOwnPropertyDescriptor, nativeBind, nativeCall } from "@/shared/intrinsics";
 import { spoofingEnabled, timezoneData } from "./state";
 import { installOverride, installScrubbedAccessor } from "./function-masking";
 import { seedFromBootstrap } from "./bootstrap";
@@ -50,11 +51,16 @@ export function installTemporalOverridesOn(
 
     const TemporalNow: TemporalNow = temporalNs.Now;
 
-    const originalTimeZoneId = TemporalNow.timeZoneId.bind(TemporalNow);
-    const originalPlainDateTimeISO = TemporalNow.plainDateTimeISO.bind(TemporalNow);
-    const originalPlainDateISO = TemporalNow.plainDateISO.bind(TemporalNow);
-    const originalPlainTimeISO = TemporalNow.plainTimeISO.bind(TemporalNow);
-    const originalZonedDateTimeISO = TemporalNow.zonedDateTimeISO.bind(TemporalNow);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+    const originalTimeZoneId = nativeBind(TemporalNow.timeZoneId, TemporalNow);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+    const originalPlainDateTimeISO = nativeBind(TemporalNow.plainDateTimeISO, TemporalNow);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+    const originalPlainDateISO = nativeBind(TemporalNow.plainDateISO, TemporalNow);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+    const originalPlainTimeISO = nativeBind(TemporalNow.plainTimeISO, TemporalNow);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+    const originalZonedDateTimeISO = nativeBind(TemporalNow.zonedDateTimeISO, TemporalNow);
 
     const temporalNowObj = TemporalNow as unknown as object;
 
@@ -119,8 +125,8 @@ export function installTemporalOverridesOn(
 
     const ZDTProto = temporalNs.ZonedDateTime.prototype;
 
-    const origOffsetNsDesc = Object.getOwnPropertyDescriptor(ZDTProto, "offsetNanoseconds");
-    const origOffsetDesc = Object.getOwnPropertyDescriptor(ZDTProto, "offset");
+    const origOffsetNsDesc = ObjectGetOwnPropertyDescriptor(ZDTProto, "offsetNanoseconds");
+    const origOffsetDesc = ObjectGetOwnPropertyDescriptor(ZDTProto, "offset");
 
     // These getters are passthroughs kept only for function masking (offset
     // values are already native-correct). `installScrubbedAccessor` wraps them
@@ -131,7 +137,7 @@ export function installTemporalOverridesOn(
       installScrubbedAccessor(ZDTProto, "offsetNanoseconds", {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         get: function (this: any): number {
-          return origOffsetNsGetter.call(this) as number;
+          return nativeCall(origOffsetNsGetter, this) as number;
         },
       });
     }
@@ -142,7 +148,7 @@ export function installTemporalOverridesOn(
       installScrubbedAccessor(ZDTProto, "offset", {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         get: function (this: any): string {
-          return origOffsetGetter.call(this) as string;
+          return nativeCall(origOffsetGetter, this) as string;
         },
       });
     }

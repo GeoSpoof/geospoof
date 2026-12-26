@@ -20,6 +20,7 @@
  * `now()` prefers `performance.now()`, falls back to `Date.now()`, and
  * never throws.
  */
+import { DateNow } from "@/shared/intrinsics";
 export function now(): number {
   try {
     const perf: Performance | null | undefined = (
@@ -31,5 +32,5 @@ export function now(): number {
   } catch {
     // fall through to Date.now()
   }
-  return Date.now();
+  return DateNow();
 }

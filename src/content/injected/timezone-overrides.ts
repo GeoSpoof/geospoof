@@ -21,6 +21,15 @@
  */
 
 import {
+  MathTrunc,
+  NativeIsNaN,
+  dateGetTime,
+  nativeCall,
+  nativeConstruct,
+  stringToLowerCase,
+  weakSetAdd,
+} from "@/shared/intrinsics";
+import {
   spoofingEnabled,
   timezoneData,
   explicitTimezoneInstances,
@@ -79,8 +88,8 @@ export function installGetTimezoneOffsetOverrideOn(
       seedFromBootstrap();
       try {
         if (spoofingEnabled && timezoneData) {
-          const epoch = this.getTime();
-          if (isNaN(epoch)) return originalGetTzOffset.call(this);
+          const epoch = dateGetTime(this);
+          if (NativeIsNaN(epoch)) return nativeCall(originalGetTzOffset, this);
 
           if (!fractional) {
             // V8 before Chrome 156 and JavaScriptCore truncate sub-minute LMT
@@ -89,7 +98,7 @@ export function installGetTimezoneOffsetOverrideOn(
             // component getters read; truncating it gives the native value.
             const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier);
             if (offsetMinutes !== undefined) {
-              const result = zeroAsPositive(Math.trunc(-offsetMinutes));
+              const result = zeroAsPositive(MathTrunc(-offsetMinutes));
               logger.trace(
                 "getTimezoneOffset (truncated): epoch",
                 epoch,
@@ -124,10 +133,10 @@ export function installGetTimezoneOffsetOverrideOn(
 
           logger.warn("getTimezoneOffset: offset resolution failed, epoch", epoch);
         }
-        return originalGetTzOffset.call(this);
+        return nativeCall(originalGetTzOffset, this);
       } catch (error) {
         logger.error("Error in getTimezoneOffset override:", error);
-        return originalGetTzOffset.call(this);
+        return nativeCall(originalGetTzOffset, this);
       }
     });
   } catch (error) {
@@ -203,7 +212,7 @@ export function installDateTimeFormatOverridesOn(
       // locales always win, exactly like an explicit timeZone.
       const effectiveLocales = resolveEffectiveLocales(locales);
       const build = (opts: Intl.DateTimeFormatOptions | undefined): Intl.DateTimeFormat => {
-        const instance = Reflect.construct(
+        const instance = nativeConstruct(
           NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
           [effectiveLocales, opts],
           newTarget
@@ -222,7 +231,7 @@ export function installDateTimeFormatOverridesOn(
       // locale as well as the injected timeZone — otherwise a bad injected tag
       // would make the recovery attempt fail too.
       const buildUnspoofed = (opts: Intl.DateTimeFormatOptions | undefined): Intl.DateTimeFormat =>
-        Reflect.construct(
+        nativeConstruct(
           NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
           [locales, opts],
           newTarget
@@ -237,7 +246,7 @@ export function installDateTimeFormatOverridesOn(
           hasExplicitTimezone &&
           spoofingEnabled &&
           timezoneData &&
-          options.timeZone!.toLowerCase() === timezoneData.identifier.toLowerCase();
+          stringToLowerCase(options.timeZone!) === stringToLowerCase(timezoneData.identifier);
 
         if (spoofingEnabled && timezoneData && (!hasExplicitTimezone || matchesSpoofedTz)) {
           // Inject spoofed timezone when caller did NOT provide an explicit one,
@@ -254,7 +263,7 @@ export function installDateTimeFormatOverridesOn(
 
         const instance = build(options);
         if (hasExplicitTimezone) {
-          explicitTimezoneInstances.add(instance);
+          weakSetAdd(explicitTimezoneInstances, instance);
         }
         return instance;
       } catch (error) {
@@ -296,7 +305,7 @@ export function installDateTimeFormatOverridesOn(
       "resolvedOptions",
       function (this: Intl.DateTimeFormat): Intl.ResolvedDateTimeFormatOptions {
         try {
-          const options = nativeResolvedOptions.call(this);
+          const options = nativeCall(nativeResolvedOptions, this);
           // For non-explicit instances the constructor already injected the
           // spoofed timezone, so the native resolvedOptions already returns
           // the engine-normalized identifier (e.g. "Asia/Calcutta" for
@@ -309,7 +318,7 @@ export function installDateTimeFormatOverridesOn(
           return applyReportedLocale(this, options);
         } catch (error) {
           logger.error("Error in resolvedOptions override:", error);
-          return nativeResolvedOptions.call(this);
+          return nativeCall(nativeResolvedOptions, this);
         }
       }
     );

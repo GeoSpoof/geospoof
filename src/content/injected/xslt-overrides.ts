@@ -23,6 +23,19 @@
  * produces no EXSLT date, so this stays a no-op there too.
  */
 
+import {
+  MathAbs,
+  MathFloor,
+  MathRound,
+  NativeString,
+  NumberIsFinite,
+  dateGetTime,
+  nativeCall,
+  regExpTest,
+  stringIndexOf,
+  stringPadStart,
+  stringReplace,
+} from "@/shared/intrinsics";
 import { OriginalDate, spoofingEnabled, timezoneData } from "./state";
 import { getIntlBasedOffset, resolvePartsForDate } from "./timezone-helpers";
 import { installOverride } from "./function-masking";
@@ -47,15 +60,15 @@ const NOW_THRESHOLD_MS = 10_000;
 const ISO_DATETIME = /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})/g;
 
 function pad2(n: number): string {
-  return String(n).padStart(2, "0");
+  return stringPadStart(NativeString(n), 2, "0");
 }
 
 /** Format an offset (minutes east of UTC) as an ISO `±HH:MM` string. */
 function isoOffset(offsetMinutes: number): string {
   const sign = offsetMinutes >= 0 ? "+" : "-";
-  const abs = Math.abs(offsetMinutes);
-  const hours = Math.floor(abs / 60);
-  const minutes = Math.round(abs % 60);
+  const abs = MathAbs(offsetMinutes);
+  const hours = MathFloor(abs / 60);
+  const minutes = MathRound(abs % 60);
   return `${sign}${pad2(hours)}:${pad2(minutes)}`;
 }
 
@@ -69,13 +82,13 @@ function rewriteIsoDatetime(match: string, fractional: string | undefined): stri
 
   // Parse the full ISO string (with its real offset) to an absolute instant.
   const instant = new OriginalDate(match);
-  const epoch = instant.getTime();
-  if (!Number.isFinite(epoch)) return match;
+  const epoch = dateGetTime(instant);
+  if (!NumberIsFinite(epoch)) return match;
 
   // Gate: only rewrite values that are "now". Legitimate content datetimes
   // are astronomically unlikely to sit within 10s of the current instant AND
   // carry an offset, so this avoids corrupting real transformed data.
-  if (Math.abs(epoch - new OriginalDate().getTime()) > NOW_THRESHOLD_MS) {
+  if (MathAbs(epoch - dateGetTime(new OriginalDate())) > NOW_THRESHOLD_MS) {
     return match;
   }
 
@@ -88,7 +101,7 @@ function rewriteIsoDatetime(match: string, fractional: string | undefined): stri
   // part verbatim rather than recomputing it.
   const frac = fractional ?? "";
   return (
-    `${String(parts.year).padStart(4, "0")}-${pad2(parts.month)}-${pad2(parts.day)}` +
+    `${stringPadStart(NativeString(parts.year), 4, "0")}-${pad2(parts.month)}-${pad2(parts.day)}` +
     `T${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}${frac}` +
     isoOffset(spoofedOffset)
   );
@@ -98,11 +111,11 @@ function rewriteIsoDatetime(match: string, fractional: string | undefined): stri
 function rewriteResultDates(node: Node): void {
   if (node.nodeType === 3 /* TEXT_NODE */) {
     const text = node.nodeValue;
-    if (text && text.indexOf("T") !== -1) {
+    if (text && stringIndexOf(text, "T") !== -1) {
       ISO_DATETIME.lastIndex = 0;
-      if (ISO_DATETIME.test(text)) {
+      if (regExpTest(ISO_DATETIME, text)) {
         ISO_DATETIME.lastIndex = 0;
-        node.nodeValue = text.replace(ISO_DATETIME, (m, _y, _mo, _d, _h, _mi, _s, frac) =>
+        node.nodeValue = stringReplace(text, ISO_DATETIME, (m, _y, _mo, _d, _h, _mi, _s, frac) =>
           rewriteIsoDatetime(m, frac as string | undefined)
         );
       }
@@ -148,7 +161,7 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
       "transformToFragment",
       function (this: XSLTProcessor, source: Node, output: Document): DocumentFragment {
         seedFromBootstrap();
-        const result = originalTransformToFragment.call(this, source, output);
+        const result = nativeCall(originalTransformToFragment, this, source, output);
         try {
           if (spoofingEnabled && timezoneData && result) rewriteResultDates(result);
         } catch (err) {
@@ -163,7 +176,7 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
       "transformToDocument",
       function (this: XSLTProcessor, source: Node): Document {
         seedFromBootstrap();
-        const result = originalTransformToDocument.call(this, source);
+        const result = nativeCall(originalTransformToDocument, this, source);
         try {
           if (spoofingEnabled && timezoneData && result) rewriteResultDates(result);
         } catch (err) {

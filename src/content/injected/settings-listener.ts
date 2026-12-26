@@ -7,6 +7,17 @@
  * until settings have arrived.
  */
 
+import {
+  NativePromise,
+  NativeSetTimeout,
+  NativeString,
+  ObjectCreate,
+  PromiseResolve,
+  customEventDetail,
+  eventTargetAddEventListener,
+  eventTargetRemoveEventListener,
+  numberToFixed,
+} from "@/shared/intrinsics";
 import type { SettingsEventDetail } from "./types";
 import {
   EVENT_NAME,
@@ -38,7 +49,7 @@ const logger = createLogger("INJ");
 // null-prototype record and called with an index loop, created when this
 // module is evaluated (before any page script), so running them calls no
 // array method or iterator a page could have replaced.
-const appliedListeners = Object.create(null) as Record<number, () => void>;
+const appliedListeners = ObjectCreate(null) as Record<number, () => void>;
 let appliedCount = 0;
 
 /**
@@ -72,19 +83,21 @@ function runSettingsApplied(): void {
  * script has had a chance to dispatch settings.
  */
 export function waitForSettings(): Promise<{ timedOut: boolean }> {
-  if (settingsReceived) return Promise.resolve({ timedOut: false });
-  return new Promise<{ timedOut: boolean }>((resolve) => {
+  if (settingsReceived) return PromiseResolve({ timedOut: false });
+  return new NativePromise<{ timedOut: boolean }>((resolve) => {
     const waitStart = now();
     const onSettings = (): void => {
-      window.removeEventListener(EVENT_NAME, onSettings);
-      logger.debug(`waitForSettings resolved via event after ${(now() - waitStart).toFixed(1)}ms`);
+      eventTargetRemoveEventListener(window, EVENT_NAME, onSettings);
+      logger.debug(
+        `waitForSettings resolved via event after ${numberToFixed(now() - waitStart, 1)}ms`
+      );
       resolve({ timedOut: false });
     };
-    window.addEventListener(EVENT_NAME, onSettings);
-    setTimeout(() => {
-      window.removeEventListener(EVENT_NAME, onSettings);
+    eventTargetAddEventListener(window, EVENT_NAME, onSettings);
+    NativeSetTimeout(() => {
+      eventTargetRemoveEventListener(window, EVENT_NAME, onSettings);
       logger.warn(
-        `waitForSettings timed out after ${(now() - waitStart).toFixed(1)}ms — settings never arrived`
+        `waitForSettings timed out after ${numberToFixed(now() - waitStart, 1)}ms — settings never arrived`
       );
       resolve({ timedOut: true });
     }, SETTINGS_WAIT_TIMEOUT);
@@ -98,23 +111,24 @@ export function waitForSettings(): Promise<{ timedOut: boolean }> {
  * shared spoofing state, and validates timezone data before applying it.
  */
 export function installSettingsListener(): void {
-  window.addEventListener(EVENT_NAME, ((event: CustomEvent<SettingsEventDetail>) => {
-    if (event.detail) {
+  eventTargetAddEventListener(window, EVENT_NAME, ((event: CustomEvent<SettingsEventDetail>) => {
+    const detail = customEventDetail(event) as SettingsEventDetail | undefined;
+    if (detail) {
       const receivedAt = now();
       logger.debug(
-        `Settings event received at ${receivedAt.toFixed(1)}ms — enabled:${String(event.detail.enabled)} hasLocation:${String(!!event.detail.location)}`
+        `Settings event received at ${numberToFixed(receivedAt, 1)}ms — enabled:${NativeString(detail.enabled)} hasLocation:${NativeString(!!detail.location)}`
       );
-      setSpoofingEnabled(event.detail.enabled);
-      setSpoofedLocation(event.detail.location);
-      setWebRTCProtectionEnabled(event.detail.webrtcProtection === true);
-      setPreserveGeolocationPrompt(event.detail.preserveGeolocationPrompt === true);
+      setSpoofingEnabled(detail.enabled);
+      setSpoofedLocation(detail.location);
+      setWebRTCProtectionEnabled(detail.webrtcProtection === true);
+      setPreserveGeolocationPrompt(detail.preserveGeolocationPrompt === true);
       setSettingsReceived(true);
 
-      const debugFlag = event.detail.debugLogging ?? false;
+      const debugFlag = detail.debugLogging ?? false;
       setStateDebugEnabled(debugFlag);
       setLoggerDebugEnabled(debugFlag);
 
-      const verbosity = event.detail.verbosityLevel ?? "INFO";
+      const verbosity = detail.verbosityLevel ?? "INFO";
       setLoggerVerbosityLevel(verbosity);
 
       // Engine-level Spoofing sets the page's zone in the engine. This realm
@@ -126,18 +140,18 @@ export function installSettingsListener(): void {
       // tab can still land (`engineTimezoneSettled` false), what the engine
       // reports now may not last, so the overrides take the zone; the realm
       // stays in engine mode, so its workers keep re-checking the real zone.
-      const engineMode = event.detail.engineTimezone === true;
-      const engineSettled = event.detail.engineTimezoneSettled !== false;
+      const engineMode = detail.engineTimezone === true;
+      const engineSettled = detail.engineTimezoneSettled !== false;
       setEngineTimezoneMode(engineMode);
-      if (event.detail.timezone) {
-        if (validateTimezoneData(event.detail.timezone)) {
+      if (detail.timezone) {
+        if (validateTimezoneData(detail.timezone)) {
           const engineOwned =
-            engineMode && engineSettled && engineReportsZone(event.detail.timezone.identifier);
-          setTimezoneData(engineOwned ? null : event.detail.timezone);
+            engineMode && engineSettled && engineReportsZone(detail.timezone.identifier);
+          setTimezoneData(engineOwned ? null : detail.timezone);
           // `document.lastModified` sits below the engine's emulation, so its
           // override still needs the zone where the engine owns Date/Intl.
-          setEngineTimezoneData(engineOwned ? event.detail.timezone : null);
-          logger.debug("Timezone data updated:", event.detail.timezone, { engineOwned });
+          setEngineTimezoneData(engineOwned ? detail.timezone : null);
+          logger.debug("Timezone data updated:", detail.timezone, { engineOwned });
         } else {
           logger.error("Invalid timezone data received, timezone spoofing disabled");
           setTimezoneData(null);
@@ -152,10 +166,10 @@ export function installSettingsListener(): void {
       // timezone data: a malformed value must disable the locale override rather
       // than half-apply it, since a locale the engine can't honor would make
       // navigator.language contradict the actual formatting behavior.
-      if (event.detail.locale) {
-        if (validateLocaleData(event.detail.locale)) {
-          setLocaleData(event.detail.locale);
-          logger.debug("Locale data updated:", event.detail.locale);
+      if (detail.locale) {
+        if (validateLocaleData(detail.locale)) {
+          setLocaleData(detail.locale);
+          logger.debug("Locale data updated:", detail.locale);
         } else {
           logger.error("Invalid locale data received, locale spoofing disabled");
           setLocaleData(null);
@@ -165,11 +179,11 @@ export function installSettingsListener(): void {
       }
 
       logger.info("Settings updated via event:", {
-        enabled: event.detail.enabled,
-        location: event.detail.location,
-        timezone: event.detail.timezone,
+        enabled: detail.enabled,
+        location: detail.location,
+        timezone: detail.timezone,
         debugLogging: debugFlag,
-        webrtcProtection: event.detail.webrtcProtection === true,
+        webrtcProtection: detail.webrtcProtection === true,
       });
 
       runSettingsApplied();

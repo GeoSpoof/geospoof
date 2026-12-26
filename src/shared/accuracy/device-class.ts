@@ -13,6 +13,7 @@
  * `desktop` whenever the signals are missing or ambiguous (Requirement 2.4).
  */
 
+import { regExpTest } from "@/shared/intrinsics";
 export type DeviceClass = "desktop" | "mobile";
 
 /**
@@ -70,7 +71,7 @@ export function detectDeviceClass(nav?: Navigator): DeviceClass {
     const touchPoints =
       typeof navigatorRef.maxTouchPoints === "number" ? navigatorRef.maxTouchPoints : 0;
 
-    if (MOBILE_UA_PATTERN.test(ua) && touchPoints > 0) {
+    if (regExpTest(MOBILE_UA_PATTERN, ua) && touchPoints > 0) {
       return "mobile";
     }
 

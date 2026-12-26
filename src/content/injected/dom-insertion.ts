@@ -8,6 +8,19 @@
  * of JS executes.
  */
 
+import {
+  ArrayFrom,
+  NativeMutationObserver,
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  addedNodesOf,
+  childNodesOf,
+  mutationObserverObserve,
+  nativeApply,
+  nativeCall,
+  nodeTypeOf,
+  parentElementOf,
+} from "@/shared/intrinsics";
 import { scanAndPatchIframes } from "./iframe-patching";
 import {
   originalAppendChild,
@@ -39,14 +52,16 @@ export function installDomInsertionWrapping(): void {
   // When a DocumentFragment is appended, its children move to the parent
   // and the fragment becomes empty. We snapshot children before insertion.
   installOverride(Node.prototype, "appendChild", function <T extends Node>(this: Node, node: T): T {
-    const isFragment = node instanceof DocumentFragment;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const children: Node[] = isFragment ? Array.from((node as any).childNodes as NodeList) : [];
+    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
+    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-    const result = originalAppendChild.call(this, node) as any;
+    const result = nativeCall(originalAppendChild, this, node) as any;
     if (isFragment) {
       logger.trace("DOM insertion (appendChild): DocumentFragment, scanning children");
-      for (const child of children) scanAndPatchIframes(child);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        scanAndPatchIframes(child);
+      }
     } else {
       scanAndPatchIframes(node);
     }
@@ -58,13 +73,15 @@ export function installDomInsertionWrapping(): void {
   installOverride(Node.prototype, "insertBefore", function <
     T extends Node,
   >(this: Node, node: T, ref: Node | null): T {
-    const isFragment = node instanceof DocumentFragment;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const children: Node[] = isFragment ? Array.from((node as any).childNodes as NodeList) : [];
+    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
+    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-    const result = originalInsertBefore.call(this, node, ref) as any;
+    const result = nativeCall(originalInsertBefore, this, node, ref) as any;
     if (isFragment) {
-      for (const child of children) scanAndPatchIframes(child);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        scanAndPatchIframes(child);
+      }
     } else {
       scanAndPatchIframes(node);
     }
@@ -76,13 +93,15 @@ export function installDomInsertionWrapping(): void {
   installOverride(Node.prototype, "replaceChild", function <
     T extends Node,
   >(this: Node, node: Node, old: T): T {
-    const isFragment = node instanceof DocumentFragment;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const children: Node[] = isFragment ? Array.from((node as any).childNodes as NodeList) : [];
+    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
+    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-    const result = originalReplaceChild.call(this, node, old) as any;
+    const result = nativeCall(originalReplaceChild, this, node, old) as any;
     if (isFragment) {
-      for (const child of children) scanAndPatchIframes(child);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        scanAndPatchIframes(child);
+      }
     } else {
       scanAndPatchIframes(node);
     }
@@ -95,9 +114,10 @@ export function installDomInsertionWrapping(): void {
     Element.prototype,
     "append",
     function (this: Element, ...nodes: (Node | string)[]): void {
-      originalAppend.apply(this, nodes);
-      for (const n of nodes) {
-        if (n instanceof Node) scanAndPatchIframes(n);
+      nativeApply(originalAppend, this, nodes);
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (typeof n === "object") scanAndPatchIframes(n);
       }
     }
   );
@@ -107,9 +127,10 @@ export function installDomInsertionWrapping(): void {
     Element.prototype,
     "prepend",
     function (this: Element, ...nodes: (Node | string)[]): void {
-      originalPrepend.apply(this, nodes);
-      for (const n of nodes) {
-        if (n instanceof Node) scanAndPatchIframes(n);
+      nativeApply(originalPrepend, this, nodes);
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (typeof n === "object") scanAndPatchIframes(n);
       }
     }
   );
@@ -119,9 +140,10 @@ export function installDomInsertionWrapping(): void {
     Element.prototype,
     "replaceWith",
     function (this: Element, ...nodes: (Node | string)[]): void {
-      originalReplaceWith.apply(this, nodes);
-      for (const n of nodes) {
-        if (n instanceof Node) scanAndPatchIframes(n);
+      nativeApply(originalReplaceWith, this, nodes);
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (typeof n === "object") scanAndPatchIframes(n);
       }
     }
   );
@@ -131,7 +153,7 @@ export function installDomInsertionWrapping(): void {
     Element.prototype,
     "insertAdjacentElement",
     function (this: Element, position: InsertPosition, element: Element): Element | null {
-      const result = originalInsertAdjacentElement.call(this, position, element);
+      const result = nativeCall(originalInsertAdjacentElement, this, position, element);
       scanAndPatchIframes(element);
       return result;
     }
@@ -143,21 +165,21 @@ export function installDomInsertionWrapping(): void {
     Element.prototype,
     "insertAdjacentHTML",
     function (this: Element, position: InsertPosition, text: string): void {
-      originalInsertAdjacentHTML.call(this, position, text);
+      nativeCall(originalInsertAdjacentHTML, this, position, text);
       logger.trace("DOM insertion (insertAdjacentHTML): scanning for iframes");
-      scanAndPatchIframes(this.parentElement ?? this);
+      scanAndPatchIframes(parentElementOf(this) ?? this);
     }
   );
 
   // Wrap innerHTML setter — arkenfox uses div.innerHTML = `<iframe>` then
   // appends the div. We intercept innerHTML to patch iframes immediately.
-  const innerHTMLDesc = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+  const innerHTMLDesc = ObjectGetOwnPropertyDescriptor(Element.prototype, "innerHTML");
   if (innerHTMLDesc?.set) {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
     const originalInnerHTMLSet = innerHTMLDesc.set;
 
     const innerHTMLSetter = stripConstruct(function (this: Element, value: string) {
-      originalInnerHTMLSet.call(this, value);
+      nativeCall(originalInnerHTMLSet, this, value);
       logger.trace("DOM insertion (innerHTML): scanning for iframes");
       scanAndPatchIframes(this);
     });
@@ -165,7 +187,7 @@ export function installDomInsertionWrapping(): void {
     // accessor toString (see accessorMaskName), as for the iframe getters.
     registerOverride(innerHTMLSetter, accessorMaskName("set", "innerHTML"));
     disguiseAsNative(innerHTMLSetter, "set innerHTML", 1);
-    Object.defineProperty(Element.prototype, "innerHTML", {
+    ObjectDefineProperty(Element.prototype, "innerHTML", {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: passing original getter descriptor to Object.defineProperty
       get: innerHTMLDesc.get,
       set: innerHTMLSetter,
@@ -176,15 +198,21 @@ export function installDomInsertionWrapping(): void {
 
   // Fallback: MutationObserver for edge cases (e.g., iframes created by
   // browser internals or patterns we haven't wrapped).
-  const iframeObserver = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      for (const node of Array.from(mutation.addedNodes)) {
+  const iframeObserver = new NativeMutationObserver((mutations) => {
+    for (let i = 0; i < mutations.length; i++) {
+      const mutation = mutations[i];
+      const items = addedNodesOf(mutation);
+      for (let j = 0; j < items.length; j++) {
+        const node = items[j];
         scanAndPatchIframes(node);
       }
     }
   });
 
   if (document.documentElement) {
-    iframeObserver.observe(document.documentElement, { childList: true, subtree: true });
+    mutationObserverObserve(iframeObserver, document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
   }
 }

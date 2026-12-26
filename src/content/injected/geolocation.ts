@@ -5,6 +5,36 @@
  * return the spoofed location when protection is enabled.
  */
 
+import {
+  DateNow,
+  MathRound,
+  NativeError,
+  NativeMap,
+  NativeObject,
+  NativeQueueMicrotask,
+  NativeSet,
+  NativeSetTimeout,
+  NativeString,
+  NativeWeakMap,
+  ObjectCreate,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectKeys,
+  arrayFilter,
+  arraySlice,
+  mapDelete,
+  mapHas,
+  mapSet,
+  nativeApply,
+  nativeBind,
+  nativeCall,
+  numberToFixed,
+  numberToString,
+  promiseThen,
+  setHas,
+  stringIndexOf,
+  weakMapGet,
+  weakMapSet,
+} from "@/shared/intrinsics";
 import type { SpoofedLocation, SpoofedGeolocationPosition } from "./types";
 import {
   spoofingEnabled,
@@ -57,7 +87,7 @@ interface CoordsSlots {
   heading: number | null;
   speed: number | null;
 }
-const coordsSlots = new WeakMap<object, CoordsSlots>();
+const coordsSlots = new NativeWeakMap<object, CoordsSlots>();
 
 /**
  * Per-spoofed-instance state for GeolocationPosition.
@@ -67,7 +97,7 @@ interface PositionSlots {
   coords: GeolocationCoordinates;
   timestamp: number;
 }
-const positionSlots = new WeakMap<object, PositionSlots>();
+const positionSlots = new NativeWeakMap<object, PositionSlots>();
 
 /**
  * Stable per-session cache for padded coordinates.
@@ -109,12 +139,12 @@ let paddedCoordCache: PaddedCoords | null = null;
  * correctly triggers the pad path for any configured coordinate.
  */
 function decimalPlaces(n: number): number {
-  const s = n.toString();
-  const dot = s.indexOf(".");
+  const s = numberToString(n);
+  const dot = stringIndexOf(s, ".");
   if (dot === -1) return 0;
   // Rule out scientific notation — `1e-7` would report as 4 decimals below
   // if we naively counted past the dot, but the value string contains `e`.
-  if (s.indexOf("e") !== -1 || s.indexOf("E") !== -1) return 0;
+  if (stringIndexOf(s, "e") !== -1 || stringIndexOf(s, "E") !== -1) return 0;
   return s.length - dot - 1;
 }
 
@@ -139,8 +169,8 @@ function padCoordinate(raw: number): number {
   // realistic-looking length (7-8 digits is the native range). A jitter under
   // half a step (|jitter| < 5e-9, about 1 draw in 10) would round back to the
   // raw value, so take one step instead.
-  const steps = Math.round(jitter * 1e8) || (jitter < 0 ? -1 : 1);
-  return Math.round(raw * 1e8 + steps) / 1e8;
+  const steps = MathRound(jitter * 1e8) || (jitter < 0 ? -1 : 1);
+  return MathRound(raw * 1e8 + steps) / 1e8;
 }
 
 /**
@@ -274,8 +304,8 @@ export function createGeolocationPosition(
   let coords: GeolocationCoordinates;
   try {
     if (CoordsCtor?.prototype) {
-      const coordsInstance = Object.create(CoordsCtor.prototype) as object;
-      coordsSlots.set(coordsInstance, coordsFields);
+      const coordsInstance = ObjectCreate(CoordsCtor.prototype) as object;
+      weakMapSet(coordsSlots, coordsInstance, coordsFields);
       coords = coordsInstance as unknown as GeolocationCoordinates;
     } else {
       coords = coordsFields as unknown as GeolocationCoordinates;
@@ -284,7 +314,7 @@ export function createGeolocationPosition(
     coords = coordsFields as unknown as GeolocationCoordinates;
   }
 
-  const timestamp = Date.now();
+  const timestamp = DateNow();
 
   // Build the position instance — prototype-linked, WeakMap-backed, zero
   // own properties. `toJSON` lives on the prototype (see
@@ -293,8 +323,8 @@ export function createGeolocationPosition(
   const PosCtor = realm.GeolocationPosition;
   try {
     if (PosCtor?.prototype) {
-      const positionInstance = Object.create(PosCtor.prototype) as object;
-      positionSlots.set(positionInstance, { coords, timestamp });
+      const positionInstance = ObjectCreate(PosCtor.prototype) as object;
+      weakMapSet(positionSlots, positionInstance, { coords, timestamp });
       return positionInstance as unknown as SpoofedGeolocationPosition;
     }
   } catch {
@@ -329,11 +359,11 @@ const GEO_NOOP = (): void => {};
  * hit); otherwise a `setTimeout` of the given delay (fresh-fix latency).
  */
 function deliverToCallback<A>(cb: (arg: A) => void, arg: A, delayMs?: number): void {
-  const bound = cb.bind(undefined, arg);
+  const bound = nativeBind(cb, undefined, arg);
   if (delayMs === undefined) {
-    queueMicrotask(bound);
+    NativeQueueMicrotask(bound);
   } else {
-    setTimeout(bound, delayMs);
+    NativeSetTimeout(bound, delayMs);
   }
 }
 
@@ -356,7 +386,7 @@ export function geoArgsValid(
   if (!(self instanceof GeolocationCtor)) return false;
   if (typeof successCallback !== "function") return false;
   if (errorCallback != null && typeof errorCallback !== "function") return false;
-  if (options != null && Object(options) !== options) return false;
+  if (options != null && NativeObject(options) !== options) return false;
   return true;
 }
 
@@ -382,11 +412,11 @@ export function reproduceNativeGeoError(
   nativeMethod: (...args: Array<unknown>) => unknown,
   args: IArguments
 ): void {
-  const argv = Array.prototype.slice.call(args) as Array<unknown>;
+  const argv = arraySlice(args as unknown as unknown[]);
   if (typeof argv[0] === "function") argv[0] = GEO_NOOP;
   if (typeof argv[1] === "function") argv[1] = GEO_NOOP;
   try {
-    Reflect.apply(nativeMethod, self, argv);
+    nativeApply(nativeMethod, self, argv);
   } catch (err) {
     stripExtensionFramesFromStack(err);
     throw err;
@@ -476,7 +506,7 @@ export interface GeolocationOverrides {
  */
 export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): GeolocationOverrides {
   // Per-realm watch bookkeeping and maximumAge cache slot.
-  const watchCallbacks = new Map<number, PositionCallback>();
+  const watchCallbacks = new NativeMap<number, PositionCallback>();
   let watchIdCounter = 1;
   let cachedPosition: PositionCacheEntry | null = null;
 
@@ -488,14 +518,14 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     if (!cachedPosition) return null;
     const maxAge = options?.maximumAge ?? 0;
     if (maxAge <= 0) return null;
-    const age = Date.now() - cachedPosition.capturedAt;
+    const age = DateNow() - cachedPosition.capturedAt;
     if (age > maxAge) return null;
     return cachedPosition.position;
   };
 
   /** Record a newly-emitted position so subsequent `maximumAge` reads can hit it. */
   const rememberPosition = (position: SpoofedGeolocationPosition): void => {
-    cachedPosition = { position, capturedAt: Date.now() };
+    cachedPosition = { position, capturedAt: DateNow() };
   };
 
   /**
@@ -509,7 +539,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     const delay = 10 + randomUnit() * 40;
     logger.debug("getCurrentPosition: returning spoofed coords", {
       coords: { lat: position.coords.latitude, lon: position.coords.longitude },
-      delay: `${delay.toFixed(1)}ms`,
+      delay: `${numberToFixed(delay, 1)}ms`,
     });
     // Deliver detached (callback is the timer entry) so a throwing page callback
     // reports only its own frames in both stack and ErrorEvent.filename.
@@ -607,7 +637,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       // Settings not yet received — wait for them before responding
       logger.debug("getCurrentPosition: deferring until settings arrive");
       const deferStart = now();
-      void waitForSettings().then(({ timedOut }) => {
+      void promiseThen(waitForSettings(), ({ timedOut }) => {
         const waited = now() - deferStart;
         if (timedOut) {
           // Settings never arrived within the timeout window. We don't know
@@ -615,7 +645,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
           // through to the real API (that would leak the user's real location
           // if spoofing was meant to be active). Fire the error callback instead.
           logger.warn(
-            `getCurrentPosition: settings timed out after ${waited.toFixed(1)}ms, returning TIMEOUT error`
+            `getCurrentPosition: settings timed out after ${numberToFixed(waited, 1)}ms, returning TIMEOUT error`
           );
           if (errorCallback) {
             deliverToCallback(errorCallback, {
@@ -628,7 +658,9 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
           }
           return;
         }
-        logger.debug(`getCurrentPosition: waitForSettings resolved after ${waited.toFixed(1)}ms`);
+        logger.debug(
+          `getCurrentPosition: waitForSettings resolved after ${numberToFixed(waited, 1)}ms`
+        );
         if (spoofingEnabled && spoofedLocation) {
           if (askNative) {
             respondViaNativePrompt(successCallback, errorCallback, options);
@@ -691,23 +723,23 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       }
 
       const watchId = watchIdCounter++;
-      watchCallbacks.set(watchId, successCallback);
+      mapSet(watchCallbacks, watchId, successCallback);
 
       const initialDelay = 10 + randomUnit() * 40;
       logger.debug("watchPosition: returning spoofed coords", {
         watchId,
-        delay: `${initialDelay.toFixed(1)}ms`,
+        delay: `${numberToFixed(initialDelay, 1)}ms`,
       });
 
       const emit = (): void => {
-        if (!watchCallbacks.has(watchId)) return;
+        if (!mapHas(watchCallbacks, watchId)) return;
         if (!spoofingEnabled || !spoofedLocation) return;
         // Stop (and forget) the watch if the realm is gone — e.g. an iframe
         // removed from the DOM. Our timers run in the parent context, but the
         // callback belongs to the (now dead) iframe realm; re-firing would leak
         // timers and throw every tick.
         if (!realm.isAlive()) {
-          watchCallbacks.delete(watchId);
+          mapDelete(watchCallbacks, watchId);
           return;
         }
         try {
@@ -717,14 +749,14 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
           // and this call. Stop re-firing rather than throwing every tick.
           logger.debug(
             "watchPosition: emit failed, clearing watch",
-            err instanceof Error ? err.message : String(err)
+            err instanceof NativeError ? err.message : NativeString(err)
           );
-          watchCallbacks.delete(watchId);
+          mapDelete(watchCallbacks, watchId);
         }
       };
 
       // Initial callback — mirrors the timing of a first fresh fix.
-      setTimeout(emit, initialDelay);
+      NativeSetTimeout(emit, initialDelay);
 
       // Periodic re-fires matching native behavior. We cap the interval
       // at 2s so worst-case RNG still produces at least two callbacks
@@ -732,13 +764,13 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       // + one re-fire at up to 2000ms = 2050ms, well under 3000ms). A
       // wider upper bound made the cadence test flaky.
       const schedule = (): void => {
-        if (!watchCallbacks.has(watchId)) return;
+        if (!mapHas(watchCallbacks, watchId)) return;
         if (!realm.isAlive()) {
-          watchCallbacks.delete(watchId);
+          mapDelete(watchCallbacks, watchId);
           return;
         }
         const interval = 1_000 + randomUnit() * 1_000;
-        setTimeout(() => {
+        NativeSetTimeout(() => {
           emit();
           schedule();
         }, interval);
@@ -765,8 +797,8 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     // Anything else is a real native watch — either spoofing is off, or we're in
     // preserve-prompt mode where watchPosition delegates to the real API — so
     // route it to the native clearWatch.
-    if (watchCallbacks.has(watchId)) {
-      watchCallbacks.delete(watchId);
+    if (mapHas(watchCallbacks, watchId)) {
+      mapDelete(watchCallbacks, watchId);
     } else {
       realm.origClearWatch(watchId);
     }
@@ -866,8 +898,9 @@ function installCoordinateAccessors(proto: object): void {
     "heading",
     "speed",
   ];
-  for (const key of keys) {
-    const originalDesc = Object.getOwnPropertyDescriptor(proto, key);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const originalDesc = ObjectGetOwnPropertyDescriptor(proto, key);
     if (!originalDesc?.get) continue;
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the spoofed getter
     const originalGet = originalDesc.get;
@@ -877,9 +910,9 @@ function installCoordinateAccessors(proto: object): void {
     // falls through to the native getter, which throws. `installScrubbedAccessor`
     // wraps this so that thrown error's stack has no extension frames.
     function spoofedGet(this: object): unknown {
-      const slots = coordsSlots.get(this);
+      const slots = weakMapGet(coordsSlots, this);
       if (slots) return slots[key];
-      return originalGet.call(this);
+      return nativeCall(originalGet, this);
     }
 
     installScrubbedAccessor(proto, key, { get: spoofedGet });
@@ -893,16 +926,17 @@ function installCoordinateAccessors(proto: object): void {
  */
 function installPositionAccessors(proto: object): void {
   const keys: ReadonlyArray<keyof PositionSlots> = ["coords", "timestamp"];
-  for (const key of keys) {
-    const originalDesc = Object.getOwnPropertyDescriptor(proto, key);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const originalDesc = ObjectGetOwnPropertyDescriptor(proto, key);
     if (!originalDesc?.get) continue;
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the spoofed getter
     const originalGet = originalDesc.get;
 
     function spoofedGet(this: object): unknown {
-      const slots = positionSlots.get(this);
+      const slots = weakMapGet(positionSlots, this);
       if (slots) return slots[key];
-      return originalGet.call(this);
+      return nativeCall(originalGet, this);
     }
 
     installScrubbedAccessor(proto, key, { get: spoofedGet });
@@ -983,7 +1017,7 @@ function effectivePositionOrder(): ReadonlyArray<keyof PositionSlots> {
  */
 function sampleNativeToJsonOrder(realPosition: GeolocationPosition): void {
   try {
-    const coordKeys = new Set<string>([
+    const coordKeys = new NativeSet<string>([
       "accuracy",
       "altitude",
       "altitudeAccuracy",
@@ -996,17 +1030,20 @@ function sampleNativeToJsonOrder(realPosition: GeolocationPosition): void {
     if (sampledPositionOrder === null && typeof withToJson.toJSON === "function") {
       const posJson = withToJson.toJSON();
       if (posJson && typeof posJson === "object") {
-        const keys = Object.keys(posJson as Record<string, unknown>).filter(
+        const keys = arrayFilter(
+          ObjectKeys(posJson as Record<string, unknown>),
           (k) => k === "coords" || k === "timestamp"
         );
-        if (keys.length === 2) sampledPositionOrder = keys;
+        if (keys.length === 2) sampledPositionOrder = keys as Array<keyof PositionSlots>;
       }
     }
     const coords = realPosition.coords as unknown as { toJSON?: () => unknown };
     if (sampledCoordsOrder === null && coords && typeof coords.toJSON === "function") {
       const cJson = coords.toJSON();
       if (cJson && typeof cJson === "object") {
-        const keys = Object.keys(cJson as Record<string, unknown>).filter((k) => coordKeys.has(k));
+        const keys = arrayFilter(ObjectKeys(cJson as Record<string, unknown>), (k) =>
+          setHas(coordKeys, k)
+        );
         if (keys.length === coordKeys.size) sampledCoordsOrder = keys as Array<keyof CoordsSlots>;
       }
     }
@@ -1021,7 +1058,8 @@ function buildCoordsJSON(
   order: ReadonlyArray<keyof CoordsSlots>
 ): Record<string, number | null> {
   const out: Record<string, number | null> = {};
-  for (const key of order) {
+  for (let i = 0; i < order.length; i++) {
+    const key = order[i];
     out[key] = cSlots[key];
   }
   return out;
@@ -1052,23 +1090,25 @@ function installPositionToJSON(protoObj: object): void {
   const originalToJSON = proto.toJSON;
 
   function spoofedToJSON(this: object): unknown {
-    const slots = positionSlots.get(this);
+    const slots = weakMapGet(positionSlots, this);
     if (slots) {
-      const cSlots = coordsSlots.get(slots.coords);
+      const cSlots = weakMapGet(coordsSlots, slots.coords);
       const coordsJSON: unknown = cSlots
         ? buildCoordsJSON(cSlots, effectiveCoordsOrder())
         : slots.coords;
       // Assemble the position object with keys in native order (engine-specific
       // — Blink emits `timestamp` before `coords`; Gecko/WebKit the reverse).
       const out: Record<string, unknown> = {};
-      for (const key of effectivePositionOrder()) {
+      const keys = effectivePositionOrder();
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
         out[key] = key === "coords" ? coordsJSON : slots.timestamp;
       }
       return out;
     }
     // Pristine browser-allocated instance — fall through to native.
     if (typeof originalToJSON === "function") {
-      return originalToJSON.call(this);
+      return nativeCall(originalToJSON, this);
     }
     // No native toJSON to fall through to (very old engines) — return
     // an empty object rather than throwing so JSON.stringify doesn't
@@ -1094,12 +1134,12 @@ function installCoordsToJSON(protoObj: object): void {
   const originalToJSON = proto.toJSON;
 
   function spoofedToJSON(this: object): unknown {
-    const slots = coordsSlots.get(this);
+    const slots = weakMapGet(coordsSlots, this);
     if (slots) {
       return buildCoordsJSON(slots, effectiveCoordsOrder());
     }
     if (typeof originalToJSON === "function") {
-      return originalToJSON.call(this);
+      return nativeCall(originalToJSON, this);
     }
     return {};
   }

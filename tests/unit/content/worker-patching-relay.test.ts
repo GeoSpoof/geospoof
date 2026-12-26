@@ -782,12 +782,13 @@ describe("Worker wrapper: what the page can observe", () => {
       );
 
       // Positive control: a GeoSpoof function that iterates an array is caught.
-      const { getVerbosityLevel } = await import("@/shared/utils/debug-logger");
+      // It isn't part of the injected script, which iterates nothing.
+      const { isValidIpv4 } = await import("@/shared/utils/scope");
       armed = true;
-      getVerbosityLevel();
+      isValidIpv4("127.0.0.1");
       armed = false;
       expect(hits.length).toBeGreaterThan(0);
-      expect(new Set(hits)).toEqual(new Set(["Symbol.iterator"]));
+      expect(hits).toContain("Symbol.iterator");
       hits.length = 0;
       strings.length = 0;
 

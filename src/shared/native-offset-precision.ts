@@ -49,6 +49,15 @@
  */
 
 /** `Date.UTC(1800, 0, 1, 12)`: before every zone's first transition away from local mean time. */
+import {
+  DateUTC,
+  MathRound,
+  MathTrunc,
+  NativeParseInt,
+  NumberIsFinite,
+  nativeCall,
+  regExpExec,
+} from "@/shared/intrinsics";
 export const OFFSET_PROBE_EPOCH_MS = -5364619200000;
 
 /**
@@ -88,24 +97,24 @@ export function probeNativeOffsetPrecision(
 ): OffsetProbeVerdict {
   try {
     const d = new n.Date(epochMs);
-    const gto = n.getTimezoneOffset.call(d);
-    const localAsUtc = n.Date.UTC(
-      n.getFullYear.call(d),
-      n.getMonth.call(d),
-      n.getDate.call(d),
-      n.getHours.call(d),
-      n.getMinutes.call(d),
-      n.getSeconds.call(d),
-      n.getMilliseconds.call(d)
+    const gto = nativeCall(n.getTimezoneOffset, d);
+    const localAsUtc = DateUTC(
+      nativeCall(n.getFullYear, d),
+      nativeCall(n.getMonth, d),
+      nativeCall(n.getDate, d),
+      nativeCall(n.getHours, d),
+      nativeCall(n.getMinutes, d),
+      nativeCall(n.getSeconds, d),
+      nativeCall(n.getMilliseconds, d)
     );
-    if (!Number.isFinite(gto) || !Number.isFinite(localAsUtc)) return "inconclusive";
+    if (!NumberIsFinite(gto) || !NumberIsFinite(localAsUtc)) return "inconclusive";
     // Positive = west of UTC, the getTimezoneOffset sign convention.
     const westMs = epochMs - localAsUtc;
     if (westMs % 60000 === 0) return "inconclusive";
     // gto * 60000 is not always an exact integer for a fractional gto, but it
     // always rounds back to the millisecond offset it was divided from.
-    if (Math.round(gto * 60000) === westMs) return "fractional";
-    if (gto === Math.trunc(westMs / 60000)) return "truncated";
+    if (MathRound(gto * 60000) === westMs) return "fractional";
+    if (gto === MathTrunc(westMs / 60000)) return "truncated";
     return "inconclusive";
   } catch {
     return "inconclusive";
@@ -115,8 +124,8 @@ export function probeNativeOffsetPrecision(
 /** The Chromium major from a `Chrome/N.` token (also matches `HeadlessChrome/N.`), or null. */
 export function chromiumMajorFromUserAgent(ua: unknown): number | null {
   if (typeof ua !== "string") return null;
-  const m = /Chrome\/(\d+)\./.exec(ua);
-  return m ? parseInt(m[1], 10) : null;
+  const m = regExpExec(/Chrome\/(\d+)\./, ua);
+  return m ? NativeParseInt(m[1], 10) : null;
 }
 
 /**

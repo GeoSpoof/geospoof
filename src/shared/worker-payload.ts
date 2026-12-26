@@ -23,6 +23,7 @@
  * non-strict-mode behaviours.
  */
 
+import { JSONStringify, stringReplace } from "@/shared/intrinsics";
 import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 
 /**
@@ -46,6 +47,101 @@ import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
  * timezone body is safe.
  */
 export const SPOOF_MASK_HELPERS = `
+// --- Built-ins, captured before any page code ---
+// This runs ahead of the worker's own code, which can replace any built-in and
+// would then be handed whatever is called through it: native constructors, and
+// formatters in the real time zone. Nothing below looks one up at run time.
+var __uncurry = Function.prototype.bind.bind(Function.prototype.call);
+var __i_globalMap = typeof Map === "undefined" ? undefined : Map;
+var __i_call = __uncurry(Function.prototype.call);
+var __i_stringSplit = __uncurry(String.prototype.split);
+var __i_mapSet = __uncurry(Map.prototype.set);
+var __i_mapGet = __uncurry(Map.prototype.get);
+var __i_slice = __uncurry(Array.prototype.slice);
+var __i_apply = Reflect.apply;
+var __i_objectToString = __uncurry(Object.prototype.toString);
+var __i_globalNumber = typeof Number === "undefined" ? undefined : Number;
+var __i_globalWeakMap = typeof WeakMap === "undefined" ? undefined : WeakMap;
+var __i_weakMapSet = __uncurry(WeakMap.prototype.set);
+var __i_weakMapGet = __uncurry(WeakMap.prototype.get);
+var __i_globalWeakSet = typeof WeakSet === "undefined" ? undefined : WeakSet;
+var __i_construct = Reflect.construct;
+var __i_weakSetAdd = __uncurry(WeakSet.prototype.add);
+var __i_objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+var __i_weakSetHas = __uncurry(WeakSet.prototype.has);
+var __i_formatToParts = __uncurry(Intl.DateTimeFormat.prototype.formatToParts);
+var __i_regExpExec = __uncurry(RegExp.prototype.exec);
+var __i_globalParseInt = typeof parseInt === "undefined" ? undefined : parseInt;
+var __i_mathTrunc = Math.trunc;
+var __i_mathAbs = Math.abs;
+var __i_globalString = typeof String === "undefined" ? undefined : String;
+var __i_mathFloor = Math.floor;
+var __i_stringPadStart = __uncurry(String.prototype.padStart);
+var __i_globalIsNaN = typeof isNaN === "undefined" ? undefined : isNaN;
+var __i_dateGetTime = __uncurry(Date.prototype.getTime);
+var __i_stringTrim = __uncurry(String.prototype.trim);
+var __i_regExpTest = __uncurry(RegExp.prototype.test);
+var __i_mathRound = Math.round;
+var __i_objectGetOwnPropertyNames = Object.getOwnPropertyNames;
+var __i_objectSetPrototypeOf = Object.setPrototypeOf;
+var __i_globalIsFinite = typeof isFinite === "undefined" ? undefined : isFinite;
+var __i_dateSetUTCFullYear = __uncurry(Date.prototype.setUTCFullYear);
+var __i_dateGetMilliseconds = __uncurry(Date.prototype.getMilliseconds);
+var __i_objectGetPrototypeOf = Object.getPrototypeOf;
+var __i_objectFreeze = Object.freeze;
+var __i_push = __uncurry(Array.prototype.push);
+var __i_globalURL = typeof URL === "undefined" ? undefined : URL;
+var __i_mapDelete = __uncurry(Map.prototype.delete);
+var __i_jsonStringify = JSON.stringify;
+var __i_stringReplace = __uncurry(String.prototype.replace);
+var __i_stringIndexOf = __uncurry(String.prototype.indexOf);
+var __i_globalBlob = typeof Blob === "undefined" ? undefined : Blob;
+var __i_createObjectURL = typeof URL === "function" && URL.createObjectURL && URL.createObjectURL.bind(URL);
+var __i_stringSubstring = __uncurry(String.prototype.substring);
+var __i_globalAtob = typeof atob === "undefined" ? undefined : atob;
+var __i_globalDecodeURIComponent = typeof decodeURIComponent === "undefined" ? undefined : decodeURIComponent;
+// A page can give Object.prototype getters; copy the descriptor's own fields
+// to an object without one, so none of them is handed the descriptor.
+var __i_nativeDefine = Object.defineProperty;
+var __i_hasOwn = __uncurry(Object.prototype.hasOwnProperty);
+var __i_create = Object.create;
+var __i_fields = ["value", "writable", "enumerable", "configurable", "get", "set"];
+function __define(target, key, source) {
+  var bare = __i_create(null);
+  for (var i = 0; i < 6; i++) {
+    if (__i_hasOwn(source, __i_fields[i])) bare[__i_fields[i]] = source[__i_fields[i]];
+  }
+  return __i_nativeDefine(target, key, bare);
+}
+// A native reads the options an object lacks from Object.prototype, and a page
+// getter there is handed the object, real time zone and all.
+var __i_setProto = Object.setPrototypeOf;
+function __bare(object) {
+  __i_setProto(object, null);
+  return object;
+}
+// Object.assign writes through setters, which a page can put on Object.prototype
+// to swallow the spoofed timeZone. This defines own properties instead.
+var __i_keys = Object.keys;
+function __assign(target) {
+  for (var i = 1; i < arguments.length; i++) {
+    var source = arguments[i];
+    var keys = __i_keys(source);
+    for (var k = 0; k < keys.length; k++) {
+      __define(target, keys[k], {
+        value: source[keys[k]], writable: true, enumerable: true, configurable: true
+      });
+    }
+  }
+  return target;
+}
+var __i_weakRefDeref = typeof WeakRef === "function" ? WeakRef.prototype.deref : null;
+var __i_reflectApply = Reflect.apply;
+// Falls back to the plain object standing in where WeakRef doesn't exist.
+function __deref(ref) {
+  return __i_weakRefDeref ? __i_reflectApply(__i_weakRefDeref, ref, []) : ref.deref();
+}
+
 // --- Function.prototype.toString masking ---
 // Without this, fingerprinters (notably CreepJS) detect our overrides
 // because SpoofedDTF.toString() returns the JS source instead of
@@ -67,14 +163,14 @@ export const SPOOF_MASK_HELPERS = `
 // known-native constructor's source around its name, so our mask
 // matches whatever shape the host engine produces.
 var __nativeToString = Function.prototype.toString;
-var __overrideRegistry = new Map();
-var __nativeSplit = __nativeToString.call(Number).split("Number");
+var __overrideRegistry = new __i_globalMap();
+var __nativeSplit = __i_stringSplit(__i_call(__nativeToString, Number), "Number");
 var __nativeP1 = __nativeSplit[0]; // e.g. "function " or "function "
 var __nativeP2 = __nativeSplit[1] || "() { [native code] }";
 function __register(fn, nativeName) {
-  __overrideRegistry.set(fn, nativeName);
+  __i_mapSet(__overrideRegistry, fn, nativeName);
   try {
-    Object.defineProperty(fn, "name", {
+    __define(fn, "name", {
       value: nativeName,
       configurable: true,
       enumerable: false,
@@ -90,11 +186,11 @@ function __register(fn, nativeName) {
 // native method. A plain function expression would carry both and be a tell.
 var __maskedToString = {
   toString() {
-    var name = __overrideRegistry.get(this);
+    var name = __i_mapGet(__overrideRegistry, this);
     if (name !== undefined) {
       return __nativeP1 + name + __nativeP2;
     }
-    return __nativeToString.call(this);
+    return __i_call(__nativeToString, this);
   }
 }.toString;
 __register(__maskedToString, "toString");
@@ -119,11 +215,11 @@ Function.prototype.toString = __maskedToString;
 function __nativeMethod(fn, name, length) {
   var wrapped = {
     m() {
-      return Reflect.apply(fn, this, Array.prototype.slice.call(arguments));
+      return __i_apply(fn, this, __i_slice(arguments));
     }
   }.m;
   try {
-    Object.defineProperty(wrapped, "name", {
+    __define(wrapped, "name", {
       value: name,
       configurable: true,
       enumerable: false,
@@ -133,7 +229,7 @@ function __nativeMethod(fn, name, length) {
     // non-configurable name on some engines — toString masking still carries it.
   }
   try {
-    Object.defineProperty(wrapped, "length", {
+    __define(wrapped, "length", {
       value: length,
       configurable: true,
       enumerable: false,
@@ -166,8 +262,8 @@ function __isDefaultLocales(locales) {
   if (typeof locales === "string" || locales === null) return false;
   if (typeof locales !== "object") return false;
   try {
-    if (Object.prototype.toString.call(locales) === "[object Intl.Locale]") return false;
-    var len = Number(locales.length);
+    if (__i_objectToString(locales) === "[object Intl.Locale]") return false;
+    var len = __i_globalNumber(locales.length);
     return !(len > 0);
   } catch (e) {
     return false;
@@ -186,16 +282,16 @@ function __localeOr(locales) {
 // reports "locale: mixed"), so the tag is replayed from resolvedOptions().
 // Mirrors injectedLocaleTags in content/injected/locale-overrides.ts, which
 // carries the full rationale.
-var __injectedLocaleTags = new WeakMap();
+var __injectedLocaleTags = new __i_globalWeakMap();
 function __noteLocale(instance, callerLocales) {
   if (__isDefaultLocales(callerLocales) && __spoofLocaleTag) {
-    try { __injectedLocaleTags.set(instance, __spoofLocaleTag) } catch (e) {}
+    try { __i_weakMapSet(__injectedLocaleTags, instance, __spoofLocaleTag) } catch (e) {}
   }
   return instance;
 }
 function __applyReportedLocale(instance, resolved) {
   try {
-    var tag = __injectedLocaleTags.get(instance);
+    var tag = __i_weakMapGet(__injectedLocaleTags, instance);
     if (tag !== undefined && resolved && typeof resolved.locale === "string") {
       resolved.locale = tag;
     }
@@ -223,10 +319,10 @@ var __fractionalOffset = __NATIVE_FRACTIONAL_OFFSET__;
 // --- Intl.DateTimeFormat override ---
 var OrigDTF = Intl.DateTimeFormat;
 var origResolvedOptions = OrigDTF.prototype.resolvedOptions;
-var explicitTzInstances = new WeakSet();
+var explicitTzInstances = new __i_globalWeakSet();
 
 function SpoofedDTF() {
-  var args = Array.prototype.slice.call(arguments);
+  var args = __i_slice(arguments);
   // Honor new.target so subclassing / Reflect.construct preserve the subclass
   // prototype; when called without new (DateTimeFormat() still returns an
   // instance) fall back to the native constructor as the target.
@@ -238,31 +334,31 @@ function SpoofedDTF() {
   // explicit caller locale always wins.
   var loc = __localeOr(args[0]);
   if (opts && typeof opts === "object" && "timeZone" in opts) {
-    var instance = Reflect.construct(OrigDTF, [loc, opts], nt);
-    explicitTzInstances.add(instance);
+    var instance = __i_construct(OrigDTF, [loc, opts], nt);
+    __i_weakSetAdd(explicitTzInstances, instance);
     return __noteLocale(instance, args[0]);
   }
-  var newOpts = Object.assign({}, opts || {}, { timeZone: __tz_id });
-  return __noteLocale(Reflect.construct(OrigDTF, [loc, newOpts], nt), args[0]);
+  var newOpts = __assign({}, opts || {}, { timeZone: __tz_id });
+  return __noteLocale(__i_construct(OrigDTF, [loc, newOpts], nt), args[0]);
 }
 // Native prototype and supportedLocalesOf descriptors (a plain assignment made
 // the static enumerable), and prototype.constructor === Intl.DateTimeFormat.
-Object.defineProperty(SpoofedDTF, "prototype", {
+__define(SpoofedDTF, "prototype", {
   value: OrigDTF.prototype,
   writable: false,
   enumerable: false,
   configurable: false,
 });
-var __dtfSlo = Object.getOwnPropertyDescriptor(OrigDTF, "supportedLocalesOf");
-if (__dtfSlo) Object.defineProperty(SpoofedDTF, "supportedLocalesOf", __dtfSlo);
-Object.defineProperty(OrigDTF.prototype, "constructor", {
+var __dtfSlo = __i_objectGetOwnPropertyDescriptor(OrigDTF, "supportedLocalesOf");
+if (__dtfSlo) __define(SpoofedDTF, "supportedLocalesOf", __dtfSlo);
+__define(OrigDTF.prototype, "constructor", {
   value: SpoofedDTF,
   configurable: true,
   enumerable: false,
   writable: true,
 });
 __register(SpoofedDTF, "DateTimeFormat");
-Object.defineProperty(Intl, "DateTimeFormat", {
+__define(Intl, "DateTimeFormat", {
   value: SpoofedDTF,
   writable: true,
   configurable: true,
@@ -271,8 +367,8 @@ Object.defineProperty(Intl, "DateTimeFormat", {
 
 var origRO = origResolvedOptions;
 var spoofedRO = __nativeMethod(function resolvedOptions() {
-  var result = origRO.call(this);
-  if (!explicitTzInstances.has(this)) {
+  var result = __i_call(origRO, this);
+  if (!__i_weakSetHas(explicitTzInstances, this)) {
     result.timeZone = __tz_id;
   }
   // The locale axis needs replaying even when the timezone axis doesn't — see
@@ -285,8 +381,8 @@ OrigDTF.prototype.resolvedOptions = spoofedRO;
 var origGTZO = Date.prototype.getTimezoneOffset;
 var spoofedGTZO = __nativeMethod(function getTimezoneOffset() {
   try {
-    var fmt = new OrigDTF("en-US", { timeZone: __tz_id, timeZoneName: "shortOffset" });
-    var parts = fmt.formatToParts(this);
+    var fmt = new OrigDTF("en-US", __bare({ timeZone: __tz_id, timeZoneName: "shortOffset" }));
+    var parts = __i_formatToParts(fmt, this);
     var tzPart = "";
     for (var i = 0; i < parts.length; i++) {
       if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
@@ -294,24 +390,24 @@ var spoofedGTZO = __nativeMethod(function getTimezoneOffset() {
     // Match the optional :SS group too. Modern V8 emits seconds for pre-1906
     // sub-minute LMT offsets (e.g. "GMT+9:18:59"); without this the regex fails
     // and we fall through to the native offset — leaking the REAL system zone.
-    var m = /^GMT(?:([+-])(\\d{1,2})(?::?(\\d{2}))?(?::(\\d{2}))?)?$/.exec(tzPart);
-    if (!m) return origGTZO.call(this);
+    var m = __i_regExpExec(/^GMT(?:([+-])(\\d{1,2})(?::?(\\d{2}))?(?::(\\d{2}))?)?$/, tzPart);
+    if (!m) return __i_call(origGTZO, this);
     if (!m[1]) return 0;
-    var h = parseInt(m[2], 10);
-    var min = m[3] ? parseInt(m[3], 10) : 0;
-    var sec = m[4] ? parseInt(m[4], 10) : 0;
+    var h = __i_globalParseInt(m[2], 10);
+    var min = m[3] ? __i_globalParseInt(m[3], 10) : 0;
+    var sec = m[4] ? __i_globalParseInt(m[4], 10) : 0;
     var east = (m[1] === "-" ? -1 : 1) * (h * 60 + min + sec / 60);
     var west = -east;
     // Keep or truncate the seconds of a pre-standard-time offset exactly as the
     // host engine's native method does (see __fractionalOffset above).
-    var result = __fractionalOffset ? west : Math.trunc(west);
+    var result = __fractionalOffset ? west : __i_mathTrunc(west);
     // Native returns +0 for a zero offset. ICU 78 (Chrome 156, Firefox 159)
     // formats one as "GMT+0" rather than "GMT", which lands here, and negating
     // it gives -0, which Object.is tells apart from the page realm's +0.
     // Mirrors zeroAsPositive in content/injected/timezone-overrides.ts.
     return result === 0 ? 0 : result;
   } catch(e) {
-    return origGTZO.call(this);
+    return __i_call(origGTZO, this);
   }
 }, "getTimezoneOffset", 0);
 Date.prototype.getTimezoneOffset = spoofedGTZO;
@@ -321,22 +417,22 @@ var origTLS = Date.prototype.toLocaleString;
 var origTLDS = Date.prototype.toLocaleDateString;
 var origTLTS = Date.prototype.toLocaleTimeString;
 var spoofedTLS = __nativeMethod(function toLocaleString() {
-  var args = Array.prototype.slice.call(arguments);
-  var opts = args[1] && typeof args[1] === "object" ? Object.assign({}, args[1]) : {};
+  var args = __i_slice(arguments);
+  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  return origTLS.call(this, args[0], opts);
+  return __i_call(origTLS, this, args[0], opts);
 }, "toLocaleString", 0);
 var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
-  var args = Array.prototype.slice.call(arguments);
-  var opts = args[1] && typeof args[1] === "object" ? Object.assign({}, args[1]) : {};
+  var args = __i_slice(arguments);
+  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  return origTLDS.call(this, args[0], opts);
+  return __i_call(origTLDS, this, args[0], opts);
 }, "toLocaleDateString", 0);
 var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
-  var args = Array.prototype.slice.call(arguments);
-  var opts = args[1] && typeof args[1] === "object" ? Object.assign({}, args[1]) : {};
+  var args = __i_slice(arguments);
+  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  return origTLTS.call(this, args[0], opts);
+  return __i_call(origTLTS, this, args[0], opts);
 }, "toLocaleTimeString", 0);
 Date.prototype.toLocaleString = spoofedTLS;
 Date.prototype.toLocaleDateString = spoofedTLDS;
@@ -362,32 +458,32 @@ function spoofedGetter(name) {
         case "getFullYear": opts.year = "numeric"; break;
       }
       var fmt = new OrigDTF("en-US", opts);
-      var parts = fmt.formatToParts(this);
+      var parts = __i_formatToParts(fmt, this);
       if (name === "getDay") {
         var dayMap = {Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
         for (var di = 0; di < parts.length; di++) {
           if (parts[di].type === "weekday") return dayMap[parts[di].value] || 0;
         }
-        return origGetters[name].call(this);
+        return __i_call(origGetters[name], this);
       }
       if (name === "getMonth") {
         for (var mi = 0; mi < parts.length; mi++) {
-          if (parts[mi].type === "month") return parseInt(parts[mi].value, 10) - 1;
+          if (parts[mi].type === "month") return __i_globalParseInt(parts[mi].value, 10) - 1;
         }
-        return origGetters[name].call(this);
+        return __i_call(origGetters[name], this);
       }
       var typeMap = {getHours:"hour",getMinutes:"minute",getSeconds:"second",getDate:"day",getFullYear:"year"};
       var partType = typeMap[name];
       for (var pi = 0; pi < parts.length; pi++) {
         if (parts[pi].type === partType) {
-          var val = parseInt(parts[pi].value, 10);
+          var val = __i_globalParseInt(parts[pi].value, 10);
           if (name === "getHours" && val === 24) return 0;
           return val;
         }
       }
-      return origGetters[name].call(this);
+      return __i_call(origGetters[name], this);
     } catch(e) {
-      return origGetters[name].call(this);
+      return __i_call(origGetters[name], this);
     }
   };
 }
@@ -403,15 +499,15 @@ for (var si = 0; si < getterNames.length; si++) {
 // also registers a passthrough here.
 var __origGetMs = Date.prototype.getMilliseconds;
 var __spoofedGetMs = __nativeMethod(function getMilliseconds() {
-  return __origGetMs.call(this);
+  return __i_call(__origGetMs, this);
 }, "getMilliseconds", 0);
 Date.prototype.getMilliseconds = __spoofedGetMs;
 
 // --- Date.prototype.toString / toTimeString / toDateString ---
 function getLongTzName(d) {
   try {
-    var f = new OrigDTF("en-US", { timeZone: __tz_id, timeZoneName: "long" });
-    var p = f.formatToParts(d);
+    var f = new OrigDTF("en-US", __bare({ timeZone: __tz_id, timeZoneName: "long" }));
+    var p = __i_formatToParts(f, d);
     for (var i = 0; i < p.length; i++) {
       if (p[i].type === "timeZoneName") return p[i].value;
     }
@@ -423,22 +519,22 @@ function getLongTzName(d) {
 // when getTimezoneOffset keeps the seconds (V8 date.cc, SpiderMonkey jsdate.cpp,
 // JavaScriptCore DateConversion.cpp): 1879 Tokyo, +9:18:59, prints "GMT+0918".
 function getGmtOffset(d) {
-  var whole = Math.trunc(-d.getTimezoneOffset());
+  var whole = __i_mathTrunc(-__i_call(spoofedGTZO, d));
   var sign = whole < 0 ? "-" : "+";
-  var abs = Math.abs(whole);
-  var h = String(Math.floor(abs / 60)).padStart(2, "0");
-  var m = String(abs % 60).padStart(2, "0");
+  var abs = __i_mathAbs(whole);
+  var h = __i_stringPadStart(__i_globalString(__i_mathFloor(abs / 60)), 2, "0");
+  var m = __i_stringPadStart(__i_globalString(abs % 60), 2, "0");
   return "GMT" + sign + h + m;
 }
 
 Date.prototype.toString = __nativeMethod(function toString() {
-  if (isNaN(this.getTime())) return "Invalid Date";
-  var f = new OrigDTF("en-US", {
+  if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
+  var f = new OrigDTF("en-US", __bare({
     timeZone: __tz_id, weekday: "short", month: "short",
     day: "2-digit", year: "numeric", hour: "2-digit",
     minute: "2-digit", second: "2-digit", hour12: false
-  });
-  var p = f.formatToParts(this);
+  }));
+  var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
   var hr = get("hour"); if (hr === "24") hr = "00";
   var offset = getGmtOffset(this);
@@ -448,12 +544,12 @@ Date.prototype.toString = __nativeMethod(function toString() {
 }, "toString", 0);
 
 Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
-  if (isNaN(this.getTime())) return "Invalid Date";
-  var f = new OrigDTF("en-US", {
+  if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
+  var f = new OrigDTF("en-US", __bare({
     timeZone: __tz_id, hour: "2-digit", minute: "2-digit",
     second: "2-digit", hour12: false
-  });
-  var p = f.formatToParts(this);
+  }));
+  var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
   var hr = get("hour"); if (hr === "24") hr = "00";
   var offset = getGmtOffset(this);
@@ -462,12 +558,12 @@ Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
 }, "toTimeString", 0);
 
 Date.prototype.toDateString = __nativeMethod(function toDateString() {
-  if (isNaN(this.getTime())) return "Invalid Date";
-  var f = new OrigDTF("en-US", {
+  if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
+  var f = new OrigDTF("en-US", __bare({
     timeZone: __tz_id, weekday: "short", month: "short",
     day: "2-digit", year: "numeric"
-  });
-  var p = f.formatToParts(this);
+  }));
+  var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
   return get("weekday") + " " + get("month") + " " + get("day") + " " + get("year");
 }, "toDateString", 0);
@@ -489,23 +585,23 @@ var OrigDateParse = Date.parse;
 // UTC (fractional for sub-minute LMT offsets), or null. The :SS group keeps
 // full precision so worker offsets match the main realm and native engine.
 function __parseOffsetEast(tzPart) {
-  var m = /^GMT(?:([+-])(\\d{1,2})(?::?(\\d{2}))?(?::(\\d{2}))?)?$/.exec(tzPart);
+  var m = __i_regExpExec(/^GMT(?:([+-])(\\d{1,2})(?::?(\\d{2}))?(?::(\\d{2}))?)?$/, tzPart);
   if (!m) return null;
   if (!m[1]) return 0;
-  var h = parseInt(m[2], 10);
-  var mn = m[3] ? parseInt(m[3], 10) : 0;
-  var sc = m[4] ? parseInt(m[4], 10) : 0;
+  var h = __i_globalParseInt(m[2], 10);
+  var mn = m[3] ? __i_globalParseInt(m[3], 10) : 0;
+  var sc = m[4] ? __i_globalParseInt(m[4], 10) : 0;
   return (m[1] === "+" ? 1 : -1) * (h * 60 + mn + sc / 60);
 }
 
 // Spoofed-zone offset (minutes east of UTC) at a given instant.
 function __spoofedOffsetEast(date, fallback) {
   try {
-    var f = new OrigDTF("en-US", {
+    var f = new OrigDTF("en-US", __bare({
       timeZone: __tz_id,
       timeZoneName: "shortOffset",
-    });
-    var parts = f.formatToParts(date);
+    }));
+    var parts = __i_formatToParts(f, date);
     var tzPart = "GMT";
     for (var i = 0; i < parts.length; i++) {
       if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
@@ -520,12 +616,12 @@ function __spoofedOffsetEast(date, fallback) {
 // Ambiguous = no explicit tz designator (Z / UTC / GMT / ±HH[:MM]); an ISO
 // date-only string (YYYY-MM-DD) is explicit UTC per spec, so not ambiguous.
 function __isAmbiguousDateString(str) {
-  var t = str.trim();
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(t)) return false;
+  var t = __i_stringTrim(str);
+  if (__i_regExpTest(/^\\d{4}-\\d{2}-\\d{2}$/, t)) return false;
   var explicit =
-    /Z$/i.test(t) ||
-    /\\b(?:UTC|GMT)\\b/i.test(str) ||
-    /[+-]\\d{2}(?::?\\d{2})?$/.test(t);
+    __i_regExpTest(/Z$/i, t) ||
+    __i_regExpTest(/\\b(?:UTC|GMT)\\b/i, str) ||
+    __i_regExpTest(/[+-]\\d{2}(?::?\\d{2})?$/, t);
   return !explicit;
 }
 
@@ -535,7 +631,7 @@ var __realTzId;
 function __getRealTzId() {
   if (__realTzId !== undefined) return __realTzId;
   try {
-    __realTzId = origResolvedOptions.call(new OrigDTF()).timeZone;
+    __realTzId = __i_call(origResolvedOptions, new OrigDTF()).timeZone;
   } catch (e) {
     __realTzId = "UTC";
   }
@@ -549,16 +645,16 @@ var __engineZoneMayChange = __ENGINE_ZONE_MAY_CHANGE__;
 
 function __realOffsetEastFor(date, id) {
   try {
-    var f = new OrigDTF("en-US", { timeZone: id, timeZoneName: "shortOffset" });
-    var parts = f.formatToParts(date);
+    var f = new OrigDTF("en-US", __bare({ timeZone: id, timeZoneName: "shortOffset" }));
+    var parts = __i_formatToParts(f, date);
     var tzPart = "GMT";
     for (var i = 0; i < parts.length; i++) {
       if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
     }
     var off = __parseOffsetEast(tzPart);
-    return off === null ? -origGTZO.call(date) : off;
+    return off === null ? -__i_call(origGTZO, date) : off;
   } catch (e) {
-    return -origGTZO.call(date);
+    return -__i_call(origGTZO, date);
   }
 }
 
@@ -570,7 +666,7 @@ function __realOffsetEastFor(date, id) {
 // it differs by under a minute only through truncation.
 function __realOffsetEast(date) {
   var off = __realOffsetEastFor(date, __getRealTzId());
-  if (__engineZoneMayChange && Math.abs(off + origGTZO.call(date)) >= 1) {
+  if (__engineZoneMayChange && __i_mathAbs(off + __i_call(origGTZO, date)) >= 1) {
     __realTzId = undefined;
     off = __realOffsetEastFor(date, __getRealTzId());
   }
@@ -584,7 +680,7 @@ function __realOffsetEast(date) {
 // getTimezoneOffset rounds, and it does so on its own path.
 function __computeEpochAdjustment(parsedDate) {
   var realOffset = -__realOffsetEast(parsedDate); // minutes, positive = west, full precision
-  var utcEpoch = parsedDate.getTime() + realOffset * 60000;
+  var utcEpoch = __i_dateGetTime(parsedDate) + realOffset * 60000;
   try {
     var est = __spoofedOffsetEast(new OrigDate(utcEpoch), 0);
     var probe = new OrigDate(utcEpoch - est * 60000);
@@ -593,7 +689,7 @@ function __computeEpochAdjustment(parsedDate) {
       var refined = new OrigDate(utcEpoch - spoofedOffset * 60000);
       spoofedOffset = __spoofedOffsetEast(refined, spoofedOffset);
     }
-    return Math.round((-spoofedOffset - realOffset) * 60000);
+    return __i_mathRound((-spoofedOffset - realOffset) * 60000);
   } catch (e) {
     return 0;
   }
@@ -602,7 +698,7 @@ function __computeEpochAdjustment(parsedDate) {
 function __spoofedDateParse(str) {
   if (typeof str !== "string") return OrigDateParse(str);
   var epoch = OrigDateParse(str);
-  if (isNaN(epoch)) return NaN;
+  if (__i_globalIsNaN(epoch)) return NaN;
   if (__isAmbiguousDateString(str)) {
     return epoch + __computeEpochAdjustment(new OrigDate(epoch));
   }
@@ -622,11 +718,11 @@ function __multiArgList(args) {
 }
 
 function __multiArgDate(args) {
-  return Reflect.construct(OrigDate, __multiArgList(args));
+  return __i_construct(OrigDate, __multiArgList(args));
 }
 
 function SpoofedDate() {
-  var args = Array.prototype.slice.call(arguments);
+  var args = __i_slice(arguments);
   var nt = new.target;
   // Called without new → current time as a string. Native returns a
   // system-zone string; route through the spoofed toString so it matches
@@ -638,7 +734,7 @@ function SpoofedDate() {
   // the caller's prototype (native fidelity). For the ordinary new Date() case
   // nt is SpoofedDate, whose prototype IS OrigDate.prototype.
   var construct = function (ctorArgs) {
-    return Reflect.construct(OrigDate, ctorArgs, nt);
+    return __i_construct(OrigDate, ctorArgs, nt);
   };
   if (args.length === 0) return construct([]);
   if (args.length === 1) {
@@ -647,9 +743,9 @@ function SpoofedDate() {
     if (typeof a === "string") {
       try {
         var parsed = new OrigDate(a);
-        if (isNaN(parsed.getTime())) return construct([a]);
+        if (__i_globalIsNaN(__i_dateGetTime(parsed))) return construct([a]);
         if (__isAmbiguousDateString(a)) {
-          return construct([parsed.getTime() + __computeEpochAdjustment(parsed)]);
+          return construct([__i_dateGetTime(parsed) + __computeEpochAdjustment(parsed)]);
         }
         return construct([a]);
       } catch (e) {
@@ -660,26 +756,26 @@ function SpoofedDate() {
   }
   try {
     var p = __multiArgDate(args);
-    return construct([p.getTime() + __computeEpochAdjustment(p)]);
+    return construct([__i_dateGetTime(p) + __computeEpochAdjustment(p)]);
   } catch (e) {
     return construct(__multiArgList(args));
   }
 }
 
 // Native prototype descriptor: non-writable, non-enumerable, non-configurable.
-Object.defineProperty(SpoofedDate, "prototype", {
+__define(SpoofedDate, "prototype", {
   value: OrigDate.prototype,
   writable: false,
   enumerable: false,
   configurable: false,
 });
-Object.defineProperty(SpoofedDate, "name", {
+__define(SpoofedDate, "name", {
   value: "Date",
   configurable: true,
   enumerable: false,
   writable: false,
 });
-Object.defineProperty(SpoofedDate, "length", {
+__define(SpoofedDate, "length", {
   value: 7,
   configurable: true,
   enumerable: false,
@@ -690,29 +786,29 @@ Object.defineProperty(SpoofedDate, "length", {
 // the copied ones put "parse" after "UTC", which no native Date has.
 var __dateSkip = { prototype: 1, name: 1, length: 1 };
 var __dateParse = __nativeMethod(__spoofedDateParse, "parse", 1);
-var __dateStatics = Object.getOwnPropertyNames(OrigDate);
+var __dateStatics = __i_objectGetOwnPropertyNames(OrigDate);
 for (var __dsi = 0; __dsi < __dateStatics.length; __dsi++) {
   var __sp = __dateStatics[__dsi];
   if (__dateSkip[__sp]) continue;
-  var __spd = Object.getOwnPropertyDescriptor(OrigDate, __sp);
+  var __spd = __i_objectGetOwnPropertyDescriptor(OrigDate, __sp);
   if (!__spd) continue;
   if (__sp === "parse") __spd.value = __dateParse;
-  Object.defineProperty(SpoofedDate, __sp, __spd);
+  __define(SpoofedDate, __sp, __spd);
 }
 try {
-  Object.setPrototypeOf(SpoofedDate, Function.prototype);
+  __i_objectSetPrototypeOf(SpoofedDate, Function.prototype);
 } catch (e) {
   /* best effort */
 }
 __register(SpoofedDate, "Date");
-Object.defineProperty(OrigDate.prototype, "constructor", {
+__define(OrigDate.prototype, "constructor", {
   value: SpoofedDate,
   configurable: true,
   enumerable: false,
   writable: true,
 });
 try {
-  Object.defineProperty(self, "Date", {
+  __define(self, "Date", {
     value: SpoofedDate,
     writable: true,
     configurable: true,
@@ -743,7 +839,7 @@ var __origSetTime = OrigDate.prototype.setTime;
 // 0-indexed to match Date.UTC / the constructor. Milliseconds are read from
 // the native getter (timezone-independent for whole-minute offsets).
 function __spoofedParts(date) {
-  var f = new OrigDTF("en-US", {
+  var f = new OrigDTF("en-US", __bare({
     timeZone: __tz_id,
     hour12: false,
     year: "numeric",
@@ -752,21 +848,21 @@ function __spoofedParts(date) {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-  });
-  var parts = f.formatToParts(date);
+  }));
+  var parts = __i_formatToParts(f, date);
   var o = {};
   for (var i = 0; i < parts.length; i++) {
     o[parts[i].type] = parts[i].value;
   }
-  var hour = parseInt(o.hour, 10);
+  var hour = __i_globalParseInt(o.hour, 10);
   if (hour === 24) hour = 0;
   return {
-    year: parseInt(o.year, 10),
-    month0: parseInt(o.month, 10) - 1,
-    day: parseInt(o.day, 10),
+    year: __i_globalParseInt(o.year, 10),
+    month0: __i_globalParseInt(o.month, 10) - 1,
+    day: __i_globalParseInt(o.day, 10),
     hour: hour,
-    minute: parseInt(o.minute, 10),
-    second: parseInt(o.second, 10),
+    minute: __i_globalParseInt(o.minute, 10),
+    second: __i_globalParseInt(o.second, 10),
   };
 }
 
@@ -774,8 +870,8 @@ function __spoofedParts(date) {
 // components. Refines the offset once against the final instant for DST.
 function __composeUtcFromSpoofedLocal(year, month0, day, hour, minute, second, ms) {
   if (
-    !isFinite(year) || !isFinite(month0) || !isFinite(day) || !isFinite(hour) ||
-    !isFinite(minute) || !isFinite(second) || !isFinite(ms)
+    !__i_globalIsFinite(year) || !__i_globalIsFinite(month0) || !__i_globalIsFinite(day) || !__i_globalIsFinite(hour) ||
+    !__i_globalIsFinite(minute) || !__i_globalIsFinite(second) || !__i_globalIsFinite(ms)
   ) {
     return NaN;
   }
@@ -783,12 +879,12 @@ function __composeUtcFromSpoofedLocal(year, month0, day, hour, minute, second, m
   if (year >= 0 && year <= 99) {
     // setFullYear-style small years are literal, not 1900+year like Date.UTC.
     var tmp = new OrigDate(OrigDate.UTC(2000, month0, day, hour, minute, second, ms));
-    tmp.setUTCFullYear(Math.trunc(year));
-    rawUtc = tmp.getTime();
+    __i_dateSetUTCFullYear(tmp, __i_mathTrunc(year));
+    rawUtc = __i_dateGetTime(tmp);
   } else {
     rawUtc = OrigDate.UTC(year, month0, day, hour, minute, second, ms);
   }
-  if (!isFinite(rawUtc)) return NaN;
+  if (!__i_globalIsFinite(rawUtc)) return NaN;
   var est = __spoofedOffsetEast(new OrigDate(rawUtc), 0);
   var probe1 = new OrigDate(rawUtc - est * 60000);
   var offset = __spoofedOffsetEast(probe1, est);
@@ -804,98 +900,98 @@ function __composeUtcFromSpoofedLocal(year, month0, day, hour, minute, second, m
 function __spoofedSetHours(h, m, s, ms) {
   var a = arguments;
   try {
-    if (isNaN(this.getTime())) return NaN;
+    if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var nh = Number(h);
-    var nm = a.length >= 2 ? Number(m) : p.minute;
-    var ns = a.length >= 3 ? Number(s) : p.second;
-    var nms = a.length >= 4 ? Number(ms) : this.getMilliseconds();
+    var nh = __i_globalNumber(h);
+    var nm = a.length >= 2 ? __i_globalNumber(m) : p.minute;
+    var ns = a.length >= 3 ? __i_globalNumber(s) : p.second;
+    var nms = a.length >= 4 ? __i_globalNumber(ms) : __i_dateGetMilliseconds(this);
     var e = __composeUtcFromSpoofedLocal(p.year, p.month0, p.day, nh, nm, ns, nms);
-    __origSetTime.call(this, e);
+    __i_call(__origSetTime, this, e);
     return e;
   } catch (err) {
-    return __origSetHours.apply(this, a);
+    return __i_apply(__origSetHours, this, a);
   }
 }
 
 function __spoofedSetMinutes(m, s, ms) {
   var a = arguments;
   try {
-    if (isNaN(this.getTime())) return NaN;
+    if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var nm = Number(m);
-    var ns = a.length >= 2 ? Number(s) : p.second;
-    var nms = a.length >= 3 ? Number(ms) : this.getMilliseconds();
+    var nm = __i_globalNumber(m);
+    var ns = a.length >= 2 ? __i_globalNumber(s) : p.second;
+    var nms = a.length >= 3 ? __i_globalNumber(ms) : __i_dateGetMilliseconds(this);
     var e = __composeUtcFromSpoofedLocal(p.year, p.month0, p.day, p.hour, nm, ns, nms);
-    __origSetTime.call(this, e);
+    __i_call(__origSetTime, this, e);
     return e;
   } catch (err) {
-    return __origSetMinutes.apply(this, a);
+    return __i_apply(__origSetMinutes, this, a);
   }
 }
 
 function __spoofedSetSeconds(s, ms) {
   var a = arguments;
   try {
-    if (isNaN(this.getTime())) return NaN;
+    if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var ns = Number(s);
-    var nms = a.length >= 2 ? Number(ms) : this.getMilliseconds();
+    var ns = __i_globalNumber(s);
+    var nms = a.length >= 2 ? __i_globalNumber(ms) : __i_dateGetMilliseconds(this);
     var e = __composeUtcFromSpoofedLocal(p.year, p.month0, p.day, p.hour, p.minute, ns, nms);
-    __origSetTime.call(this, e);
+    __i_call(__origSetTime, this, e);
     return e;
   } catch (err) {
-    return __origSetSeconds.apply(this, a);
+    return __i_apply(__origSetSeconds, this, a);
   }
 }
 
 function __spoofedSetDate(d) {
   var a = arguments;
   try {
-    if (isNaN(this.getTime())) return NaN;
+    if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
     var e = __composeUtcFromSpoofedLocal(
-      p.year, p.month0, Number(d), p.hour, p.minute, p.second, this.getMilliseconds()
+      p.year, p.month0, __i_globalNumber(d), p.hour, p.minute, p.second, __i_dateGetMilliseconds(this)
     );
-    __origSetTime.call(this, e);
+    __i_call(__origSetTime, this, e);
     return e;
   } catch (err) {
-    return __origSetDate.apply(this, a);
+    return __i_apply(__origSetDate, this, a);
   }
 }
 
 function __spoofedSetMonth(m, d) {
   var a = arguments;
   try {
-    if (isNaN(this.getTime())) return NaN;
+    if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var nMonth = Number(m);
-    var nDay = a.length >= 2 ? Number(d) : p.day;
+    var nMonth = __i_globalNumber(m);
+    var nDay = a.length >= 2 ? __i_globalNumber(d) : p.day;
     var e = __composeUtcFromSpoofedLocal(
-      p.year, nMonth, nDay, p.hour, p.minute, p.second, this.getMilliseconds()
+      p.year, nMonth, nDay, p.hour, p.minute, p.second, __i_dateGetMilliseconds(this)
     );
-    __origSetTime.call(this, e);
+    __i_call(__origSetTime, this, e);
     return e;
   } catch (err) {
-    return __origSetMonth.apply(this, a);
+    return __i_apply(__origSetMonth, this, a);
   }
 }
 
 function __spoofedSetFullYear(y, m, d) {
   var a = arguments;
   try {
-    var epoch = this.getTime();
+    var epoch = __i_dateGetTime(this);
     // Spec: setFullYear on a NaN date starts from epoch 0.
-    var p = isNaN(epoch) ? __spoofedParts(new OrigDate(0)) : __spoofedParts(this);
-    var ms = isNaN(epoch) ? 0 : this.getMilliseconds();
-    var nYear = Number(y);
-    var nMonth = a.length >= 2 ? Number(m) : p.month0;
-    var nDay = a.length >= 3 ? Number(d) : p.day;
+    var p = __i_globalIsNaN(epoch) ? __spoofedParts(new OrigDate(0)) : __spoofedParts(this);
+    var ms = __i_globalIsNaN(epoch) ? 0 : __i_dateGetMilliseconds(this);
+    var nYear = __i_globalNumber(y);
+    var nMonth = a.length >= 2 ? __i_globalNumber(m) : p.month0;
+    var nDay = a.length >= 3 ? __i_globalNumber(d) : p.day;
     var e = __composeUtcFromSpoofedLocal(nYear, nMonth, nDay, p.hour, p.minute, p.second, ms);
-    __origSetTime.call(this, e);
+    __i_call(__origSetTime, this, e);
     return e;
   } catch (err) {
-    return __origSetFullYear.apply(this, a);
+    return __i_apply(__origSetFullYear, this, a);
   }
 }
 
@@ -932,8 +1028,8 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
     var __installNow = function(name, fn) {
       // All Temporal.Now.* methods have native arity 0.
       var wrapped = __nativeMethod(fn, name, 0);
-      var d = Object.getOwnPropertyDescriptor(__TNow, name);
-      Object.defineProperty(__TNow, name, {
+      var d = __i_objectGetOwnPropertyDescriptor(__TNow, name);
+      __define(__TNow, name, {
         value: wrapped,
         writable: d ? d.writable : true,
         configurable: d ? d.configurable : true,
@@ -998,11 +1094,11 @@ if (__locale && __locale.tag) {
     if (typeof WorkerNavigator !== "undefined" && WorkerNavigator.prototype) {
       __navProto = WorkerNavigator.prototype;
     } else if (typeof navigator !== "undefined" && navigator) {
-      __navProto = Object.getPrototypeOf(navigator);
+      __navProto = __i_objectGetPrototypeOf(navigator);
     }
     if (__navProto) {
       var __installLangGetter = function(name, produce) {
-        var d = Object.getOwnPropertyDescriptor(__navProto, name);
+        var d = __i_objectGetOwnPropertyDescriptor(__navProto, name);
         if (!d || typeof d.get !== "function") return;
         var nativeGet = d.get;
         // Concise-method form so the getter has no own "prototype" and no
@@ -1012,12 +1108,12 @@ if (__locale && __locale.tag) {
             try {
               return produce();
             } catch (e) {
-              return Reflect.apply(nativeGet, this, []);
+              return __i_apply(nativeGet, this, []);
             }
           }
         }.get;
         __register(g, "get " + name);
-        Object.defineProperty(__navProto, name, {
+        __define(__navProto, name, {
           get: g,
           set: d.set,
           configurable: d.configurable,
@@ -1028,7 +1124,7 @@ if (__locale && __locale.tag) {
       __installLangGetter("languages", function() {
         // Fresh frozen copy per read so a page can't mutate our state or notice
         // the same array object being handed out twice.
-        return Object.freeze(__locale.languages.slice());
+        return __i_objectFreeze(__i_slice(__locale.languages));
       });
     }
   } catch (e) {
@@ -1059,30 +1155,30 @@ if (__locale && __locale.tag) {
           var callableWithoutNew = name === "NumberFormat" || name === "Collator";
           function SpoofedIntlCtor() {
             // The others throw without new: let the native do it.
-            if (!new.target && !callableWithoutNew) return Reflect.apply(Native, this, []);
-            var args = Array.prototype.slice.call(arguments);
+            if (!new.target && !callableWithoutNew) return __i_apply(Native, this, []);
+            var args = __i_slice(arguments);
             var nt = new.target || Native;
             // Inject only when the caller requested no locale; an explicit
             // request must be honored verbatim. Note \`[]\` and other empty
             // array-likes count as "no request" — see __isDefaultLocales.
-            var injected = args.slice();
-            if (injected.length === 0) injected.push(undefined);
+            var injected = __i_slice(args);
+            if (injected.length === 0) __i_push(injected, undefined);
             if (__isDefaultLocales(injected[0])) injected[0] = __locale.tag;
             try {
               // Note the injected tag so resolvedOptions() reports it verbatim
               // instead of the engine's per-service truncation. Not done on the
               // fallback path, which uses the caller's own arguments.
-              return __noteLocale(Reflect.construct(Native, injected, nt), args[0]);
+              return __noteLocale(__i_construct(Native, injected, nt), args[0]);
             } catch (inner) {
               // Never let the injected tag break a construction the page would
               // otherwise have completed: retry with the caller's own arguments
               // so the native error (or success) is reproduced exactly.
-              return Reflect.construct(Native, args, nt);
+              return __i_construct(Native, args, nt);
             }
           }
           __register(SpoofedIntlCtor, name);
           try {
-            Object.defineProperty(SpoofedIntlCtor, "length", {
+            __define(SpoofedIntlCtor, "length", {
               value: Native.length,
               configurable: true,
               enumerable: false,
@@ -1095,19 +1191,19 @@ if (__locale && __locale.tag) {
           // Native descriptors for prototype and supportedLocalesOf (a plain
           // assignment made the static enumerable), and
           // prototype.constructor pointing at the override, as natively.
-          Object.defineProperty(SpoofedIntlCtor, "prototype", {
+          __define(SpoofedIntlCtor, "prototype", {
             value: nativeProto,
             writable: false,
             enumerable: false,
             configurable: false
           });
-          var sloDesc = Object.getOwnPropertyDescriptor(Native, "supportedLocalesOf");
-          if (sloDesc) Object.defineProperty(SpoofedIntlCtor, "supportedLocalesOf", sloDesc);
+          var sloDesc = __i_objectGetOwnPropertyDescriptor(Native, "supportedLocalesOf");
+          if (sloDesc) __define(SpoofedIntlCtor, "supportedLocalesOf", sloDesc);
           try {
-            var ctorDesc = Object.getOwnPropertyDescriptor(nativeProto, "constructor");
+            var ctorDesc = __i_objectGetOwnPropertyDescriptor(nativeProto, "constructor");
             if (ctorDesc && ctorDesc.value === Native) {
               ctorDesc.value = SpoofedIntlCtor;
-              Object.defineProperty(nativeProto, "constructor", ctorDesc);
+              __define(nativeProto, "constructor", ctorDesc);
             }
           } catch (e) {
             // best effort
@@ -1116,15 +1212,15 @@ if (__locale && __locale.tag) {
           // Report the injected tag rather than the engine's per-service
           // truncation of it, so all the Intl constructors agree.
           try {
-            var roDesc = Object.getOwnPropertyDescriptor(nativeProto, "resolvedOptions");
+            var roDesc = __i_objectGetOwnPropertyDescriptor(nativeProto, "resolvedOptions");
             if (roDesc && typeof roDesc.value === "function") {
               var nativeRO = roDesc.value;
               var wrappedRO = __nativeMethod(function resolvedOptions() {
                 // Native first and unguarded: on a foreign \`this\` its brand
                 // check must throw the genuine error.
-                return __applyReportedLocale(this, nativeRO.call(this));
+                return __applyReportedLocale(this, __i_call(nativeRO, this));
               }, "resolvedOptions", nativeRO.length);
-              Object.defineProperty(nativeProto, "resolvedOptions", {
+              __define(nativeProto, "resolvedOptions", {
                 value: wrappedRO,
                 writable: roDesc.writable,
                 configurable: roDesc.configurable,
@@ -1148,20 +1244,20 @@ if (__locale && __locale.tag) {
     var __patchWorkerLocaleMethod = function(ctor, name, localesIndex) {
       try {
         if (!ctor || !ctor.prototype) return;
-        var d = Object.getOwnPropertyDescriptor(ctor.prototype, name);
+        var d = __i_objectGetOwnPropertyDescriptor(ctor.prototype, name);
         if (!d || typeof d.value !== "function") return;
         var native = d.value;
         var wrapped = __nativeMethod(function() {
-          var args = Array.prototype.slice.call(arguments);
-          while (args.length <= localesIndex) args.push(undefined);
+          var args = __i_slice(arguments);
+          while (args.length <= localesIndex) __i_push(args, undefined);
           if (args[localesIndex] === undefined) args[localesIndex] = __locale.tag;
           try {
-            return Reflect.apply(native, this, args);
+            return __i_apply(native, this, args);
           } catch (inner) {
-            return Reflect.apply(native, this, Array.prototype.slice.call(arguments));
+            return __i_apply(native, this, __i_slice(arguments));
           }
         }, name, native.length);
-        Object.defineProperty(ctor.prototype, name, {
+        __define(ctor.prototype, name, {
           value: wrapped,
           writable: d.writable,
           configurable: d.configurable,
@@ -1264,20 +1360,26 @@ export function buildWorkerSpoofCore(
   // substituted JSON (unlikely for real IANA IDs / BCP47 tags but possible for
   // user input) are passed through literally.
   if (identifier) {
-    const idJson = JSON.stringify(identifier);
+    const idJson = JSONStringify(identifier);
     // The fixed literal goes in first, so nothing inside the identifier can be
     // mistaken for its placeholder.
     const fractionalLiteral = fractionalOffset === true ? "true" : "false";
     const engineLiteral = engineZoneMayChange === true ? "true" : "false";
     out +=
       "\n" +
-      SPOOF_TZ_BODY.replace("__NATIVE_FRACTIONAL_OFFSET__", () => fractionalLiteral)
-        .replace("__ENGINE_ZONE_MAY_CHANGE__", () => engineLiteral)
-        .replace("__SPOOF_TZ_ID__", () => idJson);
+      stringReplace(
+        stringReplace(
+          stringReplace(SPOOF_TZ_BODY, "__NATIVE_FRACTIONAL_OFFSET__", () => fractionalLiteral),
+          "__ENGINE_ZONE_MAY_CHANGE__",
+          () => engineLiteral
+        ),
+        "__SPOOF_TZ_ID__",
+        () => idJson
+      );
   }
   if (locale) {
-    const localeJson = JSON.stringify(locale);
-    out += "\n" + SPOOF_LOCALE_CORE.replace("__SPOOF_LOCALE__", () => localeJson);
+    const localeJson = JSONStringify(locale);
+    out += "\n" + stringReplace(SPOOF_LOCALE_CORE, "__SPOOF_LOCALE__", () => localeJson);
   }
 
   return out;
