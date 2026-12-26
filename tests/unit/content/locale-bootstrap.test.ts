@@ -119,29 +119,27 @@ describe("the background registers the resolved locale's file", () => {
     expect(registeredLocale()).toBeUndefined();
   });
 
-  test("a typed tag with no packaged file is left to the async path", async () => {
+  test("a typed tag with no packaged file gets no seed at all, so the zone never pairs with the real language", async () => {
     const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
     await updateBootstrapRegistration({
       ...BASE,
       localeSpoofing: { mode: "custom", locale: "cy-GB" },
     });
-    expect(registeredLocale()).toBeUndefined();
+    expect(scripting.register).not.toHaveBeenCalled();
   });
 });
 
 describe("page-side wiring guards", () => {
   // Structural guards on the page side of the locale value.
-  test("bootstrap.ts consumes the inlined locale", async () => {
+  test("seed.ts validates the seeded locale before applying it", async () => {
     const fs = await import("node:fs");
-    const src = fs.readFileSync("src/content/injected/bootstrap.ts", "utf8");
+    const src = fs.readFileSync("src/content/injected/seed.ts", "utf8");
     expect(src).toContain("validateLocaleData");
     expect(src).toContain("setLocaleData");
-    // It must read the field off the payload, not just import the helpers.
-    expect(src).toMatch(/locale\?:\s*unknown/);
   });
 
   test("validateLocaleData lives in a neutral module to avoid an import cycle", async () => {
-    // bootstrap.ts needs the validator; it must not pull in the overrides.
+    // seed.ts needs the validator; it must not pull in the overrides.
     const fs = await import("node:fs");
     const helpers = fs.readFileSync("src/content/injected/locale-helpers.ts", "utf8");
     expect(helpers).toContain("export function validateLocaleData");

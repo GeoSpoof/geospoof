@@ -732,6 +732,19 @@
       }
     }
   },
+  "earlyTz_groupsTooLarge": {
+    "message": "Ваши списки сайтов слишком велики для этой функции (доменов: $COUNT$, допустимо до $LIMIT$), поэтому некоторые или все сайты получают ваш часовой пояс чуть позже начала загрузки.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25,051"
+      },
+      "limit": {
+        "content": "$2",
+        "example": "10,000"
+      }
+    }
+  },
   "advanced_debuggerMode": {
     "message": "Спуфинг на уровне движка",
     "description": "Label for the Chrome-only toggle that spoofs the timezone in the browser engine (via the chrome.debugger API / Chrome DevTools Protocol) so it also covers background workers and cross-site frames, applied as early as Chrome allows."

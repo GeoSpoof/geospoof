@@ -28,6 +28,17 @@
  */
 
 import {
+  dateGetTime,
+  dateGetUTCDate,
+  dateGetUTCDay,
+  dateGetUTCFullYear,
+  dateGetUTCHours,
+  dateGetUTCMinutes,
+  dateGetUTCMonth,
+  dateGetUTCSeconds,
+  nativeCall,
+} from "@/shared/intrinsics";
+import {
   spoofingEnabled,
   timezoneData,
   componentsViaShortOffset,
@@ -81,21 +92,21 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCHours();
-            logger.trace("getHours: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCHours(local);
+            logger.trace("getHours: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
-            logger.trace("getHours: spoofed", this.getTime(), false, parts.hour);
+            logger.trace("getHours: spoofed", dateGetTime(this), false, parts.hour);
             return parts.hour;
           }
         }
         logger.debug("getHours: fallback", "spoofing disabled");
-        return originals.getHours.call(this);
+        return nativeCall(originals.getHours, this);
       } catch {
         logger.debug("getHours: fallback", "error");
-        return originals.getHours.call(this);
+        return nativeCall(originals.getHours, this);
       }
     });
   } catch {
@@ -109,21 +120,21 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCMinutes();
-            logger.trace("getMinutes: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCMinutes(local);
+            logger.trace("getMinutes: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
-            logger.trace("getMinutes: spoofed", this.getTime(), false, parts.minute);
+            logger.trace("getMinutes: spoofed", dateGetTime(this), false, parts.minute);
             return parts.minute;
           }
         }
         logger.debug("getMinutes: fallback", "spoofing disabled");
-        return originals.getMinutes.call(this);
+        return nativeCall(originals.getMinutes, this);
       } catch {
         logger.debug("getMinutes: fallback", "error");
-        return originals.getMinutes.call(this);
+        return nativeCall(originals.getMinutes, this);
       }
     });
   } catch {
@@ -137,21 +148,21 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCSeconds();
-            logger.trace("getSeconds: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCSeconds(local);
+            logger.trace("getSeconds: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
-            logger.trace("getSeconds: spoofed", this.getTime(), false, parts.second);
+            logger.trace("getSeconds: spoofed", dateGetTime(this), false, parts.second);
             return parts.second;
           }
         }
         logger.debug("getSeconds: fallback", "spoofing disabled");
-        return originals.getSeconds.call(this);
+        return nativeCall(originals.getSeconds, this);
       } catch {
         logger.debug("getSeconds: fallback", "error");
-        return originals.getSeconds.call(this);
+        return nativeCall(originals.getSeconds, this);
       }
     });
   } catch {
@@ -164,9 +175,9 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
   try {
     installOverride(proto, "getMilliseconds", function (this: Date): number {
       try {
-        return originals.getMilliseconds.call(this);
+        return nativeCall(originals.getMilliseconds, this);
       } catch {
-        return originals.getMilliseconds.call(this);
+        return nativeCall(originals.getMilliseconds, this);
       }
     });
   } catch {
@@ -180,21 +191,21 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCDate();
-            logger.trace("getDate: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCDate(local);
+            logger.trace("getDate: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
-            logger.trace("getDate: spoofed", this.getTime(), false, parts.day);
+            logger.trace("getDate: spoofed", dateGetTime(this), false, parts.day);
             return parts.day;
           }
         }
         logger.debug("getDate: fallback", "spoofing disabled");
-        return originals.getDate.call(this);
+        return nativeCall(originals.getDate, this);
       } catch {
         logger.debug("getDate: fallback", "error");
-        return originals.getDate.call(this);
+        return nativeCall(originals.getDate, this);
       }
     });
   } catch {
@@ -208,22 +219,22 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCDay();
-            logger.trace("getDay: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCDay(local);
+            logger.trace("getDay: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
             const val = WEEKDAY_TO_NUMBER[parts.weekday];
-            logger.trace("getDay: spoofed", this.getTime(), false, val);
+            logger.trace("getDay: spoofed", dateGetTime(this), false, val);
             return val;
           }
         }
         logger.debug("getDay: fallback", "spoofing disabled");
-        return originals.getDay.call(this);
+        return nativeCall(originals.getDay, this);
       } catch {
         logger.debug("getDay: fallback", "error");
-        return originals.getDay.call(this);
+        return nativeCall(originals.getDay, this);
       }
     });
   } catch {
@@ -237,22 +248,22 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCMonth();
-            logger.trace("getMonth: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCMonth(local);
+            logger.trace("getMonth: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
             const val = parts.month - 1;
-            logger.trace("getMonth: spoofed", this.getTime(), false, val);
+            logger.trace("getMonth: spoofed", dateGetTime(this), false, val);
             return val;
           }
         }
         logger.debug("getMonth: fallback", "spoofing disabled");
-        return originals.getMonth.call(this);
+        return nativeCall(originals.getMonth, this);
       } catch {
         logger.debug("getMonth: fallback", "error");
-        return originals.getMonth.call(this);
+        return nativeCall(originals.getMonth, this);
       }
     });
   } catch {
@@ -266,21 +277,21 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = local.getUTCFullYear();
-            logger.trace("getFullYear: spoofed", this.getTime(), true, val);
+            const val = dateGetUTCFullYear(local);
+            logger.trace("getFullYear: spoofed", dateGetTime(this), true, val);
             return val;
           }
           const parts = resolvePartsForDate(this, timezoneData.identifier);
           if (parts) {
-            logger.trace("getFullYear: spoofed", this.getTime(), false, parts.year);
+            logger.trace("getFullYear: spoofed", dateGetTime(this), false, parts.year);
             return parts.year;
           }
         }
         logger.debug("getFullYear: fallback", "spoofing disabled");
-        return originals.getFullYear.call(this);
+        return nativeCall(originals.getFullYear, this);
       } catch {
         logger.debug("getFullYear: fallback", "error");
-        return originals.getFullYear.call(this);
+        return nativeCall(originals.getFullYear, this);
       }
     });
   } catch {

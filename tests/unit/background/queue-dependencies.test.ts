@@ -87,7 +87,7 @@ describe("the bootstrap queue never waits on the settings-write queue (F23)", ()
     for (const expected of [
       "src/background/site-groups-store.ts",
       "src/background/restricted-url.ts",
-      "src/shared/early-files.ts",
+      "src/shared/seed/catalog.ts",
     ]) {
       expect(closure.has(expected), expected).toBe(true);
     }

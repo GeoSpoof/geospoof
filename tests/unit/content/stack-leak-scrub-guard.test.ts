@@ -118,10 +118,10 @@ describe("stack-leak scrub guard — stripConstruct scrubs promise rejections", 
   // Lock in that stripConstruct handles the thenable/rejection path.
   test("function-masking.ts stripConstruct handles thenable rejections", () => {
     const content = read("function-masking.ts");
-    // The rejection arm attaches a scrub via `.then(undefined, ...)` on a
-    // returned thenable. Assert both the thenable detection and the scrub exist
+    // The rejection arm attaches a scrub via `promiseThen(result, undefined, ...)`
+    // on a returned thenable. Assert both the thenable detection and the scrub exist
     // in the stripConstruct region.
-    expect(content).toMatch(/\.then\s*===\s*["']function["']/);
-    expect(content).toMatch(/\.then\(\s*undefined\s*,/);
+    expect(content).toMatch(/isNativePromise\(result\)/);
+    expect(content).toMatch(/promiseThen\(\s*result[^,]*,\s*undefined\s*,/);
   });
 });

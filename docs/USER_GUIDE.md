@@ -38,13 +38,13 @@ Automatically adjusts your browser's timezone to match your spoofed location for
 
 <a id="instant-timezone-protection"></a>
 
-#### Instant timezone protection (Firefox)
+#### Instant timezone protection
 
-GeoSpoof's settings reach a page just after it starts loading. Without help, a site that reads your timezone in that moment would get your real one. On Firefox, **Instant timezone protection** puts your spoofed timezone and Reported Language in place before the page's first script runs. It's on by default and needs no extra permission.
+GeoSpoof's settings reach a page just after it starts loading. Without help, a site that reads your timezone in that moment would get your real one. **Instant timezone protection** puts your spoofed timezone, Reported Language and WebRTC Protection in place before the page's first script runs, in the page and in the frames inside it, including `data:` and sandboxed frames. It works on Firefox and Chrome, it's on by default, and it needs no extra permission. On Firefox you can turn it off in **Settings (the ⚙ gear in the popup header)** under **Advanced**. Safari doesn't have it.
 
-Some pages still don't get the early value, mostly when you use Filters or per-site locations, and they behave as they would with it off. Chrome and Safari don't have it.
+Some pages still get the values a moment later, and behave as they would with it off: mostly when you use Filters or per-site locations, in tabs that were already open when you installed or updated GeoSpoof (reload them), and on Chrome in frames a page creates in the first second after an update.
 
-**Memory with large site lists.** If your [Filters](#site-filters) or per-site locations use site groups or lists, Firefox keeps their domains in memory for every site you have open: about 0.5 KB per domain per site. Typical groups are small. A list of 100,000 domains costs about 50 MB per open site, and GeoSpoof shows the estimate next to the setting when your lists are large. To stop paying it, turn the setting off in **Settings (the ⚙ gear in the popup header)** under **Advanced**.
+**Large site lists (Firefox).** If your [Filters](#site-filters) or per-site locations use site groups or lists, Firefox keeps their domains in memory for every site you have open, about 0.5 KB per domain per site. Above 30,000 domains the setting says what it costs, and you can turn it off. GeoSpoof covers up to 500,000 domains this way; past that, some or all sites get your timezone a moment after they start loading, and the setting says so. On Chrome, pages that site groups or lists decide get the values a moment later.
 
 <a id="location-precision"></a>
 

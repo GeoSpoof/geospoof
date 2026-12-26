@@ -8,8 +8,32 @@
  * override module registers functions.
  */
 
+import {
+  isNativePromise,
+  NativeError,
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectGetPrototypeOf,
+  ObjectSetPrototypeOf,
+  ReflectOwnKeys,
+  arrayFilter,
+  arrayJoin,
+  arrayPush,
+  arraySlice,
+  createProxy,
+  mapGet,
+  mapSet,
+  nativeApply,
+  nativeCall,
+  nativeConstruct,
+  objectHasOwnProperty,
+  promiseThen,
+  stringIncludes,
+  stringMatch,
+  stringSplit,
+} from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
-import { overrideRegistry, originalFunctionToString, originalCall } from "./state";
+import { overrideRegistry, originalFunctionToString } from "./state";
 
 /**
  * This injected script's own URL, captured once at module load from a throwaway
@@ -22,9 +46,10 @@ import { overrideRegistry, originalFunctionToString, originalCall } from "./stat
  */
 const SELF_SCRIPT_URL: string | null = (() => {
   try {
-    const stack = new Error().stack;
+    const stack = new NativeError().stack;
     if (typeof stack !== "string") return null;
-    const match = stack.match(
+    const match = stringMatch(
+      stack,
       /((?:chrome-extension|moz-extension|safari-web-extension):\/\/[^\s):]+)/
     );
     return match ? match[1] : null;
@@ -50,10 +75,10 @@ export function stripExtensionFramesFromStack(err: unknown): void {
   if (!SELF_SCRIPT_URL || err === null || typeof err !== "object") return;
   const e = err as { stack?: unknown };
   if (typeof e.stack !== "string") return;
-  const cleaned = e.stack
-    .split("\n")
-    .filter((line) => !line.includes(SELF_SCRIPT_URL))
-    .join("\n");
+  const cleaned = arrayJoin(
+    arrayFilter(stringSplit(e.stack, "\n"), (line) => !stringIncludes(line, SELF_SCRIPT_URL)),
+    "\n"
+  );
   try {
     e.stack = cleaned;
   } catch {
@@ -81,8 +106,8 @@ let overrideCollector: AnyFunction[] | null = null;
 
 /** Register a function in the override registry for toString masking. */
 export function registerOverride(fn: AnyFunction, nativeName: string): void {
-  overrideRegistry.set(fn, nativeName);
-  overrideCollector?.push(fn);
+  mapSet(overrideRegistry, fn, nativeName);
+  if (overrideCollector) arrayPush(overrideCollector, fn);
 }
 
 /**
@@ -118,10 +143,11 @@ export function adoptOverridesInto(realmFunctionProto: object, install: () => vo
     install();
   } finally {
     overrideCollector = outer;
-    for (const fn of collected) {
+    for (let i = 0; i < collected.length; i++) {
+      const fn = collected[i];
       try {
-        if (Object.getPrototypeOf(fn) === Function.prototype) {
-          Object.setPrototypeOf(fn, realmFunctionProto);
+        if (ObjectGetPrototypeOf(fn) === Function.prototype) {
+          ObjectSetPrototypeOf(fn, realmFunctionProto);
         }
       } catch {
         // Leave a function we can't re-parent as it is.
@@ -154,12 +180,11 @@ export function adoptOverridesInto(realmFunctionProto: object, install: () => vo
 const nativeAccessorToStringIsPrefixed: boolean = (() => {
   try {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: the detached getter is only ever passed to toString, never invoked
-    const nativeGet = Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get;
+    const nativeGet = ObjectGetOwnPropertyDescriptor(Map.prototype, "size")?.get;
     if (typeof nativeGet !== "function") return true; // assume V8 shape
     // Must use the captured original: our own toString patch may already be live.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-    const src: unknown = (originalCall as any).call(originalFunctionToString, nativeGet);
-    return typeof src === "string" && src.includes("get size");
+    const src: unknown = nativeCall(originalFunctionToString, nativeGet);
+    return typeof src === "string" && stringIncludes(src, "get size");
   } catch {
     return true;
   }
@@ -192,14 +217,14 @@ export function disguiseAsNative(
   // `name` first produced ["name","length"], which differs from every native and
   // is trivially enumerable. V8 is unaffected (both are already own properties by
   // then, and redefining preserves position), so this is correct on both.
-  Object.defineProperty(fn, "length", {
+  ObjectDefineProperty(fn, "length", {
     value: expectedLength,
     configurable: true,
     enumerable: false,
     writable: false,
   });
   // Set name to match the native function
-  Object.defineProperty(fn, "name", {
+  ObjectDefineProperty(fn, "name", {
     value: nativeName,
     configurable: true,
     enumerable: false,
@@ -211,7 +236,7 @@ export function disguiseAsNative(
   // Guard: only delete if the property is configurable. In strict mode,
   // deleting a non-configurable property throws TypeError.
   if ("prototype" in fn) {
-    const desc = Object.getOwnPropertyDescriptor(fn, "prototype");
+    const desc = ObjectGetOwnPropertyDescriptor(fn, "prototype");
     if (desc?.configurable) {
       delete (fn as { prototype?: unknown }).prototype;
     }
@@ -244,8 +269,8 @@ export function disguiseAsNative(
 export function isConstructible(fn: unknown): boolean {
   if (typeof fn !== "function") return false;
   try {
-    Reflect.construct(
-      new Proxy(fn as AnyFunction, { construct: () => ({}) }) as unknown as new () => object,
+    nativeConstruct(
+      createProxy(fn as AnyFunction, { construct: () => ({}) }) as unknown as new () => object,
       []
     );
     return true;
@@ -264,7 +289,7 @@ export function stripConstruct(fn: AnyFunction): AnyFunction {
       // Reflect.apply doesn't appear as "Object.apply" in the stack.
       try {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, prefer-rest-params
-        const result = Reflect.apply(fn, this, Array.prototype.slice.call(arguments) as unknown[]);
+        const result = nativeApply(fn, this, arraySlice(arguments as unknown as unknown[]));
         // Async twin of the catch below: a Promise-returning WebIDL op
         // (permissions.query, RTCPeerConnection.getStats, serviceWorker.register)
         // does NOT throw on a foreign `this` — it REJECTS, and the rejection's
@@ -273,9 +298,9 @@ export function stripConstruct(fn: AnyFunction): AnyFunction {
         // scrub. This closes the async stack leak for every method routed
         // through here — present and future — instead of each Promise-returning
         // override having to hand-roll its own `.catch` scrub.
-        if (result != null && typeof (result as { then?: unknown }).then === "function") {
+        if (isNativePromise(result)) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          return (result as Promise<any>).then(undefined, (err: unknown) => {
+          return promiseThen(result as Promise<any>, undefined, (err: unknown) => {
             stripExtensionFramesFromStack(err);
             throw err;
           });
@@ -321,7 +346,7 @@ export function installOverride(
   overrideFn: AnyFunction,
   nativeLength?: number
 ): void {
-  const originalDescriptor = Object.getOwnPropertyDescriptor(target, prop);
+  const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
 
   // Determine the expected length from the original function if not specified
   let expectedLength = nativeLength ?? 0;
@@ -349,7 +374,7 @@ export function installOverride(
   // what makes forgetting to non-fatal.
   let finalFn = overrideFn;
   if ("prototype" in overrideFn && !isConstructible(originalDescriptor?.value)) {
-    const protoDesc = Object.getOwnPropertyDescriptor(overrideFn, "prototype");
+    const protoDesc = ObjectGetOwnPropertyDescriptor(overrideFn, "prototype");
     if (protoDesc && !protoDesc.configurable) {
       finalFn = stripConstruct(overrideFn);
     }
@@ -360,14 +385,14 @@ export function installOverride(
   disguiseAsNative(finalFn, prop, expectedLength);
 
   if (originalDescriptor) {
-    Object.defineProperty(target, prop, {
+    ObjectDefineProperty(target, prop, {
       value: finalFn,
       configurable: originalDescriptor.configurable,
       enumerable: originalDescriptor.enumerable,
       writable: originalDescriptor.writable,
     });
   } else {
-    Object.defineProperty(target, prop, {
+    ObjectDefineProperty(target, prop, {
       value: finalFn,
       configurable: true,
       enumerable: false,
@@ -416,7 +441,7 @@ export function installConstructorOverride(
 ): void {
   let expectedLength = nativeLength ?? 0;
   if (nativeLength === undefined) {
-    const originalDescriptor = Object.getOwnPropertyDescriptor(target, prop);
+    const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
     if (originalDescriptor && typeof originalDescriptor.value === "function") {
       expectedLength = (originalDescriptor.value as AnyFunction).length;
     }
@@ -426,8 +451,8 @@ export function installConstructorOverride(
   registerOverride(overrideCtor, prop);
   disguiseAsNative(overrideCtor, prop, expectedLength);
 
-  const originalDescriptor = Object.getOwnPropertyDescriptor(target, prop);
-  Object.defineProperty(target, prop, {
+  const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
+  ObjectDefineProperty(target, prop, {
     value: overrideCtor,
     configurable: originalDescriptor?.configurable ?? true,
     enumerable: originalDescriptor?.enumerable ?? false,
@@ -472,8 +497,8 @@ export function mirrorConstructorShape(
 ): void {
   const nativeProto = (native as unknown as { prototype?: object }).prototype;
   try {
-    const protoDesc = Object.getOwnPropertyDescriptor(native, "prototype");
-    Object.defineProperty(override, "prototype", {
+    const protoDesc = ObjectGetOwnPropertyDescriptor(native, "prototype");
+    ObjectDefineProperty(override, "prototype", {
       value: nativeProto,
       writable: protoDesc?.writable ?? false,
       enumerable: protoDesc?.enumerable ?? false,
@@ -482,30 +507,32 @@ export function mirrorConstructorShape(
   } catch {
     // Only reachable if `prototype` was already made non-writable — leave it.
   }
-  for (const key of Reflect.ownKeys(native)) {
+  const items = ReflectOwnKeys(native);
+  for (let i = 0; i < items.length; i++) {
+    const key = items[i];
     if (key === "length" || key === "name" || key === "prototype") continue;
-    const desc = Object.getOwnPropertyDescriptor(native, key);
+    const desc = ObjectGetOwnPropertyDescriptor(native, key);
     if (!desc) continue;
     try {
-      if (typeof key === "string" && Object.prototype.hasOwnProperty.call(replace, key)) {
-        Object.defineProperty(override, key, { ...desc, value: replace[key] });
+      if (typeof key === "string" && objectHasOwnProperty(replace, key)) {
+        ObjectDefineProperty(override, key, { ...desc, value: replace[key] });
       } else {
-        Object.defineProperty(override, key, desc);
+        ObjectDefineProperty(override, key, desc);
       }
     } catch {
       // A non-configurable own key on the override already — leave it.
     }
   }
   try {
-    Object.setPrototypeOf(override, Object.getPrototypeOf(native) as object | null);
+    ObjectSetPrototypeOf(override, ObjectGetPrototypeOf(native) as object | null);
   } catch {
     // Non-extensible override — not expected for a fresh function.
   }
   if (nativeProto) {
     try {
-      const ctorDesc = Object.getOwnPropertyDescriptor(nativeProto, "constructor");
+      const ctorDesc = ObjectGetOwnPropertyDescriptor(nativeProto, "constructor");
       if (ctorDesc && "value" in ctorDesc && ctorDesc.value === native) {
-        Object.defineProperty(nativeProto, "constructor", { ...ctorDesc, value: override });
+        ObjectDefineProperty(nativeProto, "constructor", { ...ctorDesc, value: override });
       }
     } catch {
       // Frozen prototype — leave the native constructor in place.
@@ -539,7 +566,7 @@ export function installScrubbedAccessor(
   prop: string,
   accessors: { get?: AnyFunction; set?: AnyFunction }
 ): void {
-  const originalDescriptor = Object.getOwnPropertyDescriptor(target, prop);
+  const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
   const descriptor: PropertyDescriptor = {
     configurable: originalDescriptor?.configurable ?? true,
     enumerable: originalDescriptor?.enumerable ?? true,
@@ -558,7 +585,7 @@ export function installScrubbedAccessor(
     disguiseAsNative(wrappedSet, `set ${prop}`, 1);
     descriptor.set = wrappedSet as (value: unknown) => void;
   }
-  Object.defineProperty(target, prop, descriptor);
+  ObjectDefineProperty(target, prop, descriptor);
 }
 
 /**
@@ -576,9 +603,8 @@ export function initFunctionMasking(): void {
   // reconstructs the expected string using this same split, so our
   // mask must match whatever shape the host engine produces or we
   // get flagged as "non-native code" in their "code:" worker hash.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-  const numberSrc: string = (originalCall as any).call(originalFunctionToString, Number);
-  const splitParts = numberSrc.split("Number");
+  const numberSrc: string = nativeCall(originalFunctionToString, Number);
+  const splitParts = stringSplit(numberSrc, "Number");
   const nativeP1 = splitParts[0] ?? "function ";
   const nativeP2 = splitParts[1] ?? "() { [native code] }";
 
@@ -591,8 +617,7 @@ export function initFunctionMasking(): void {
   const toStringMethod = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     toString(this: any): string {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-      const nativeName = overrideRegistry.get(this);
+      const nativeName = mapGet(overrideRegistry, this);
       if (nativeName !== undefined) {
         return nativeP1 + nativeName + nativeP2;
       }
@@ -614,8 +639,7 @@ export function initFunctionMasking(): void {
       // (see reproduceNativeGeoError, the permissions query override, and the
       // stripConstruct wrapper).
       try {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-        return (originalCall as any).call(originalFunctionToString, this);
+        return nativeCall(originalFunctionToString, this);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;

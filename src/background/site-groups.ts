@@ -536,7 +536,7 @@ async function materializeToken(token: string): Promise<Materialized> {
 async function writeSiteGroupDataReplacingBootstrap(
   groups: Record<string, StoredSiteGroup>
 ): Promise<void> {
-  const bootstrapWrite = __FIREFOX__ ? openBootstrapWriteWindow() : null;
+  const bootstrapWrite = __SAFARI__ ? null : openBootstrapWriteWindow();
   if (bootstrapWrite?.removed) await bootstrapWrite.removed; // bounded, never rejects
   try {
     await writeSiteGroupData(groups);

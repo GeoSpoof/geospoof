@@ -49,6 +49,19 @@
  * toString delegate). Both layers are required.
  */
 
+import {
+  NativeNumber,
+  NativeWeakSet,
+  eventPreventDefault,
+  eventStopImmediatePropagation,
+  eventTargetAddEventListener,
+  eventTargetDispatchEvent,
+  regExpExec,
+  stringIncludes,
+  stringSplit,
+  weakSetAdd,
+  weakSetHas,
+} from "@/shared/intrinsics";
 import { stripExtensionFramesFromStack, getSelfScriptUrl } from "./function-masking";
 
 /**
@@ -57,7 +70,7 @@ import { stripExtensionFramesFromStack, getSelfScriptUrl } from "./function-mask
  * (b) report `isTrusted === true` for them. Module-level and keyed by object
  * identity, so it works across realms.
  */
-const syntheticErrorEvents = new WeakSet<object>();
+const syntheticErrorEvents = new NativeWeakSet<object>();
 
 interface SourceLocation {
   filename: string;
@@ -76,20 +89,21 @@ const EMPTY_LOCATION: SourceLocation = { filename: "", lineno: 0, colno: 0 };
  * empty filename.
  */
 function firstForeignFrame(stack: string, selfUrl: string): SourceLocation {
-  const lines = stack.split("\n");
-  for (const line of lines) {
-    if (line.includes(selfUrl)) continue;
+  const lines = stringSplit(stack, "\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (stringIncludes(line, selfUrl)) continue;
     // Match a trailing "url:line:col" (optionally wrapped in parens), where url
     // is any scheme we might see for a page/native frame.
-    const match =
-      /((?:https?|file|blob|data|chrome-extension|moz-extension|safari-web-extension):[^\s()]+?):(\d+):(\d+)\)?\s*$/.exec(
-        line
-      );
-    if (match && !match[1].includes(selfUrl)) {
+    const match = regExpExec(
+      /((?:https?|file|blob|data|chrome-extension|moz-extension|safari-web-extension):[^\s()]+?):(\d+):(\d+)\)?\s*$/,
+      line
+    );
+    if (match && !stringIncludes(match[1], selfUrl)) {
       return {
         filename: match[1],
-        lineno: Number(match[2]) || 0,
-        colno: Number(match[3]) || 0,
+        lineno: NativeNumber(match[2]) || 0,
+        colno: NativeNumber(match[3]) || 0,
       };
     }
   }
@@ -111,15 +125,16 @@ export function installErrorReportSanitizerOn(win: Window & typeof globalThis): 
   const ErrorEventCtor = win.ErrorEvent;
   if (typeof ErrorEventCtor !== "function") return;
 
-  win.addEventListener(
+  eventTargetAddEventListener(
+    win,
     "error",
-    (ev: ErrorEvent) => {
+    ((ev: ErrorEvent) => {
       // Our own re-emitted event — let it through to the page's handlers.
-      if (syntheticErrorEvents.has(ev)) return;
+      if (weakSetHas(syntheticErrorEvents, ev)) return;
 
       // Only touch errors whose reported location is ours. Native/page errors
       // pass through completely untouched.
-      if (typeof ev.filename !== "string" || !ev.filename.includes(selfUrl)) return;
+      if (typeof ev.filename !== "string" || !stringIncludes(ev.filename, selfUrl)) return;
 
       const err = ev.error as unknown;
       // Defence: scrub the error's own stack too (the throw-site scrubs already
@@ -133,8 +148,8 @@ export function installErrorReportSanitizerOn(win: Window & typeof globalThis): 
           : EMPTY_LOCATION;
 
       // Suppress the id-bearing original, re-emit a sanitized twin.
-      ev.stopImmediatePropagation();
-      ev.preventDefault();
+      eventStopImmediatePropagation(ev);
+      eventPreventDefault(ev);
 
       try {
         const clone = new ErrorEventCtor("error", {
@@ -149,30 +164,31 @@ export function installErrorReportSanitizerOn(win: Window & typeof globalThis): 
         }) as ErrorEvent;
         // Track out-of-band (WeakSet) — never as a property on the event, which
         // the page could read to identify the extension.
-        syntheticErrorEvents.add(clone);
-        win.dispatchEvent(clone);
+        weakSetAdd(syntheticErrorEvents, clone);
+        eventTargetDispatchEvent(win, clone);
       } catch {
         // If we somehow can't build/dispatch the clone, we've already suppressed
         // the leaky original — better to drop the event than to re-expose the id.
       }
-    },
+    }) as EventListener,
     true // capture: run before the page's target/bubble listeners and onerror
   );
 
   // Promise rejections: no filename channel — only `reason.stack` can carry our
   // frames. Scrub it in place (capture phase, before the page's handler reads
   // it). No re-emit needed.
-  win.addEventListener(
+  eventTargetAddEventListener(
+    win,
     "unhandledrejection",
-    (ev: PromiseRejectionEvent) => {
+    ((ev: PromiseRejectionEvent) => {
       const reason: unknown = ev.reason;
       if (reason !== null && typeof reason === "object") {
         const stack = (reason as { stack?: unknown }).stack;
-        if (typeof stack === "string" && stack.includes(selfUrl)) {
+        if (typeof stack === "string" && stringIncludes(stack, selfUrl)) {
           stripExtensionFramesFromStack(reason);
         }
       }
-    },
+    }) as EventListener,
     true
   );
 }

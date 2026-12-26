@@ -732,6 +732,19 @@
       }
     }
   },
+  "earlyTz_groupsTooLarge": {
+    "message": "Danh sách trang web của bạn quá lớn cho tính năng này ($COUNT$ tên miền, tối đa $LIMIT$), nên một số hoặc tất cả trang web nhận múi giờ của bạn ngay sau khi bắt đầu tải.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25,051"
+      },
+      "limit": {
+        "content": "$2",
+        "example": "10,000"
+      }
+    }
+  },
   "advanced_debuggerMode": {
     "message": "Giả mạo cấp engine",
     "description": "Label for the Chrome-only toggle that spoofs the timezone in the browser engine (via the chrome.debugger API / Chrome DevTools Protocol) so it also covers background workers and cross-site frames, applied as early as Chrome allows."

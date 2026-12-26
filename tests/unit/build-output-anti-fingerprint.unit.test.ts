@@ -114,6 +114,8 @@ describe("Production build of injected.js", () => {
 // Development build tests
 // ---------------------------------------------------------------------------
 describe("Development build of injected.js", () => {
+  // The logger writes through the console methods it captured at load, so the
+  // build holds references such as `console.info`, not calls.
   let devContent: string;
 
   beforeAll(() => {
@@ -122,20 +124,20 @@ describe("Development build of injected.js", () => {
 
   test("preserves console.info calls from structured logger (Req 3.3)", () => {
     // All log calls now go through the structured logger which uses console.info for INFO level
-    const matches = devContent.match(/\bconsole\.info\s*\(/g);
+    const matches = devContent.match(/\bconsole\.info\b/g);
     expect(matches).not.toBeNull();
     expect(matches!.length).toBeGreaterThan(0);
   });
 
   test("preserves console.error calls (Req 3.3)", () => {
-    const matches = devContent.match(/\bconsole\.error\s*\(/g);
+    const matches = devContent.match(/\bconsole\.error\b/g);
     expect(matches).not.toBeNull();
     expect(matches!.length).toBeGreaterThan(0);
   });
 
   test("preserves console.warn calls (Req 3.3)", () => {
     // The source has at least one console.warn with GeoSpoof
-    const matches = devContent.match(/\bconsole\.warn\s*\(/g);
+    const matches = devContent.match(/\bconsole\.warn\b/g);
     expect(matches).not.toBeNull();
     expect(matches!.length).toBeGreaterThan(0);
   });

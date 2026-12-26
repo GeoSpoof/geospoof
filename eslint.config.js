@@ -119,6 +119,38 @@ export default [
     },
   },
 
+  // The injected script shares the page's realm, where any built-in can be
+  // replaced after it loads and is then handed whatever is called through it.
+  // These are the common ways to look one up at run time; see
+  // `src/shared/intrinsics.ts`. `tests/e2e/intrinsics.spec.ts` checks the rest.
+  {
+    files: ["src/content/injected/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression > MemberExpression.callee[property.name=/^(call|apply|bind)$/]",
+          message: "Use nativeCall / nativeApply / nativeBind from @/shared/intrinsics.",
+        },
+        {
+          selector: "CallExpression > MemberExpression.callee[object.name='Reflect']",
+          message: "Use the captured built-in from @/shared/intrinsics.",
+        },
+        {
+          selector: "CallExpression > MemberExpression.callee[property.name=/^(then|catch)$/]",
+          message: "Use promiseThen / promiseCatch from @/shared/intrinsics.",
+        },
+        {
+          selector: "ForOfStatement",
+          message: "for...of runs the page-replaceable array iterator; use an indexed loop.",
+        },
+        {
+          selector: ":matches(CallExpression, NewExpression, ArrayExpression) > SpreadElement",
+          message: "Spread runs the page-replaceable array iterator; use arraySlice or a loop.",
+        },
+      ],
+    },
+  },
   // JavaScript config files (no type checking)
   {
     files: ["**/*.js", "**/*.mjs", "**/*.cjs"],

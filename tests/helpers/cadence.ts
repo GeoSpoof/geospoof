@@ -79,40 +79,73 @@ export function seedSessionId(id: unknown): void {
 export interface ScriptingMock {
   register: Mock;
   unregister: Mock;
-  /** Call order across register/unregister. */
+  update: Mock;
+  get: Mock;
+  /** What the mock holds now, in registration order. */
+  registered: Array<Record<string, unknown>>;
+  /** Call order across register/unregister/update. */
   log: string[];
   restore: () => void;
 }
 
 /**
- * Replace `scripting`'s run-time registration calls with logging mocks (the
- * global setup's `scripting` mock has none, so registration no-ops without).
+ * Replace `scripting`'s run-time registration calls with stateful logging
+ * mocks (the global setup's `scripting` mock has none, so registration no-ops
+ * without). `getRegisteredContentScripts` answers from what was registered.
  */
 export function installScriptingMock(): ScriptingMock {
   const log: string[] = [];
-  const register = vi.fn((_scripts: Array<Record<string, unknown>>) => {
+  const registered: Array<Record<string, unknown>> = [];
+  const register = vi.fn((scripts: Array<Record<string, unknown>>) => {
     log.push("register");
+    for (const s of scripts) registered.push({ ...s });
     return Promise.resolve();
   });
-  const unregister = vi.fn((_filter?: { ids?: string[] }) => {
+  const unregister = vi.fn((filter?: { ids?: string[] }) => {
     log.push("unregister");
+    for (let i = registered.length - 1; i >= 0; i--) {
+      if (!filter?.ids || filter.ids.includes(registered[i].id as string)) registered.splice(i, 1);
+    }
     return Promise.resolve();
   });
+  const update = vi.fn((scripts: Array<Record<string, unknown>>) => {
+    log.push("update");
+    for (const s of scripts) {
+      const at = registered.findIndex((r) => r.id === s.id);
+      if (at < 0) return Promise.reject(new Error(`no script ${String(s.id)}`));
+      registered[at] = { ...registered[at], ...s };
+    }
+    return Promise.resolve();
+  });
+  const get = vi.fn(() => Promise.resolve(registered.map((r) => ({ ...r }))));
   const scripting = browser.scripting as unknown as Record<string, unknown>;
+  const saved = {
+    registerContentScripts: scripting.registerContentScripts,
+    unregisterContentScripts: scripting.unregisterContentScripts,
+    updateContentScripts: scripting.updateContentScripts,
+    getRegisteredContentScripts: scripting.getRegisteredContentScripts,
+  };
   scripting.registerContentScripts = register;
   scripting.unregisterContentScripts = unregister;
+  scripting.updateContentScripts = update;
+  scripting.getRegisteredContentScripts = get;
   return {
     register,
     unregister,
+    update,
+    get,
+    registered,
     log,
     restore: () => {
-      delete scripting.registerContentScripts;
-      delete scripting.unregisterContentScripts;
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete scripting[k];
+        else scripting[k] = v;
+      }
     },
   };
 }
 
-/** The values a registration's packaged files carry, read back from their paths. */
+/** The values a registration's seed files carry, read back from their paths. */
 export function registeredValues(registration: { js: string[] }): {
   zone: string | undefined;
   locale: string | undefined;
@@ -120,12 +153,13 @@ export function registeredValues(registration: { js: string[] }): {
 } {
   const named = (dir: string): string | undefined =>
     registration.js
-      .find((f) => f.startsWith(`/content/early/${dir}/`))
-      ?.slice(`/content/early/${dir}/`.length, -".js".length);
+      .find((f) => f.startsWith(`seed/${dir}/`))
+      ?.slice(`seed/${dir}/`.length, -".js".length)
+      .replace(/~/g, "+");
   return {
     zone: named("tz"),
     locale: named("locale"),
-    webrtc: registration.js.includes("/content/early/webrtc.js"),
+    webrtc: registration.js.includes("seed/webrtc.js"),
   };
 }
 

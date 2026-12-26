@@ -3,9 +3,10 @@
  *
  * On by default: the background registers packaged files so a page's first
  * script already sees the spoofed values (see
- * `background/bootstrap-register.ts`). This module wires the off switch and, for
- * people with large site lists, says what the memory costs: Firefox keeps the
- * lists' match patterns in every page process.
+ * `background/bootstrap-register.ts`). This module wires the off switch and,
+ * for people with large site groups or lists, says what the memory costs, or
+ * that they are past what it covers: Firefox keeps the lists' match patterns in
+ * every page process.
  */
 import { t } from "./i18n";
 import { revealSettingsGroup } from "./settings-rows";
@@ -16,25 +17,32 @@ export const MEMORY_NOTE_FROM = 30_000;
 /** Measured at about 0.5 KB per pattern per page process (Firefox 162). */
 const PATTERNS_PER_MB = 2000;
 
-/** Show the note when the registered lists are large enough to matter. */
-async function reflectMemoryNote(): Promise<void> {
-  const note = document.getElementById("earlyTzMemoryNote");
+/**
+ * Say what large site groups and lists cost in memory, or, past what the
+ * background registers, that the pages they decide go without the early values.
+ */
+async function reflectGroupsNote(): Promise<void> {
+  const note = document.getElementById("earlyTzGroupsNote");
   if (!note) return;
   let count = 0;
+  let limit = 0;
   try {
     const reply = (await browser.runtime.sendMessage({ type: "GET_EARLY_PROTECTION_COST" })) as
-      { groupPatterns?: number } | undefined;
+      { groupPatterns?: number; limit?: number } | undefined;
     count = reply?.groupPatterns ?? 0;
+    limit = reply?.limit ?? 0;
   } catch {
     /* no note */
   }
-  note.hidden = count <= MEMORY_NOTE_FROM;
-  if (!note.hidden) {
-    note.textContent = t("earlyTz_memoryNote", [
-      count.toLocaleString(),
-      Math.round(count / PATTERNS_PER_MB).toLocaleString(),
-    ]);
-  }
+  note.hidden = limit <= 0 || count <= MEMORY_NOTE_FROM;
+  if (note.hidden) return;
+  note.textContent =
+    count > limit
+      ? t("earlyTz_groupsTooLarge", [count.toLocaleString(), limit.toLocaleString()])
+      : t("earlyTz_memoryNote", [
+          count.toLocaleString(),
+          Math.round(count / PATTERNS_PER_MB).toLocaleString(),
+        ]);
 }
 
 /** Show the row (Firefox only) with the stored setting. No-op elsewhere. */
@@ -46,7 +54,7 @@ export async function reflectEarlyProtectionState(enabled: boolean): Promise<voi
   row.style.display = "";
   revealSettingsGroup("settingsAdvancedGroup");
   toggle.checked = enabled;
-  await reflectMemoryNote();
+  await reflectGroupsNote();
 }
 
 /** Attach the change handler. No-op on non-Firefox builds. */

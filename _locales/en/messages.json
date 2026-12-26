@@ -709,7 +709,7 @@
   },
   "advanced_earlyTz": {
     "message": "Instant timezone protection",
-    "description": "Label for the Firefox-only toggle that grants the userScripts permission to spoof synchronous timezone surfaces from the very first script on a page."
+    "description": "Label for the Firefox-only toggle (on by default) that turns off the packaged early files spoofing the timezone, Reported Language and WebRTC flag from the very first script on a page."
   },
   "earlyTz_infoAriaLabel": {
     "message": "More info about Instant timezone protection",
@@ -730,6 +730,20 @@
       "mb": {
         "content": "$2",
         "example": "50"
+      }
+    }
+  },
+  "earlyTz_groupsTooLarge": {
+    "message": "Your site lists are too large for this ($COUNT$ domains, and up to $LIMIT$ fit), so some or all sites get your timezone a moment after they start loading.",
+    "description": "Shown under Instant timezone protection (Firefox only) when the user's site groups or lists need more match patterns than the extension registers. $COUNT$ is the number of domains they need, $LIMIT$ the most it registers. Must not promise protection on those sites: they get the values a moment later.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25,051"
+      },
+      "limit": {
+        "content": "$2",
+        "example": "10,000"
       }
     }
   },

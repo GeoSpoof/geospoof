@@ -408,6 +408,8 @@ describe("initialize after a failed migration save", () => {
       // What the rollover does: a refresh from storage registers.
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
       scripting.register.mockClear();
+      // As if the browser dropped the registrations (an update, a restart).
+      scripting.registered.length = 0;
       await updateBootstrapRegistration(await bg.loadSettings());
       expect.soft(scripting.register, "bootstrap refresh registered").toHaveBeenCalledTimes(1);
     } finally {

@@ -38,6 +38,32 @@
  * as a gap.
  */
 
+import {
+  ArrayFrom,
+  NativeError,
+  NativeString,
+  NativeWeakSet,
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectGetPrototypeOf,
+  addedNodesOf,
+  childNodesOf,
+  contentWindowOf,
+  eventTargetAddEventListener,
+  mapGet,
+  mutationObserverObserve,
+  nativeApply,
+  nativeBind,
+  nativeCall,
+  nodeTypeOf,
+  parentElementOf,
+  queryAll,
+  rememberPromiseRealm,
+  stringSplit,
+  tagNameOf,
+  weakSetAdd,
+  weakSetHas,
+} from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
 import {
@@ -52,6 +78,7 @@ import {
 } from "./function-masking";
 import { installErrorReportSanitizerOn } from "./error-report-sanitizer";
 import { buildPermissionsQueryOverride } from "./permissions";
+import { geolocationBlockedByPolicy } from "./frame-context";
 import {
   createGeolocationPosition,
   installGeolocationObjectModel,
@@ -82,7 +109,7 @@ import { createLogger } from "@/shared/utils/debug-logger";
 const logger = createLogger("INJ");
 
 // Track which iframe windows have already been patched to avoid re-patching
-const patchedIframeWindows = new WeakSet<Window>();
+const patchedIframeWindows = new NativeWeakSet<Window>();
 
 /**
  * Patch an iframe window's geolocation API and Function.prototype.toString
@@ -91,11 +118,18 @@ const patchedIframeWindows = new WeakSet<Window>();
  * Safe to call multiple times — subsequent calls for the same window are no-ops.
  */
 export function patchIframeWindow(iframeWindow: Window): void {
-  if (patchedIframeWindows.has(iframeWindow)) {
+  if (weakSetHas(patchedIframeWindows, iframeWindow)) {
     logger.debug("[patchIframeWindow] already patched, skipping");
     return;
   }
-  patchedIframeWindows.add(iframeWindow);
+  weakSetAdd(patchedIframeWindows, iframeWindow);
+  // Saved now, while the frame's intrinsics are untouched: `promiseThen` needs
+  // it to keep promises in the frame's realm.
+  try {
+    rememberPromiseRealm((iframeWindow as Window & typeof globalThis).Promise);
+  } catch {
+    // cross-origin
+  }
 
   // Every override installed below is a function from THIS (the injected
   // script's) realm, so it inherits our Function.prototype rather than the
@@ -126,7 +160,7 @@ function installIframeOverrides(iframeWindow: Window): void {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
         return !!(iframeWindow as any).document;
       } catch (err) {
-        return `threw: ${err instanceof Error ? err.message : String(err)}`;
+        return `threw: ${err instanceof NativeError ? err.message : NativeString(err)}`;
       }
     })(),
   });
@@ -140,7 +174,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 0 (error sanitizer) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
   }
 
@@ -150,10 +184,8 @@ function installIframeOverrides(iframeWindow: Window): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
     const iframeFnProto = (iframeWindow as any).Function.prototype as {
       toString: AnyFunction;
-      call: typeof Function.prototype.call;
     };
     const iframeOrigToString = iframeFnProto.toString;
-    const iframeOrigCall = iframeFnProto.call;
 
     // Derive the engine-specific "[native code]" surround format from
     // the iframe's own Number constructor. Same rationale as the main
@@ -162,9 +194,8 @@ function installIframeOverrides(iframeWindow: Window): void {
     // strings using this split.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
     const iframeNumber = (iframeWindow as any).Number as unknown;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    const numSrc: string = (iframeOrigCall as any).call(iframeOrigToString, iframeNumber);
-    const iframeNativeParts = numSrc.split("Number");
+    const numSrc = nativeCall(iframeOrigToString, iframeNumber) as string;
+    const iframeNativeParts = stringSplit(numSrc, "Number");
     const iframeNativeP1 = iframeNativeParts[0] ?? "function ";
     const iframeNativeP2 = iframeNativeParts[1] ?? "() { [native code] }";
 
@@ -173,7 +204,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     const iframeToString = {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       toString(this: any): string {
-        const nativeName = overrideRegistry.get(this as AnyFunction);
+        const nativeName = mapGet(overrideRegistry, this as AnyFunction);
         if (nativeName !== undefined) {
           return iframeNativeP1 + nativeName + iframeNativeP2;
         }
@@ -183,8 +214,7 @@ function installIframeOverrides(iframeWindow: Window): void {
         // reasoning as the main-realm toString override (a hand-thrown error
         // would be missing the native frame that a clean browser shows).
         try {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-          return (iframeOrigCall as any).call(iframeOrigToString, this) as string;
+          return nativeCall(iframeOrigToString, this) as string;
         } catch (err) {
           stripExtensionFramesFromStack(err);
           throw err;
@@ -200,7 +230,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 1 (toString) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin iframes throw SecurityError — silently ignore
   }
@@ -237,9 +267,11 @@ function installIframeOverrides(iframeWindow: Window): void {
 
     // Capture the iframe's own originals before we install the override,
     // so pass-through mode (spoofing disabled) hits the real API.
-    const iframeOrigGetCurrentPosition = iframeGeo.getCurrentPosition.bind(iframeGeo);
-    const iframeOrigWatchPosition = iframeGeo.watchPosition.bind(iframeGeo);
-    const iframeOrigClearWatch = iframeGeo.clearWatch.bind(iframeGeo);
+    /* eslint-disable @typescript-eslint/unbound-method -- bound to their own object here */
+    const iframeOrigGetCurrentPosition = nativeBind(iframeGeo.getCurrentPosition, iframeGeo);
+    const iframeOrigWatchPosition = nativeBind(iframeGeo.watchPosition, iframeGeo);
+    const iframeOrigClearWatch = nativeBind(iframeGeo.clearWatch, iframeGeo);
+    /* eslint-enable @typescript-eslint/unbound-method */
 
     // Unbound native methods (captured before override) + the realm's
     // Geolocation constructor, so the shared guard (`geoArgsValid` +
@@ -305,6 +337,7 @@ function installIframeOverrides(iframeWindow: Window): void {
       nativeClearWatch: iframeNativeClearWatch,
       buildPosition: () => createGeolocationPosition(spoofedLocation!, iframeGeoRealm),
       isAlive: iframeIsAlive,
+      policyDenies: geolocationBlockedByPolicy(iframeWindow.document),
     });
 
     // Install on the iframe's own `Geolocation.prototype`. `installOverride`
@@ -329,7 +362,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 2 (geolocation) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or sandboxed iframes may throw — silently ignore
   }
@@ -352,7 +385,8 @@ function installIframeOverrides(iframeWindow: Window): void {
     // No geolocation API: leave the native answer (see installPermissionsOverride).
     if (!iframeWindow.navigator.geolocation) break permissionsSection;
 
-    const iframeOrigQuery = iframePerms.query.bind(iframePerms);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here
+    const iframeOrigQuery = nativeBind(iframePerms.query, iframePerms);
 
     // Unbound native `query`, captured BEFORE we override the prototype.
 
@@ -374,6 +408,7 @@ function installIframeOverrides(iframeWindow: Window): void {
       nativeQueryUnbound: iframeNativeQueryUnbound,
       boundQuery: iframeOrigQuery,
       PermissionStatusCtor: iframePermissionStatusCtor,
+      policyDenies: geolocationBlockedByPolicy(iframeWindow.document),
     });
 
     installOverride(iframePermsCtor.prototype, "query", iframePermissionsQuery, 1);
@@ -381,7 +416,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 3 (permissions) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Silently ignore
   }
@@ -412,7 +447,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 4 (Intl) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing Intl — silently ignore
   }
@@ -438,7 +473,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 4b (locale) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing globals — silently ignore
   }
@@ -477,7 +512,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 5 (Date) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing Date — silently ignore
   }
@@ -589,7 +624,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 6 (Date.prototype methods) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing Date.prototype — silently skip
   }
@@ -621,7 +656,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 7 (Temporal) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Temporal unavailable or cross-origin — silently ignore
   }
@@ -652,8 +687,8 @@ function installIframeOverrides(iframeWindow: Window): void {
       return (
         node !== null &&
         typeof node === "object" &&
-        (node as { nodeType?: number }).nodeType === 1 &&
-        (node as { tagName?: string }).tagName === "IFRAME"
+        nodeTypeOf(node) === 1 &&
+        tagNameOf(node) === "IFRAME"
       );
     };
 
@@ -665,26 +700,19 @@ function installIframeOverrides(iframeWindow: Window): void {
     const scanAndPatchIframesHere = (node: Node | null | undefined): void => {
       if (!node) return;
       try {
-        if (isIframe(node) && node.contentWindow) {
-          patchIframeWindow(node.contentWindow);
-        }
-        // Descendants: use querySelectorAll if available (Element /
-        // DocumentFragment / Document all have it). Returns an empty
-        // NodeList when no iframes match, so this is safe on nodes that
-        // aren't themselves iframes.
-        const queryable = node as unknown as {
-          querySelectorAll?: (sel: string) => NodeList;
-        };
-        if (typeof queryable.querySelectorAll === "function") {
-          const nested = queryable.querySelectorAll("iframe");
-          for (let i = 0; i < nested.length; i += 1) {
-            const ifr = nested[i] as unknown as HTMLIFrameElement;
-            if (ifr.contentWindow) {
-              try {
-                patchIframeWindow(ifr.contentWindow);
-              } catch {
-                // cross-origin
-              }
+        // The native readers captured at load: a page that replaces the DOM's
+        // getters can't keep a frame from being patched.
+        const own = isIframe(node) ? contentWindowOf(node) : null;
+        if (own) patchIframeWindow(own);
+        // Descendants. Returns nothing for nodes that can't have them.
+        const nested = queryAll(node, "iframe");
+        for (let i = 0; i < nested.length; i += 1) {
+          const win = contentWindowOf(nested[i]);
+          if (win) {
+            try {
+              patchIframeWindow(win);
+            } catch {
+              // cross-origin
             }
           }
         }
@@ -736,12 +764,13 @@ function installIframeOverrides(iframeWindow: Window): void {
       installOverride(nodeProto, "appendChild", function <T extends Node>(this: Node, node: T): T {
         const isFrag =
           iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag
-          ? Array.from((node as unknown as { childNodes: NodeList }).childNodes)
-          : [];
-        const result = origAppendChild.call(this, node) as T;
+        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
+        const result = nativeCall(origAppendChild, this, node) as T;
         if (isFrag) {
-          for (const c of children) scanAndPatchIframesHere(c);
+          for (let i = 0; i < children.length; i++) {
+            const c = children[i];
+            scanAndPatchIframesHere(c);
+          }
         } else {
           scanAndPatchIframesHere(node);
         }
@@ -753,12 +782,13 @@ function installIframeOverrides(iframeWindow: Window): void {
       >(this: Node, node: T, ref: Node | null): T {
         const isFrag =
           iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag
-          ? Array.from((node as unknown as { childNodes: NodeList }).childNodes)
-          : [];
-        const result = origInsertBefore.call(this, node, ref) as T;
+        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
+        const result = nativeCall(origInsertBefore, this, node, ref) as T;
         if (isFrag) {
-          for (const c of children) scanAndPatchIframesHere(c);
+          for (let i = 0; i < children.length; i++) {
+            const c = children[i];
+            scanAndPatchIframesHere(c);
+          }
         } else {
           scanAndPatchIframesHere(node);
         }
@@ -770,12 +800,13 @@ function installIframeOverrides(iframeWindow: Window): void {
       >(this: Node, node: Node, old: T): T {
         const isFrag =
           iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag
-          ? Array.from((node as unknown as { childNodes: NodeList }).childNodes)
-          : [];
-        const result = origReplaceChild.call(this, node, old) as T;
+        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
+        const result = nativeCall(origReplaceChild, this, node, old) as T;
         if (isFrag) {
-          for (const c of children) scanAndPatchIframesHere(c);
+          for (let i = 0; i < children.length; i++) {
+            const c = children[i];
+            scanAndPatchIframesHere(c);
+          }
         } else {
           scanAndPatchIframesHere(node);
         }
@@ -806,8 +837,9 @@ function installIframeOverrides(iframeWindow: Window): void {
         elProto,
         "append",
         function (this: Element, ...nodes: Array<Node | string>): void {
-          origAppend.apply(this, nodes);
-          for (const n of nodes) {
+          nativeApply(origAppend, this, nodes);
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
             if (typeof n !== "string") scanAndPatchIframesHere(n);
           }
         }
@@ -817,8 +849,9 @@ function installIframeOverrides(iframeWindow: Window): void {
         elProto,
         "prepend",
         function (this: Element, ...nodes: Array<Node | string>): void {
-          origPrepend.apply(this, nodes);
-          for (const n of nodes) {
+          nativeApply(origPrepend, this, nodes);
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
             if (typeof n !== "string") scanAndPatchIframesHere(n);
           }
         }
@@ -828,8 +861,9 @@ function installIframeOverrides(iframeWindow: Window): void {
         elProto,
         "replaceWith",
         function (this: Element, ...nodes: Array<Node | string>): void {
-          origReplaceWith.apply(this, nodes);
-          for (const n of nodes) {
+          nativeApply(origReplaceWith, this, nodes);
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
             if (typeof n !== "string") scanAndPatchIframesHere(n);
           }
         }
@@ -839,7 +873,7 @@ function installIframeOverrides(iframeWindow: Window): void {
         elProto,
         "insertAdjacentElement",
         function (this: Element, position: InsertPosition, element: Element): Element | null {
-          const result = origInsertAdjacentElement.call(this, position, element);
+          const result = nativeCall(origInsertAdjacentElement, this, position, element);
           scanAndPatchIframesHere(element);
           return result;
         }
@@ -849,26 +883,26 @@ function installIframeOverrides(iframeWindow: Window): void {
         elProto,
         "insertAdjacentHTML",
         function (this: Element, position: InsertPosition, text: string): void {
-          origInsertAdjacentHTML.call(this, position, text);
-          scanAndPatchIframesHere(this.parentElement ?? this);
+          nativeCall(origInsertAdjacentHTML, this, position, text);
+          scanAndPatchIframesHere(parentElementOf(this) ?? this);
         }
       );
 
       // innerHTML setter — catches the `div.innerHTML = "<iframe>"`
       // arkenfox pattern from inside the iframe's realm.
-      const innerHTMLDesc = Object.getOwnPropertyDescriptor(elProto, "innerHTML");
+      const innerHTMLDesc = ObjectGetOwnPropertyDescriptor(elProto, "innerHTML");
       if (innerHTMLDesc?.set) {
         // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
         const origInnerHTMLSet = innerHTMLDesc.set;
         const innerHTMLSetter = stripConstruct(function (this: Element, value: string) {
-          origInnerHTMLSet.call(this, value);
+          nativeCall(origInnerHTMLSet, this, value);
           scanAndPatchIframesHere(this);
         });
         // Native accessor shape: `name` "set innerHTML", and the engine's own
         // accessor toString (see accessorMaskName), as for the iframe getters.
         registerOverride(innerHTMLSetter, accessorMaskName("set", "innerHTML"));
         disguiseAsNative(innerHTMLSetter, "set innerHTML", 1);
-        Object.defineProperty(elProto, "innerHTML", {
+        ObjectDefineProperty(elProto, "innerHTML", {
           // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: passing original getter descriptor to Object.defineProperty
           get: innerHTMLDesc.get,
           set: innerHTMLSetter,
@@ -885,15 +919,18 @@ function installIframeOverrides(iframeWindow: Window): void {
     // nor the contentWindow getter until something touches the node).
     if (iframeMutationObserverCtor) {
       const iframeObserver = new iframeMutationObserverCtor((mutations) => {
-        for (const mutation of mutations) {
-          for (const addedNode of Array.from(mutation.addedNodes)) {
+        for (let i = 0; i < mutations.length; i++) {
+          const mutation = mutations[i];
+          const items = addedNodesOf(mutation);
+          for (let j = 0; j < items.length; j++) {
+            const addedNode = items[j];
             scanAndPatchIframesHere(addedNode);
           }
         }
       });
       const iframeDoc = iframeWindow.document;
       if (iframeDoc.documentElement) {
-        iframeObserver.observe(iframeDoc.documentElement, {
+        mutationObserverObserve(iframeObserver, iframeDoc.documentElement, {
           childList: true,
           subtree: true,
         });
@@ -901,11 +938,12 @@ function installIframeOverrides(iframeWindow: Window): void {
         // documentElement isn't created yet (rare for about:blank; more
         // common when patching happens before DOMContentLoaded). Defer
         // until it exists.
-        iframeDoc.addEventListener(
+        eventTargetAddEventListener(
+          iframeDoc,
           "DOMContentLoaded",
           () => {
             if (iframeDoc.documentElement) {
-              iframeObserver.observe(iframeDoc.documentElement, {
+              mutationObserverObserve(iframeObserver, iframeDoc.documentElement, {
                 childList: true,
                 subtree: true,
               });
@@ -932,7 +970,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 8 (nested-iframe cascade) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing constructors — silently ignore
   }
@@ -967,7 +1005,7 @@ function installIframeOverrides(iframeWindow: Window): void {
         pathTaken = "window.Document";
       }
     } catch (err) {
-      windowDocErr = err instanceof Error ? err.message : String(err);
+      windowDocErr = err instanceof NativeError ? err.message : NativeString(err);
       // Safari gates Document access on the iframe window global —
       // fall through to the instance-based path below.
     }
@@ -976,11 +1014,11 @@ function installIframeOverrides(iframeWindow: Window): void {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
         const doc = (iframeWindow as any).document as Document | null | undefined;
         if (doc) {
-          iframeDocumentProto = Object.getPrototypeOf(doc) as object | null;
+          iframeDocumentProto = ObjectGetPrototypeOf(doc) as object | null;
           pathTaken = "window.document";
         }
       } catch (err) {
-        windowDocumentErr = err instanceof Error ? err.message : String(err);
+        windowDocumentErr = err instanceof NativeError ? err.message : NativeString(err);
         // If even this access throws, the iframe is genuinely
         // inaccessible — nothing more we can do from the content script.
       }
@@ -1006,7 +1044,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[lastModified-patch] outer try caught error (cross-origin or missing Document):",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
   }
 
@@ -1025,7 +1063,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 9b (XSLT) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
   }
 
@@ -1061,7 +1099,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     } catch (err) {
       logger.debug(
         "[patchIframeWindow] section 10 (webrtc) failed to install getStats override:",
-        err instanceof Error ? err.message : String(err)
+        err instanceof NativeError ? err.message : NativeString(err)
       );
     }
 
@@ -1072,7 +1110,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 10 (webrtc) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing RTCPeerConnection — silently ignore.
   }
@@ -1089,7 +1127,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   } catch (err) {
     logger.debug(
       "[patchIframeWindow] section 11 (workers) threw:",
-      err instanceof Error ? err.message : String(err)
+      err instanceof NativeError ? err.message : NativeString(err)
     );
     // Cross-origin or missing Worker — silently ignore.
   }
@@ -1097,27 +1135,24 @@ function installIframeOverrides(iframeWindow: Window): void {
 
 /** Scan a node (and descendants) for iframes and patch their windows. */
 export function scanAndPatchIframes(node: Node): void {
-  if (node instanceof HTMLIFrameElement) {
-    if (node.contentWindow) {
-      try {
-        logger.trace("Iframe patching: scanning iframe", { src: node.src || "(no src)" });
-        patchIframeWindow(node.contentWindow);
-      } catch {
-        /* cross-origin */
-      }
-    }
+  // Native readers captured at load, not `instanceof` or the live getters: a
+  // page that replaces those must not keep a frame from being patched.
+  const type = nodeTypeOf(node);
+  if (type === 1 && tagNameOf(node) === "IFRAME") patchFrameElement(node);
+  if (type === 1) {
+    const frames = queryAll(node, "iframe");
+    for (let i = 0; i < frames.length; i++) patchFrameElement(frames[i]);
   }
-  if (node instanceof Element) {
-    for (const iframe of Array.from(node.querySelectorAll("iframe"))) {
-      if (iframe.contentWindow) {
-        try {
-          logger.trace("Iframe patching: scanning iframe", { src: iframe.src || "(no src)" });
-          patchIframeWindow(iframe.contentWindow);
-        } catch {
-          /* cross-origin */
-        }
-      }
-    }
+}
+
+function patchFrameElement(frame: Node): void {
+  const win = contentWindowOf(frame);
+  if (!win) return;
+  try {
+    logger.trace("Iframe patching: scanning iframe");
+    patchIframeWindow(win);
+  } catch {
+    /* cross-origin */
   }
 }
 
@@ -1145,13 +1180,13 @@ export function installIframePatching(): void {
  * them differ from native on V8 (finding F6 of the real-browser suite).
  */
 function installFrameAccessors(proto: object, patch: (win: Window) => void): void {
-  const cwDesc = Object.getOwnPropertyDescriptor(proto, "contentWindow");
+  const cwDesc = ObjectGetOwnPropertyDescriptor(proto, "contentWindow");
   if (cwDesc?.get) {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
     const origCWGet = cwDesc.get;
     installScrubbedAccessor(proto, "contentWindow", {
       get: function (this: HTMLIFrameElement): WindowProxy | null {
-        const win = origCWGet.call(this) as WindowProxy | null;
+        const win = nativeCall(origCWGet, this) as WindowProxy | null;
         if (win) {
           try {
             patch(win);
@@ -1164,15 +1199,23 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
     });
   }
 
-  const cdDesc = Object.getOwnPropertyDescriptor(proto, "contentDocument");
+  const cdDesc = ObjectGetOwnPropertyDescriptor(proto, "contentDocument");
   if (cdDesc?.get) {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
     const origCDGet = cdDesc.get;
     installScrubbedAccessor(proto, "contentDocument", {
       get: function (this: HTMLIFrameElement): Document | null {
-        // Trigger contentWindow patching first, through the patched getter.
-        void this.contentWindow;
-        return origCDGet.call(this) as Document | null;
+        // Patch first, with the native getter: the `contentWindow` property
+        // may be one the page put there.
+        const win = contentWindowOf(this);
+        if (win) {
+          try {
+            patch(win);
+          } catch {
+            // Ignore cross-origin errors
+          }
+        }
+        return nativeCall(origCDGet, this) as Document | null;
       },
     });
   }

@@ -903,10 +903,12 @@ describe("the Firefox early scripts around a group data change", () => {
     const calls = scripting.register.mock.calls as Array<
       [Array<{ id: string; excludeMatches?: string[] }>]
     >;
-    return JSON.stringify(calls.at(-1)![0].find((r) => r.id === "gs-tz-bootstrap")!.excludeMatches);
+    return JSON.stringify(
+      calls.at(-1)![0].find((r) => r.id === "gs-seed-1.0.0-gs-tz-bootstrap")!.excludeMatches
+    );
   }
 
-  const REPLACED = ["unregister", "store group data", "unregister", "register"];
+  const REPLACED = ["unregister", "store group data", "register"];
 
   test("a refresh that changes a deny group removes the old scripts before storing it", async () => {
     storeDenylist([GOOGLE]);

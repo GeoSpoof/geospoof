@@ -270,10 +270,13 @@ async function initialize(): Promise<void> {
   setDebugEnabled(settings.debugLogging);
   setVerbosityLevel(settings.verbosityLevel);
 
-  // Firefox: (re-)register the early files from the persisted settings. An
-  // extension update clears registrations, and this runs on onInstalled. No-op
-  // elsewhere.
-  if (__FIREFOX__) {
+  // Firefox and Chromium: (re-)register the document_start early seeds from
+  // the persisted settings, so the synchronous-timezone cold-start race is
+  // closed on the very next navigation, even when nothing has changed this
+  // session (registrations may not survive a browser restart, and an
+  // extension update clears them). Seeds that already match are left in
+  // place. No-op on Safari.
+  if (!__SAFARI__) {
     await updateBootstrapRegistration(settings);
   }
 

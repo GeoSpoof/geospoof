@@ -40,6 +40,19 @@
  * falling back to its own natives.
  */
 
+import {
+  NativeNumber,
+  NativeWeakMap,
+  ObjectFreeze,
+  ObjectGetOwnPropertyDescriptor,
+  arrayPush,
+  arraySlice,
+  nativeApply,
+  nativeConstruct,
+  objectToString,
+  weakMapGet,
+  weakMapSet,
+} from "@/shared/intrinsics";
 import { spoofingEnabled, localeData } from "./state";
 import {
   installConstructorOverride,
@@ -121,11 +134,11 @@ function isDefaultLocaleRequest(locales: unknown): boolean {
   if (typeof locales === "string" || locales === null) return false;
   if (typeof locales !== "object") return false;
   try {
-    if (Object.prototype.toString.call(locales) === "[object Intl.Locale]") return false;
+    if (objectToString(locales) === "[object Intl.Locale]") return false;
     // ToLength semantics: absent/NaN/0 all yield an empty list. Reading `length`
     // on a genuine Array is side-effect-free; for exotic array-likes the native
     // reads it too, so at worst a contrived counting getter sees two reads.
-    const length = Number((locales as { length?: unknown }).length);
+    const length = NativeNumber((locales as { length?: unknown }).length);
     return !(length > 0);
   } catch {
     // A throwing `length` getter — leave it to the native.
@@ -168,7 +181,7 @@ function isDefaultLocaleRequest(locales: unknown): boolean {
  * evaluated at construction natively: a settings change must not retroactively
  * rewrite what an existing formatter reports.
  */
-const injectedLocaleTags = new WeakMap<object, string>();
+const injectedLocaleTags = new NativeWeakMap<object, string>();
 
 /**
  * Record that `instance` was built with a locale WE substituted.
@@ -190,7 +203,7 @@ export function noteInjectedLocale(
   if (!isDefaultLocaleRequest(callerLocales)) return;
   const tag = activeTag();
   if (tag === null) return;
-  injectedLocaleTags.set(instance, tag);
+  weakMapSet(injectedLocaleTags, instance, tag);
 }
 
 /**
@@ -198,7 +211,7 @@ export function noteInjectedLocale(
  * report whatever the engine resolved.
  */
 export function reportedLocaleFor(instance: object): string | null {
-  return injectedLocaleTags.get(instance) ?? null;
+  return weakMapGet(injectedLocaleTags, instance) ?? null;
 }
 
 /**
@@ -231,7 +244,7 @@ export function applyReportedLocale<T>(instance: object, resolved: T): T {
 /** Install the `resolvedOptions` locale-reporting override on one prototype. */
 function patchResolvedOptions(proto: object): void {
   try {
-    const descriptor = Object.getOwnPropertyDescriptor(proto, "resolvedOptions");
+    const descriptor = ObjectGetOwnPropertyDescriptor(proto, "resolvedOptions");
     const native = descriptor?.value as ((this: object) => object) | undefined;
     if (typeof native !== "function") return;
 
@@ -241,7 +254,7 @@ function patchResolvedOptions(proto: object): void {
       function (this: object): object {
         // Call the native FIRST and unguarded: on a foreign `this` its brand
         // check must throw the genuine error (stripConstruct scrubs our frames).
-        const resolved = Reflect.apply(native, this, []) as object;
+        const resolved = nativeApply(native, this, []) as object;
         return applyReportedLocale(this, resolved);
       },
       native.length
@@ -298,7 +311,7 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
       // Without `new`, the others throw: let the native do it (#311).
       if (!new.target && !callableWithoutNew) {
         try {
-          return Reflect.apply(Native as unknown as (...a: unknown[]) => object, this, []);
+          return nativeApply(Native as unknown as (...a: unknown[]) => object, this, []);
         } catch (err) {
           stripExtensionFramesFromStack(err);
           throw err;
@@ -313,7 +326,7 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
       // result, which `noteInjectedLocale` requires.
       const NativeCtor = Native as unknown as new (...a: unknown[]) => object;
       try {
-        const instance = Reflect.construct(
+        const instance = nativeConstruct(
           NativeCtor,
           [resolveEffectiveLocales(locales), options],
           newTarget
@@ -331,7 +344,7 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
         // own arguments so the page behaves exactly as it would unspoofed.
         logger.error(`Error in Intl.${name} constructor override:`, error);
         try {
-          return Reflect.construct(Native as never, [locales, options], newTarget);
+          return nativeConstruct(Native as never, [locales, options], newTarget);
         } catch (err) {
           // The caller's own arguments are invalid (e.g. a bad tag from the
           // page): the engine's genuine RangeError is correct to surface, but
@@ -382,8 +395,8 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
       ?.prototype;
     if (!NavigatorProto) return;
 
-    const languageDesc = Object.getOwnPropertyDescriptor(NavigatorProto, "language");
-    const languagesDesc = Object.getOwnPropertyDescriptor(NavigatorProto, "languages");
+    const languageDesc = ObjectGetOwnPropertyDescriptor(NavigatorProto, "language");
+    const languagesDesc = ObjectGetOwnPropertyDescriptor(NavigatorProto, "languages");
     // Detached on purpose and always re-applied with an explicit receiver via
     // Reflect.apply below, so the native getter sees the real `this` the page
     // called with. Same pattern as the detached Date.prototype originals in
@@ -407,7 +420,7 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
           // Same delegate-first shape as the `document.lastModified` override.
           // The native read is cheap and side-effect-free, and on the spoofing
           // path its result is simply discarded.
-          const native = Reflect.apply(nativeLanguageGet, this, []) as string;
+          const native = nativeApply(nativeLanguageGet, this, []) as string;
           try {
             const tag = activeTag();
             if (tag !== null) return tag;
@@ -423,14 +436,14 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
       installScrubbedAccessor(NavigatorProto, "languages", {
         get: function (this: unknown): readonly string[] {
           // Native first for the brand check — see the `language` getter above.
-          const native = Reflect.apply(nativeLanguagesGet, this, []) as readonly string[];
+          const native = nativeApply(nativeLanguagesGet, this, []) as readonly string[];
           try {
             const languages = activeLanguages();
             if (languages) {
               // Fresh copy per read, frozen like the native value, so a page
               // mutating the result can't corrupt our state or observe that the
               // same array object is handed out twice.
-              return Object.freeze([...languages]);
+              return ObjectFreeze(arraySlice(languages));
             }
           } catch (error) {
             logger.error("Error in navigator.languages override:", error);
@@ -462,7 +475,7 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
  */
 function patchLocaleMethod(proto: object, method: string, localesArgIndex: number): void {
   try {
-    const descriptor = Object.getOwnPropertyDescriptor(proto, method);
+    const descriptor = ObjectGetOwnPropertyDescriptor(proto, method);
     const native = descriptor?.value as ((...args: unknown[]) => unknown) | undefined;
     if (typeof native !== "function") return; // not on this engine
 
@@ -475,16 +488,16 @@ function patchLocaleMethod(proto: object, method: string, localesArgIndex: numbe
           if (tag !== null && isDefaultLocaleRequest(args[localesArgIndex])) {
             // Pad so we can set the locales slot even when the caller passed
             // fewer arguments than its position.
-            const patched = [...args];
-            while (patched.length <= localesArgIndex) patched.push(undefined);
+            const patched = arraySlice(args);
+            while (patched.length <= localesArgIndex) arrayPush(patched, undefined);
             patched[localesArgIndex] = tag;
-            return Reflect.apply(native, this, patched);
+            return nativeApply(native, this, patched);
           }
         } catch (error) {
           logger.error(`Error in ${method} override:`, error);
         }
         try {
-          return Reflect.apply(native, this, args);
+          return nativeApply(native, this, args);
         } catch (err) {
           stripExtensionFramesFromStack(err);
           throw err;
@@ -512,7 +525,8 @@ export function installLocaleOverridesOn(win: Window & typeof globalThis): void 
 
   const intl = (win as unknown as { Intl?: typeof Intl }).Intl;
   if (intl) {
-    for (const name of INTL_CONSTRUCTORS) {
+    for (let i = 0; i < INTL_CONSTRUCTORS.length; i++) {
+      const name = INTL_CONSTRUCTORS[i];
       patchIntlConstructor(intl, name);
     }
   }

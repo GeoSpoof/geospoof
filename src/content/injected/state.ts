@@ -3,6 +3,7 @@
  * All cross-module state is centralized here with controlled access via setters.
  */
 
+import { NativeMap, NativeWeakSet, nativeBind } from "@/shared/intrinsics";
 import type { SpoofedLocation, TimezoneData, LocaleData, AnyFunction } from "./types";
 import {
   decideNativeFractionalOffset,
@@ -64,19 +65,17 @@ export const componentsViaShortOffset: boolean = detectComponentsViaShortOffset(
 
 // ── Override registry ────────────────────────────────────────────────
 
-export const overrideRegistry = new Map<AnyFunction, string>();
+export const overrideRegistry = new NativeMap<AnyFunction, string>();
 
 // ── Explicit timezone instances tracking ─────────────────────────────
 
-export const explicitTimezoneInstances = new WeakSet<Intl.DateTimeFormat>();
+export const explicitTimezoneInstances = new NativeWeakSet<Intl.DateTimeFormat>();
 
 // ── Original API references ──────────────────────────────────────────
 // Captured at module load time, before any overrides are applied.
 
 // eslint-disable-next-line @typescript-eslint/unbound-method
 export const originalFunctionToString = Function.prototype.toString;
-// eslint-disable-next-line @typescript-eslint/unbound-method
-export const originalCall = Function.prototype.call;
 
 export const OriginalDate = Date;
 export const OriginalDateParse = Date.parse;
@@ -99,9 +98,9 @@ function captureGeolocationOriginals() {
   if (!geolocation) return null;
   /* eslint-disable @typescript-eslint/unbound-method */
   return {
-    origGetCurrentPosition: geolocation.getCurrentPosition.bind(geolocation),
-    origWatchPosition: geolocation.watchPosition.bind(geolocation),
-    origClearWatch: geolocation.clearWatch.bind(geolocation),
+    origGetCurrentPosition: nativeBind(geolocation.getCurrentPosition, geolocation),
+    origWatchPosition: nativeBind(geolocation.watchPosition, geolocation),
+    origClearWatch: nativeBind(geolocation.clearWatch, geolocation),
     nativeGetCurrentPosition: geolocation.getCurrentPosition,
     nativeWatchPosition: geolocation.watchPosition,
     nativeClearWatch: geolocation.clearWatch,
@@ -177,7 +176,10 @@ export const nativeFractionalOffset: boolean = decideNativeFractionalOffset(
 );
 
 // Permissions original (may be undefined if API unavailable)
-export const originalPermissionsQuery = navigator.permissions?.query?.bind(navigator.permissions);
+export const originalPermissionsQuery = navigator.permissions?.query
+  ? // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here
+    nativeBind(navigator.permissions.query, navigator.permissions)
+  : undefined;
 
 // Unbound native `Permissions.prototype.query`, captured before the override.
 // Used to reproduce the browser's own brand-check error when `query` is called

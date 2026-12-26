@@ -17,7 +17,7 @@ import {
 } from "@/shared/site-groups/matcher";
 import {
   MAX_GROUP_PATTERNS,
-  earlyFilesFor,
+  planSeedRegistrations,
   earlyGroupPatternCount,
   planBootstrapScripts,
   type BootstrapPlanItem,
@@ -415,6 +415,13 @@ describe("group match patterns", () => {
     expect(planBootstrapScripts(settings, { "geosite:t": fits })).toHaveLength(1);
   }, 30_000);
 
+  test("with no pattern budget (Chromium), a script that needs group patterns is dropped", () => {
+    const settings = makeSettings({ scopeMode: "denylist", denylist: ["geosite:t"] });
+    expect(planBootstrapScripts(settings, groups, 0)).toEqual([]);
+    const allow = makeSettings({ scopeMode: "allowlist", allowlist: ["geosite:t", "a.test"] });
+    expect(planBootstrapScripts(allow, groups, 0).map((i) => i.id)).toEqual(["gs-tz-bootstrap"]);
+  });
+
   test("turned off, nothing is planned", () => {
     expect(planBootstrapScripts(makeSettings({ earlyProtection: false }), {})).toEqual([]);
   });
@@ -548,9 +555,10 @@ describe("planBootstrapScripts with site groups: property", () => {
           for (const hit of hits) {
             const at = `${url} (${hit.id})`;
             expect(page.enabled, at).toBe(true);
-            const files = earlyFilesFor(hit.settings);
-            expect(files, at).not.toBeNull();
-            const early = registeredValues({ js: files!.map((f) => `/${f}`) });
+            const reg = planSeedRegistrations([hit], "1")[0];
+            // Absent is allowed (a zone or language without a file), never wrong.
+            if (!reg) continue;
+            const early = registeredValues(reg);
             expect(early.zone, at).toBe(page.timezone?.identifier);
             expect(early.locale, at).toBe(page.locale?.tag);
           }
@@ -592,9 +600,9 @@ describe("registerNow uses the store's group data", () => {
       expect(scripting.register).toHaveBeenCalledTimes(1);
       const [batch] = scripting.register.mock.calls[0] as [Registration[]];
       expect(batch.map((r) => r.id)).toEqual([
-        "gs-tz-bootstrap",
-        "gs-tz-bootstrap-groups",
-        "gs-tz-bootstrap-site-0",
+        "gs-seed-1.0.0-gs-tz-bootstrap",
+        "gs-seed-1.0.0-gs-tz-bootstrap-groups",
+        "gs-seed-1.0.0-gs-tz-bootstrap-site-0",
       ]);
       const [main, groupsScript, site] = batch;
 
@@ -602,7 +610,8 @@ describe("registerNow uses the store's group data", () => {
       expect(main.excludeMatches).toContain("*://*.stream.example.com/*");
       expect(seeding([main], "https://www.twitch.tv/"), "the site location's host").toEqual([]);
       expect(groupsScript.matches).toEqual(["*://*.example.com/*"]);
-      expect(groupsScript.allFrames).toBe(false);
+      // Registered for every frame, but scoped to the top page and its opaque frames.
+      expect(groupsScript.js[0]).toBe("seed/scope-top.js");
       expect(registeredValues(groupsScript).zone).toBe(TOKYO_TZ.identifier);
       expect(seeding([groupsScript], "https://www.example.com/")).toEqual([groupsScript]);
       expect(seeding([groupsScript], "https://stream.example.com/")).toEqual([]);
@@ -647,7 +656,7 @@ describe("registerNow uses the store's group data", () => {
       await updateBootstrapRegistration(denySettings());
 
       // Absent, not wrong: planning with no data would seed the main zone on example.com.
-      expect(scripting.unregister).toHaveBeenCalled();
+      expect(scripting.registered).toEqual([]);
       expect(scripting.register).not.toHaveBeenCalled();
       expect(store.siteGroupCacheLoaded()).toBe(false);
 
@@ -684,7 +693,19 @@ describe("earlyGroupPatternCount", () => {
       scopeMode: "denylist",
       denylist: ["geosite:a"],
     });
-    expect(await earlyGroupPatternCount(settings)).toBe(3);
-    expect(await earlyGroupPatternCount(makeSettings())).toBe(0);
+    expect(await earlyGroupPatternCount(settings)).toEqual({
+      groupPatterns: 3,
+      limit: MAX_GROUP_PATTERNS,
+    });
+    expect((await earlyGroupPatternCount(makeSettings())).groupPatterns).toBe(0);
+  });
+
+  test("counts past the cap, so the popup can say the lists are too large", async () => {
+    __resetSiteGroupStoreForTest();
+    installLocalStore();
+    const domains = Array.from({ length: MAX_GROUP_PATTERNS + 1 }, (_, i) => `d${i}.example`);
+    await writeSiteGroupData({ "geosite:big": storedGroup(domains) });
+    const settings = makeSettings({ scopeMode: "denylist", denylist: ["geosite:big"] });
+    expect((await earlyGroupPatternCount(settings)).groupPatterns).toBe(MAX_GROUP_PATTERNS + 1);
   });
 });

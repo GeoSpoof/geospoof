@@ -83,6 +83,20 @@ export function resolveManifestVersion(
 }
 
 /**
+ * `content_scripts` entries with `match_origin_as_fallback: true` (Firefox and
+ * Chromium). Without it neither content script runs in a frame with an opaque
+ * origin, such as a `data:` or sandboxed frame, so those frames kept the real
+ * time zone (issue #295). The browser then matches such a frame by the origin
+ * that created it. It also injects into `about:blank` frames the parent's
+ * iframe patching already covers, which `content/frame-guard.ts` makes both
+ * scripts skip. Not Safari: its build ships in the app from `main`, and
+ * Safari's handling of the key (18.4+) is unmeasured.
+ */
+function withOpaqueFrames(entries: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return entries.map((entry) => ({ ...entry, match_origin_as_fallback: true }));
+}
+
+/**
  * Generate a browser-specific manifest.json from the shared base configuration.
  *
  * Shared fields (permissions, host_permissions, content_scripts, action, icons,
@@ -219,7 +233,7 @@ export function generateManifest(target: BrowserTarget, version: string): Record
       scripts: ["background/background.js"],
       type: "module",
     },
-    content_scripts: [
+    content_scripts: withOpaqueFrames([
       ...(shared.content_scripts as Array<Record<string, unknown>>),
       {
         matches: ["<all_urls>"],
@@ -228,7 +242,7 @@ export function generateManifest(target: BrowserTarget, version: string): Record
         all_frames: true,
         world: "MAIN",
       },
-    ],
+    ]),
     web_accessible_resources: [
       {
         resources: ["content/injected.js"],
@@ -434,7 +448,7 @@ export function generateManifest(target: BrowserTarget, version: string): Record
       service_worker: "background/background.js",
       type: "module",
     },
-    content_scripts: [
+    content_scripts: withOpaqueFrames([
       ...(shared.content_scripts as Array<Record<string, unknown>>),
       {
         matches: ["<all_urls>"],
@@ -443,6 +457,6 @@ export function generateManifest(target: BrowserTarget, version: string): Record
         all_frames: true,
         world: "MAIN",
       },
-    ],
+    ]),
   };
 }

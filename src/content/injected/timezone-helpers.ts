@@ -4,6 +4,26 @@
  * to avoid self-interference with the spoofed DateTimeFormat constructor.
  */
 
+import {
+  DateUTC,
+  MathAbs,
+  MathFloor,
+  MathRound,
+  MathTrunc,
+  NativeIsNaN,
+  NativeParseInt,
+  NativeString,
+  NumberIsFinite,
+  arrayFind,
+  bareObject,
+  dateGetTime,
+  dateTimeFormatFormatToParts,
+  nativeCall,
+  regExpTest,
+  stringMatch,
+  stringPadStart,
+  stringTrim,
+} from "@/shared/intrinsics";
 import type { TimezoneData } from "./types";
 import {
   OriginalDate,
@@ -29,7 +49,7 @@ let _realTimeZoneId: string | undefined;
 function getRealTimeZoneId(): string {
   if (_realTimeZoneId !== undefined) return _realTimeZoneId;
   try {
-    _realTimeZoneId = originalResolvedOptions.call(new OriginalDateTimeFormat()).timeZone;
+    _realTimeZoneId = nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
   } catch {
     _realTimeZoneId = "UTC";
   }
@@ -47,9 +67,10 @@ function getRealTimeZoneId(): string {
  */
 export function engineReportsZone(id: string): boolean {
   try {
-    const own = originalResolvedOptions.call(new OriginalDateTimeFormat()).timeZone;
-    const wanted = originalResolvedOptions.call(
-      new OriginalDateTimeFormat("en-US", { timeZone: id })
+    const own = nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
+    const wanted = nativeCall(
+      originalResolvedOptions,
+      new OriginalDateTimeFormat("en-US", bareObject({ timeZone: id }))
     ).timeZone;
     return own === wanted;
   } catch {
@@ -70,12 +91,12 @@ export function validateTimezoneData(tz: unknown): tz is TimezoneData {
     return false;
   }
 
-  if (typeof t.offset !== "number" || !Number.isFinite(t.offset)) {
+  if (typeof t.offset !== "number" || !NumberIsFinite(t.offset)) {
     logger.error("Invalid timezone offset:", t.offset);
     return false;
   }
 
-  if (typeof t.dstOffset !== "number" || !Number.isFinite(t.dstOffset)) {
+  if (typeof t.dstOffset !== "number" || !NumberIsFinite(t.dstOffset)) {
     logger.error("Invalid timezone dstOffset:", t.dstOffset);
     return false;
   }
@@ -119,27 +140,30 @@ let _partsCacheValue: ResolvedDateParts | undefined;
  * the dominant pattern of multiple getters called on the same Date instance.
  */
 export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDateParts | undefined {
-  const epoch = date.getTime();
-  if (isNaN(epoch)) return undefined;
+  const epoch = dateGetTime(date);
+  if (NativeIsNaN(epoch)) return undefined;
 
   if (epoch === _partsCacheEpoch && timezoneId === _partsCacheTz) {
     logger.trace("resolvePartsForDate: cache hit", timezoneId);
     return _partsCacheValue;
   }
 
-  const fmt = new OriginalDateTimeFormat("en-US", {
-    timeZone: timezoneId,
-    weekday: "short",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-    hour12: false,
-  });
+  const fmt = new OriginalDateTimeFormat(
+    "en-US",
+    bareObject({
+      timeZone: timezoneId,
+      weekday: "short",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+      hour12: false,
+    })
+  );
 
-  const parts = fmt.formatToParts(date);
+  const parts = dateTimeFormatFormatToParts(fmt, date);
 
   let year = 0,
     month = 0,
@@ -149,28 +173,29 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
     second = 0;
   let weekday = "";
 
-  for (const p of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
     switch (p.type) {
       case "year":
-        year = parseInt(p.value, 10);
+        year = NativeParseInt(p.value, 10);
         break;
       case "month":
-        month = parseInt(p.value, 10);
+        month = NativeParseInt(p.value, 10);
         break;
       case "day":
-        day = parseInt(p.value, 10);
+        day = NativeParseInt(p.value, 10);
         break;
       case "weekday":
         weekday = p.value;
         break;
       case "hour":
-        hour = parseInt(p.value, 10);
+        hour = NativeParseInt(p.value, 10);
         break;
       case "minute":
-        minute = parseInt(p.value, 10);
+        minute = NativeParseInt(p.value, 10);
         break;
       case "second":
-        second = parseInt(p.value, 10);
+        second = NativeParseInt(p.value, 10);
         break;
     }
   }
@@ -203,15 +228,15 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
  * Returns `undefined` for invalid dates (NaN epoch).
  */
 export function deriveOffsetFromParts(date: Date, timezoneId: string): number | undefined {
-  const epoch = date.getTime();
-  if (isNaN(epoch)) return undefined;
+  const epoch = dateGetTime(date);
+  if (NativeIsNaN(epoch)) return undefined;
 
   const parts = resolvePartsForDate(date, timezoneId);
   if (!parts) return undefined;
 
   // Construct a UTC date from the local wall-clock components.
   // Date.UTC expects 0-indexed month.
-  const localAsUTC = OriginalDate.UTC(
+  const localAsUTC = DateUTC(
     parts.year,
     parts.month - 1,
     parts.day,
@@ -224,7 +249,7 @@ export function deriveOffsetFromParts(date: Date, timezoneId: string): number | 
   // resolves to whole seconds. Without this, milliseconds in the original
   // epoch would produce fractional-minute offsets for modern timezones
   // that should have clean whole-minute offsets.
-  const epochSeconds = Math.floor(epoch / 1000) * 1000;
+  const epochSeconds = MathFloor(epoch / 1000) * 1000;
 
   // The difference between the local-as-UTC epoch and the real UTC epoch
   // gives us the offset in milliseconds. Convert to minutes.
@@ -255,15 +280,15 @@ export function parseGMTOffset(gmtString: string): number {
 
   // Handle GMT±H:MM:SS (historical sub-minute offsets like GMT+0:53:28)
   // as well as the standard GMT±H:MM and GMT±H formats.
-  const match = gmtString.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?$/);
+  const match = stringMatch(gmtString, /^GMT([+-])(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?$/);
   if (!match) {
     return 0;
   }
 
   const sign = match[1] === "+" ? 1 : -1;
-  const hours = parseInt(match[2], 10);
-  const minutes = parseInt(match[3] || "0", 10);
-  const seconds = parseInt(match[4] || "0", 10);
+  const hours = NativeParseInt(match[2], 10);
+  const minutes = NativeParseInt(match[3] || "0", 10);
+  const seconds = NativeParseInt(match[4] || "0", 10);
   // Return exact fractional minutes to match native getTimezoneOffset() behavior.
   // Native engines return fractional values like -558.9833... for +9:18:59.
   return sign * (hours * 60 + minutes + seconds / 60);
@@ -285,18 +310,21 @@ let _offsetCacheTz = "";
 let _offsetCacheValue = 0;
 
 export function getIntlBasedOffset(date: Date, timezoneId: string, fallbackOffset: number): number {
-  const epoch = date.getTime();
+  const epoch = dateGetTime(date);
   if (epoch === _offsetCacheEpoch && timezoneId === _offsetCacheTz) {
     logger.trace("getIntlBasedOffset: cache hit", _offsetCacheValue);
     return _offsetCacheValue;
   }
   try {
-    const formatter = new OriginalDateTimeFormat("en-US", {
-      timeZone: timezoneId,
-      timeZoneName: "shortOffset",
-    });
-    const parts = formatter.formatToParts(date);
-    const tzPart = parts.find((p) => p.type === "timeZoneName");
+    const formatter = new OriginalDateTimeFormat(
+      "en-US",
+      bareObject({
+        timeZone: timezoneId,
+        timeZoneName: "shortOffset",
+      })
+    );
+    const parts = dateTimeFormatFormatToParts(formatter, date);
+    const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
     const result = parseGMTOffset(tzPart?.value ?? "GMT");
     logger.trace("getIntlBasedOffset:", epoch, timezoneId, tzPart?.value ?? "GMT", result);
     _offsetCacheEpoch = epoch;
@@ -324,7 +352,7 @@ export function getLocalDateViaOffset(
   fallbackOffset: number
 ): Date {
   const offsetMinutes = getIntlBasedOffset(date, timezoneId, fallbackOffset);
-  return new OriginalDate(date.getTime() + offsetMinutes * 60000);
+  return new OriginalDate(dateGetTime(date) + offsetMinutes * 60000);
 }
 
 /** Convert an offset in minutes east of UTC to a `GMT±HHMM` string.
@@ -333,23 +361,26 @@ export function getLocalDateViaOffset(
  *  jsdate.cpp, JavaScriptCore DateConversion.cpp): 1879 Tokyo, +9:18:59, prints
  *  GMT+0918, even on engines whose getTimezoneOffset keeps the seconds. */
 export function formatGMTOffset(offsetMinutes: number): string {
-  const whole = Math.trunc(offsetMinutes);
+  const whole = MathTrunc(offsetMinutes);
   const sign = whole < 0 ? "-" : "+";
-  const abs = Math.abs(whole);
-  const hours = Math.floor(abs / 60);
+  const abs = MathAbs(whole);
+  const hours = MathFloor(abs / 60);
   const minutes = abs % 60;
-  return `GMT${sign}${String(hours).padStart(2, "0")}${String(minutes).padStart(2, "0")}`;
+  return `GMT${sign}${stringPadStart(NativeString(hours), 2, "0")}${stringPadStart(NativeString(minutes), 2, "0")}`;
 }
 
 /** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
 export function getLongTimezoneName(date: Date, timezoneId: string): string {
   try {
-    const formatter = new OriginalDateTimeFormat("en-US", {
-      timeZone: timezoneId,
-      timeZoneName: "long",
-    });
-    const parts = formatter.formatToParts(date);
-    const tzPart = parts.find((p) => p.type === "timeZoneName");
+    const formatter = new OriginalDateTimeFormat(
+      "en-US",
+      bareObject({
+        timeZone: timezoneId,
+        timeZoneName: "long",
+      })
+    );
+    const parts = dateTimeFormatFormatToParts(formatter, date);
+    const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
     return tzPart?.value ?? timezoneId;
   } catch {
     return timezoneId;
@@ -368,18 +399,18 @@ export function getLongTimezoneName(date: Date, timezoneId: string): string {
  */
 export function isAmbiguousDateString(str: string): boolean {
   // ISO 8601 date-only: YYYY-MM-DD with no time component → UTC per ECMAScript spec
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str.trim())) {
+  if (regExpTest(/^\d{4}-\d{2}-\d{2}$/, stringTrim(str))) {
     return false;
   }
 
   // Check for explicit timezone indicators
   const hasExplicitTz =
     // Trailing Z (UTC designator) — e.g. "2024-01-15T12:00:00Z"
-    /Z$/i.test(str.trim()) ||
+    regExpTest(/Z$/i, stringTrim(str)) ||
     // UTC or GMT keywords (case-insensitive)
-    /\b(?:UTC|GMT)\b/i.test(str) ||
+    regExpTest(/\b(?:UTC|GMT)\b/i, str) ||
     // ±HH:MM, ±HHMM, or ±HH at end of string
-    /[+-]\d{2}(?::?\d{2})?$/.test(str.trim());
+    regExpTest(/[+-]\d{2}(?::?\d{2})?$/, stringTrim(str));
 
   return !hasExplicitTz;
 }
@@ -419,7 +450,7 @@ export function computeEpochAdjustment(
   //     Sao_Paulo produced 186.9333 instead of the native 186.4667. Resolving the
   //     real offset via Intl (same shortOffset path as the spoofed offset) keeps
   //     both sides at the same precision so the fraction cancels correctly.
-  const realEastFallback = -originalGetTimezoneOffset.call(parsedDate);
+  const realEastFallback = -nativeCall(originalGetTimezoneOffset, parsedDate);
   let realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
   // On Chromium the engine's zone can change after the realm cached it (a CDP
   // override that lands after this realm installed the injected overrides, or
@@ -428,7 +459,7 @@ export function computeEpochAdjustment(
   // it differs from the cached zone's offset by under a minute only through
   // truncation, so a gap of a minute or more means the cache is stale.
   // (`realOffset` is positive-west, `realEastFallback` positive-east.)
-  if (__CHROMIUM__ && Math.abs(realOffset + realEastFallback) >= 1) {
+  if (__CHROMIUM__ && MathAbs(realOffset + realEastFallback) >= 1) {
     _realTimeZoneId = undefined;
     realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
   }
@@ -437,7 +468,7 @@ export function computeEpochAdjustment(
   //     parsedDate.getTime() is the UTC instant the browser chose when parsing
   //     the ambiguous string in the real local timezone. Adding realOffset * 60000
   //     "undoes" the real timezone interpretation, giving us the raw wall-clock epoch.
-  const utcEpoch = parsedDate.getTime() + realOffset * 60000;
+  const utcEpoch = dateGetTime(parsedDate) + realOffset * 60000;
 
   try {
     // (c) Create a probe date at the estimated UTC instant for the spoofed timezone.
@@ -449,7 +480,7 @@ export function computeEpochAdjustment(
       "computeEpochAdjustment: inputs",
       realOffset,
       utcEpoch,
-      probeDate.getTime(),
+      dateGetTime(probeDate),
       fallbackOffset
     );
 
@@ -473,10 +504,10 @@ export function computeEpochAdjustment(
     //     match what a real browser in the spoofed zone reports (e.g. Asia/Tokyo 1879
     //     resolves to -558.9833, not -558 or -560). getTimezoneOffset's per-engine
     //     truncation is applied only in its own override, not here.
-    return Math.round((-spoofedOffset - realOffset) * 60000);
+    return MathRound((-spoofedOffset - realOffset) * 60000);
   } catch {
     // Fall back to a simple adjustment using the fallback offset on any error.
-    const adjustment = Math.round((-fallbackOffset - realOffset) * 60000);
+    const adjustment = MathRound((-fallbackOffset - realOffset) * 60000);
     logger.warn("computeEpochAdjustment: fallback", fallbackOffset, adjustment);
     return adjustment;
   }

@@ -458,28 +458,31 @@ describe("location-precision cadence through the page-bound builders", () => {
     const scripting = installScriptingMock();
     try {
       const gate = deferred<void>();
-      scripting.unregister.mockImplementationOnce(() => {
-        scripting.log.push("unregister");
-        return gate.promise;
+      const read = scripting.get.getMockImplementation() as () => Promise<unknown>;
+      scripting.get.mockImplementationOnce(async () => {
+        scripting.log.push("get");
+        await gate.promise;
+        return read();
       });
       const { updateBootstrapRegistration } = await import("@/background/bootstrap-register");
-      const a = makeSettings({ locationPrecision: { mode: "approximate", radiusMeters: 2000 } });
+      const a = makeSettings({
+        locationPrecision: { mode: "approximate", radiusMeters: 2000 },
+        timezone: { identifier: "Europe/Paris", offset: -60, dstOffset: 60 },
+      });
       const b = makeSettings({
         location: { latitude: 48.8566, longitude: 2.3522, accuracy: 30 },
         locationPrecision: { mode: "approximate", radiusMeters: 2000 },
       });
-
       const pa = updateBootstrapRegistration(a);
       const pb = updateBootstrapRegistration(b);
       await flush();
-      expect(scripting.log, "the second call waits for the first").toEqual(["unregister"]);
-
+      expect(scripting.log, "the second call waits for the first").toEqual(["get"]);
       gate.resolve();
       await Promise.all([pa, pb]);
-
-      // The first call was overtaken, so it only unregisters (review F19).
-      expect(scripting.log).toEqual(["unregister", "unregister", "register"]);
+      // The first call was overtaken, so it never registers (review F19).
+      expect(scripting.log).toEqual(["get", "register"]);
       expect(scripting.register).toHaveBeenCalledTimes(1);
+      expect(lastRegisteredValues(scripting.register).zone).toBe(b.timezone!.identifier);
     } finally {
       scripting.restore();
     }

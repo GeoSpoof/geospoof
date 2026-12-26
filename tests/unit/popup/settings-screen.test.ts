@@ -170,9 +170,22 @@ describe("the Advanced group on Firefox", () => {
     browser.runtime.sendMessage = original;
   });
 
+  // The setup's mock has no `i18n`; this one answers with the key.
+  const getMessage = vi.fn((key: string) => key);
+  const originalI18n = browser.i18n;
+
+  beforeEach(() => {
+    getMessage.mockClear();
+    Object.assign(browser, { i18n: { getMessage } });
+  });
+
+  afterEach(() => {
+    Object.assign(browser, { i18n: originalI18n });
+  });
+
   /** Reflect the setting with the background reporting this many group patterns. */
   async function reflect(enabled: boolean, groupPatterns: number): Promise<void> {
-    browser.runtime.sendMessage = vi.fn().mockResolvedValue({ groupPatterns });
+    browser.runtime.sendMessage = vi.fn().mockResolvedValue({ groupPatterns, limit: 500_000 });
     await reflectEarlyProtectionState(enabled);
   }
 
@@ -185,14 +198,21 @@ describe("the Advanced group on Firefox", () => {
     expect((byId("earlyTzToggle") as HTMLInputElement).checked).toBe(false);
   });
 
-  test("says nothing about memory for ordinary site lists", async () => {
+  test("says nothing about memory for small site lists", async () => {
     await reflect(true, 30_000);
-    expect(byId("earlyTzMemoryNote").hidden).toBe(true);
+    expect(byId("earlyTzGroupsNote").hidden).toBe(true);
   });
 
-  test("shows the memory note for large site lists", async () => {
+  test("says what large site lists cost in memory", async () => {
     await reflect(true, 100_000);
-    expect(byId("earlyTzMemoryNote").hidden).toBe(false);
+    expect(byId("earlyTzGroupsNote").hidden).toBe(false);
+    expect(byId("earlyTzGroupsNote").textContent).toBe("earlyTz_memoryNote");
+  });
+
+  test("says which pages go without when the site lists are over the cap", async () => {
+    await reflect(true, 500_001);
+    expect(byId("earlyTzGroupsNote").hidden).toBe(false);
+    expect(byId("earlyTzGroupsNote").textContent).toBe("earlyTz_groupsTooLarge");
   });
 
   test("sends the off switch to the background", () => {

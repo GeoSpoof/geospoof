@@ -63,6 +63,11 @@ function version(timezone: Timezone, overrides: Partial<Settings> = {}): Setting
     locationPrecision: { mode: "exact" },
     accuracySeed: 777,
     precisionSeed: 123456789,
+    // A typed denylist entry per version, so each version's seeds have their
+    // own shape and a write removes the old ones (the swap-in-place path,
+    // where only the files change, is the last describe).
+    scopeMode: "denylist",
+    denylist: [`v-${timezone.identifier.replace(/[^A-Za-z]/g, "").toLowerCase()}.test`],
     ...overrides,
   };
 }
@@ -89,10 +94,8 @@ let scripting: ScriptingMock | null;
 let warn: MockInstance<typeof console.warn>;
 
 // One-shot holds, consumed by the next call.
-let unregisterHold: Promise<void> | null;
-/** Unregister calls to let through before `unregisterHold` applies. */
-let unregisterHoldAfter: number;
 let registerHold: Promise<void> | null;
+let getHold: Promise<void> | null;
 let setHold: Promise<void> | null;
 /** How many of the next calls reject. */
 let unregisterFailures: number;
@@ -121,17 +124,16 @@ function bootstrapWarns(): string[] {
     .filter((m): m is string => typeof m === "string" && m.startsWith("[bootstrap]"));
 }
 
-/** Hold the unregister call that comes after `after` more. */
-function holdUnregister(after = 0): Deferred<void> {
-  const d = deferred<void>();
-  unregisterHold = d.promise;
-  unregisterHoldAfter = after;
-  return d;
-}
-
 function holdNextRegister(): Deferred<void> {
   const d = deferred<void>();
   registerHold = d.promise;
+  return d;
+}
+
+/** Hold the next getRegisteredContentScripts call (the first step of a registration). */
+function holdNextGet(): Deferred<void> {
+  const d = deferred<void>();
+  getHold = d.promise;
   return d;
 }
 
@@ -151,22 +153,28 @@ function installScripting(): void {
     if (h) await h;
     live = [...live, ...(scripts as Registration[])];
   });
-  scripting.unregister.mockImplementation(async () => {
+  scripting.update.mockImplementation((scripts: Array<Record<string, unknown>>) => {
+    log.push("update");
+    live = live.map((r) => {
+      const next = scripts.find((x) => x.id === r.id);
+      return next ? { ...r, ...next } : r;
+    });
+    return Promise.resolve();
+  });
+  scripting.get.mockImplementation(async () => {
+    const h = getHold;
+    getHold = null;
+    if (h) await h;
+    return live.map((r) => ({ ...r }));
+  });
+  scripting.unregister.mockImplementation((filter?: { ids?: string[] }) => {
     log.push("unregister");
-    if (unregisterHold) {
-      if (unregisterHoldAfter > 0) {
-        unregisterHoldAfter--;
-      } else {
-        const h = unregisterHold;
-        unregisterHold = null;
-        await h;
-      }
-    }
     if (unregisterFailures > 0) {
       unregisterFailures--;
-      throw new Error("scripting.unregister failed");
+      return Promise.reject(new Error("scripting.unregister failed"));
     }
-    live = [];
+    live = filter?.ids ? live.filter((r) => !filter.ids!.includes(r.id)) : [];
+    return Promise.resolve();
   });
 }
 
@@ -237,9 +245,8 @@ beforeEach(() => {
   liveAtSet = [];
   stored = undefined;
   scripting = null;
-  unregisterHold = null;
-  unregisterHoldAfter = 0;
   registerHold = null;
+  getHold = null;
   setHold = null;
   unregisterFailures = 0;
   setFailures = 0;
@@ -271,7 +278,7 @@ describe("the bootstrap write window (F23)", () => {
     await flush();
     expect(liveZones()).toEqual([Z.N1]);
     // The window's removal, the write, then the registration for N + 1.
-    expect(log).toEqual(["unregister", "set", "unregister", "register"]);
+    expect(log).toEqual(["unregister", "set", "register"]);
   });
 
   test("2. register(N) in flight: set waits; N's batch is removed, then the removal, then set", async () => {
@@ -284,15 +291,14 @@ describe("the bootstrap write window (F23)", () => {
 
     const save = s.saveSettings(N1());
     await flush();
-    expect(log, "set isn't called while register is held").toEqual(["unregister", "register"]);
+    expect(log, "set isn't called while register is held").toEqual(["register"]);
 
     registering.resolve();
     await Promise.all([first, save]);
-    expect(log.slice(0, 5)).toEqual([
-      "unregister",
+    expect(log.slice(0, 3)).toEqual([
       "register",
       "unregister", // the post-register check removes N's batch
-      "unregister", // the window's removal job
+      // the window's removal job finds nothing left to remove
       "set",
     ]);
     expect(liveAtSet).toEqual([[]]);
@@ -304,11 +310,11 @@ describe("the bootstrap write window (F23)", () => {
     installStorage(N());
     installScripting();
     const { s, reg } = await importModules();
-    const removing = holdUnregister();
+    const reading = holdNextGet();
     const first = reg.updateBootstrapRegistration(N());
-    await until(() => log.includes("unregister"), "N's unregister");
+    await until(() => scripting!.get.mock.calls.length === 1, "N's read of the registered seeds");
     const save = s.saveSettings(N1());
-    removing.resolve();
+    reading.resolve();
     await Promise.all([first, save]);
     await flush();
     expect(registeredZones()).toEqual([[Z.N1]]);
@@ -319,12 +325,12 @@ describe("the bootstrap write window (F23)", () => {
     installStorage(N());
     installScripting();
     const { s, reg } = await importModules();
-    const removing = holdUnregister();
+    const reading = holdNextGet();
     const older = reg.updateBootstrapRegistration(OLDER());
-    await until(() => log.includes("unregister"), "N − 1's unregister");
+    await until(() => scripting!.get.mock.calls.length === 1, "N − 1's read");
     const queued = reg.updateBootstrapRegistration(N());
     const save = s.saveSettings(N1());
-    removing.resolve();
+    reading.resolve();
     await Promise.all([older, queued, save]);
     await flush();
     expect(registeredZones()).toEqual([[Z.N1]]);
@@ -336,7 +342,7 @@ describe("the bootstrap write window (F23)", () => {
     unregisterFailures = 1;
     await s.saveSettings(N1());
     expect(bootstrapWarns()).toEqual([
-      "[bootstrap] couldn't remove the early scripts before a write (continuing):",
+      "[bootstrap] couldn't remove the seeds before a write (continuing):",
     ]);
     expect(setCount()).toBe(1);
     await flush();
@@ -375,7 +381,7 @@ describe("the bootstrap write window (F23)", () => {
     const hang = holdNextRegister();
     void reg.updateBootstrapRegistration(N());
     await tick();
-    expect(log).toEqual(["unregister", "register"]);
+    expect(log).toEqual(["register"]);
 
     const first = s.saveSettings(N1());
     await tick(999);
@@ -432,8 +438,9 @@ describe("the bootstrap write window (F23)", () => {
     const { s } = await startWithNLive();
     setDelayMs = 5;
     await Promise.all([
-      s.updateSettings({ timezone: DUBLIN_TZ }),
-      s.updateSettings({ timezone: MEXICO_CITY_TZ }),
+      // A new denylist entry each, so the seeds change shape (see version()).
+      s.updateSettings({ timezone: DUBLIN_TZ, denylist: ["v-europedublin.test"] }),
+      s.updateSettings({ timezone: MEXICO_CITY_TZ, denylist: ["v-americamexicocity.test"] }),
     ]);
     await flush();
     expect(liveAtSet).toEqual([[], []]);
@@ -448,16 +455,15 @@ describe("the bootstrap write window (F23)", () => {
     const first = reg.updateBootstrapRegistration(N());
     await until(() => log.includes("register"), "register(N)");
 
-    // Let the post-register check through; hold N′'s leading unregister.
-    const removing = holdUnregister(1);
     const second = reg.updateBootstrapRegistration(version(DUBLIN_TZ, { revision: R + 1 }));
+    const registeringNext = holdNextRegister(); // N′'s
     registering.resolve();
-    await until(() => log.filter((e) => e === "unregister").length === 3, "N′'s unregister");
+    await until(() => log.filter((e) => e === "register").length === 2, "register(N′)");
 
-    // The post-register check's unregister, then N′'s leading one.
-    expect(log.slice(log.indexOf("register") + 1)).toEqual(["unregister", "unregister"]);
+    // The post-register check removed N's batch before N′ registers.
+    expect(log).toEqual(["register", "unregister", "register"]);
     expect(liveZones(), "nothing live before N′ registers").toEqual([]);
-    removing.resolve();
+    registeringNext.resolve();
     await Promise.all([first, second]);
     expect(liveZones()).toEqual([Z.N1]);
   });
@@ -552,9 +558,10 @@ describe("the bootstrap write window (F23)", () => {
     registering.resolve();
     await Promise.all([first, save]);
 
-    expect(bootstrapWarns()).toEqual(["[bootstrap] registration failed (continuing without it):"]);
-    expect(log.slice(0, 5)).toEqual([
-      "unregister",
+    expect(bootstrapWarns()).toEqual([
+      "[bootstrap] seed registration failed (continuing without it):",
+    ]);
+    expect(log.slice(0, 4)).toEqual([
       "register",
       "unregister", // the post-register check (rejects)
       "unregister", // the window's removal job
@@ -579,5 +586,59 @@ describe("the bootstrap write window (F23)", () => {
 
     installScripting(); // back again
     await expectNextSaveLive(s, N2(), Z.N2);
+  });
+});
+
+// ─────────────────────────────── swap in place ───────────────────────────────
+
+// Issue #295 verification, P5: when a write changes only what the seeds carry
+// (the zone here), the seeds stay registered through it and their files are
+// swapped after it, so a page or opaque frame loading in between gets the
+// previous values instead of none (the real zone).
+describe("a write that changes only the seed files", () => {
+  /** N's shape (its denylist entry) with another zone. */
+  const zoneOnly = (timezone: Timezone): Settings => version(timezone, { denylist: N().denylist });
+
+  test("keeps N's seeds live at set, then swaps the files without removing them", async () => {
+    const { s } = await startWithNLive();
+    await s.saveSettings(zoneOnly(DUBLIN_TZ));
+    await flush();
+    expect(liveAtSet).toEqual([[Z.N]]);
+    expect(log).toEqual(["set", "update"]);
+    expect(liveZones()).toEqual([Z.N1]);
+  });
+
+  test("a failed write leaves N's seeds as they are", async () => {
+    const { s } = await startWithNLive();
+    setFailures = 1;
+    await expect(s.saveSettings(zoneOnly(DUBLIN_TZ))).rejects.toThrow("disk I/O error");
+    await flush();
+    expect(liveZones()).toEqual([Z.N]);
+    expect(log).toEqual(["set"]);
+  });
+
+  test("a write that changes nothing the seeds carry leaves them alone", async () => {
+    const { s } = await startWithNLive();
+    await s.updateSettings({ theme: "dark" });
+    await flush();
+    expect(log).toEqual(["set"]);
+    expect(liveZones()).toEqual([Z.N]);
+  });
+
+  test("without updateContentScripts, the seeds are removed before the write as before", async () => {
+    const { s } = await startWithNLive();
+    delete (browser.scripting as unknown as Record<string, unknown>).updateContentScripts;
+    await s.saveSettings(zoneOnly(DUBLIN_TZ));
+    await flush();
+    expect(liveAtSet).toEqual([[]]);
+    expect(liveZones()).toEqual([Z.N1]);
+  });
+
+  test("turning protection off removes the seeds before the write", async () => {
+    const { s } = await startWithNLive();
+    await s.saveSettings(version(TOKYO_TZ, { enabled: false, denylist: N().denylist }));
+    await flush();
+    expect(liveAtSet).toEqual([[]]);
+    expect(liveZones()).toEqual([]);
   });
 });

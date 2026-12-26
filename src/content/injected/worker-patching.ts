@@ -74,6 +74,34 @@
  */
 
 import {
+  JSONStringify,
+  NativeAtob,
+  NativeBlob,
+  NativeCustomEvent,
+  NativeDecodeURIComponent,
+  NativeMap,
+  NativeString,
+  NativeURL,
+  NativeWeakRef,
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectGetPrototypeOf,
+  eventTargetDispatchEvent,
+  mapDelete,
+  mapGet,
+  mapSet,
+  nativeBind,
+  nativeCall,
+  nativeCreateObjectURL,
+  stringIncludes,
+  stringIndexOf,
+  stringReplace,
+  stringStartsWith,
+  stringSubstring,
+  urlHref,
+  weakRefDeref,
+} from "@/shared/intrinsics";
+import {
   timezoneData,
   localeData,
   spoofingEnabled,
@@ -122,8 +150,8 @@ const logger = createLogger("INJ");
  */
 function announceWorkerFetch(url: string): void {
   try {
-    const event = new CustomEvent(ANNOUNCE_EVENT_NAME, { detail: { url } });
-    window.dispatchEvent(event);
+    const event = new NativeCustomEvent(ANNOUNCE_EVENT_NAME, { detail: { url } });
+    eventTargetDispatchEvent(window, event);
   } catch (err) {
     logger.debug("[worker-patching] announceWorkerFetch failed:", err);
   }
@@ -136,10 +164,10 @@ function announceWorkerFetch(url: string): void {
  * webRequest filter).
  */
 function resolveAnnounceableUrl(scriptURL: string | URL, baseUrl: string): string | null {
-  const raw = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
-  if (raw.startsWith("blob:") || raw.startsWith("data:")) return null;
+  const raw = scriptURL instanceof NativeURL ? urlHref(scriptURL) : NativeString(scriptURL);
+  if (stringStartsWith(raw, "blob:") || stringStartsWith(raw, "data:")) return null;
   try {
-    return new URL(raw, baseUrl).href;
+    return urlHref(new NativeURL(raw, baseUrl));
   } catch {
     return null;
   }
@@ -207,7 +235,7 @@ interface BlobTrackingEntry {
   ref: WeakRef<Blob>;
 }
 
-const trackedBlobs = new Map<string, BlobTrackingEntry>();
+const trackedBlobs = new NativeMap<string, BlobTrackingEntry>();
 
 /**
  * Install overrides on `URL.createObjectURL` / `URL.revokeObjectURL`
@@ -225,8 +253,10 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
   // page that hands one realm's Blob to another realm's URL.
   const RealmBlob = realm.Blob;
 
-  const OriginalCreateObjectURL = RealmURL.createObjectURL.bind(RealmURL);
-  const OriginalRevokeObjectURL = RealmURL.revokeObjectURL.bind(RealmURL);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+  const OriginalCreateObjectURL = nativeBind(RealmURL.createObjectURL, RealmURL);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
+  const OriginalRevokeObjectURL = nativeBind(RealmURL.revokeObjectURL, RealmURL);
 
   const spoofedCreateObjectURL = function createObjectURL(obj: Blob | MediaSource): string {
     const url = OriginalCreateObjectURL(obj);
@@ -236,9 +266,9 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
       // pages that churn through streams.
       if (
         (typeof RealmBlob === "function" && obj instanceof RealmBlob) ||
-        (typeof Blob !== "undefined" && obj instanceof Blob)
+        (typeof Blob !== "undefined" && obj instanceof NativeBlob)
       ) {
-        trackedBlobs.set(url, { ref: new WeakRef(obj as Blob) });
+        mapSet(trackedBlobs, url, { ref: new NativeWeakRef(obj as Blob) });
       }
     } catch {
       /* instanceof can throw in pathological cross-realm cases */
@@ -247,7 +277,7 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
   };
 
   const spoofedRevokeObjectURL = function revokeObjectURL(url: string): void {
-    trackedBlobs.delete(url);
+    mapDelete(trackedBlobs, url);
     return OriginalRevokeObjectURL(url);
   };
 
@@ -266,13 +296,13 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
   disguiseAsNative(finalRevokeObjectURL, "revokeObjectURL", 1);
 
   try {
-    Object.defineProperty(RealmURL, "createObjectURL", {
+    ObjectDefineProperty(RealmURL, "createObjectURL", {
       value: finalCreateObjectURL,
       writable: true,
       configurable: true,
       enumerable: true,
     });
-    Object.defineProperty(RealmURL, "revokeObjectURL", {
+    ObjectDefineProperty(RealmURL, "revokeObjectURL", {
       value: finalRevokeObjectURL,
       writable: true,
       configurable: true,
@@ -289,11 +319,11 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
  * through our override, revoked, or the blob was GC'd).
  */
 function lookupTrackedBlob(url: string): Blob | null {
-  const entry = trackedBlobs.get(url);
+  const entry = mapGet(trackedBlobs, url);
   if (!entry) return null;
-  const blob = entry.ref.deref();
+  const blob = weakRefDeref(entry.ref);
   if (!blob) {
-    trackedBlobs.delete(url);
+    mapDelete(trackedBlobs, url);
     return null;
   }
   return blob;
@@ -306,11 +336,11 @@ function lookupTrackedBlob(url: string): Blob | null {
  * composes from without any decoding here.
  */
 function resolveRelaySource(urlStr: string): RelaySource | null {
-  if (urlStr.startsWith("blob:")) {
+  if (stringStartsWith(urlStr, "blob:")) {
     const blob = lookupTrackedBlob(urlStr);
     return blob ? { kind: "blob", blob } : null;
   }
-  if (urlStr.startsWith("data:")) return { kind: "data", url: urlStr };
+  if (stringStartsWith(urlStr, "data:")) return { kind: "data", url: urlStr };
   return null;
 }
 
@@ -374,15 +404,15 @@ ${COMPOSE_DATA_SOURCE}
 // property for the global.
 var __installWorkerGlobal = function(name, value) {
   var target = self;
-  var descriptor = Object.getOwnPropertyDescriptor(target, name);
+  var descriptor = __i_objectGetOwnPropertyDescriptor(target, name);
   while (!descriptor) {
-    target = Object.getPrototypeOf(target);
+    target = __i_objectGetPrototypeOf(target);
     if (!target) break;
-    descriptor = Object.getOwnPropertyDescriptor(target, name);
+    descriptor = __i_objectGetOwnPropertyDescriptor(target, name);
   }
   if (!target) {
     try {
-      Object.defineProperty(self, name, {
+      __define(self, name, {
         value: value, writable: true, configurable: true, enumerable: false
       });
     } catch(e) {
@@ -391,7 +421,7 @@ var __installWorkerGlobal = function(name, value) {
     return;
   }
   try {
-    Object.defineProperty(target, name, {
+    __define(target, name, {
       value: value,
       writable: descriptor.writable !== false,
       configurable: descriptor.configurable !== false,
@@ -399,7 +429,7 @@ var __installWorkerGlobal = function(name, value) {
     });
   } catch(e) {
     try {
-      Object.defineProperty(self, name, {
+      __define(self, name, {
         value: value, writable: true, configurable: true, enumerable: false
       });
     } catch(e2) {
@@ -417,12 +447,12 @@ var __installWorkerGlobal = function(name, value) {
     var resolved = [];
     for (var i = 0; i < arguments.length; i++) {
       try {
-        resolved.push(new URL(arguments[i], scriptBase).href);
+        __i_push(resolved, new __i_globalURL(arguments[i], scriptBase).href);
       } catch(e) {
-        resolved.push(arguments[i]);
+        __i_push(resolved, arguments[i]);
       }
     }
-    return origImportScripts.apply(self, resolved);
+    return __i_apply(origImportScripts, self, resolved);
   };
   if (typeof __register === "function") __register(spoofedImportScripts, "importScripts");
   __installWorkerGlobal("importScripts", spoofedImportScripts);
@@ -437,7 +467,7 @@ var __installWorkerGlobal = function(name, value) {
 // do 'new Worker(URL.createObjectURL(childBlob))' inside a worker
 // would leak the real timezone in the grandchild, because we'd have
 // no bytes to read without hitting a CSP-gated fetch path.
-var __nestedTrackedBlobs = new Map();
+var __nestedTrackedBlobs = new __i_globalMap();
 (function() {
   if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
   var OrigCreate = URL.createObjectURL.bind(URL);
@@ -447,18 +477,15 @@ var __nestedTrackedBlobs = new Map();
     var url = OrigCreate(obj);
     try {
       if (typeof Blob !== "undefined" && obj instanceof Blob) {
-        __nestedTrackedBlobs.set(
-          url,
-          WeakRefCtor
+        __i_mapSet(__nestedTrackedBlobs, url, WeakRefCtor
             ? new WeakRefCtor(obj)
-            : { deref: (function(b){ return function(){ return b; }; })(obj) }
-        );
+            : { deref: (function(b){ return function(){ return b; }; })(obj) });
       }
     } catch(e) { /* cross-realm instanceof edge cases */ }
     return url;
   };
   var spoofedRevoke = function revokeObjectURL(url) {
-    __nestedTrackedBlobs.delete(url);
+    __i_mapDelete(__nestedTrackedBlobs, url);
     return OrigRevoke(url);
   };
   if (typeof __register === "function") {
@@ -466,20 +493,20 @@ var __nestedTrackedBlobs = new Map();
     __register(spoofedRevoke, "revokeObjectURL");
   }
   try {
-    Object.defineProperty(URL, "createObjectURL", {
+    __define(URL, "createObjectURL", {
       value: spoofedCreate, writable: true, configurable: true, enumerable: true
     });
-    Object.defineProperty(URL, "revokeObjectURL", {
+    __define(URL, "revokeObjectURL", {
       value: spoofedRevoke, writable: true, configurable: true, enumerable: true
     });
   } catch(e) { /* non-configurable host URL prototype — best-effort */ }
 })();
 
 function lookupNestedBlob(url) {
-  var ref = __nestedTrackedBlobs.get(url);
+  var ref = __i_mapGet(__nestedTrackedBlobs, url);
   if (!ref) return null;
-  var blob = ref.deref();
-  if (!blob) { __nestedTrackedBlobs.delete(url); return null; }
+  var blob = __deref(ref);
+  if (!blob) { __i_mapDelete(__nestedTrackedBlobs, url); return null; }
   return blob;
 }
 
@@ -504,13 +531,10 @@ function lookupNestedBlob(url) {
   function buildNestedPayload(originalUrl) {
     // Use callback form so $$, $&, etc. in the large code blobs
     // aren't interpreted as backreference sequences.
-    var originalUrlJson = JSON.stringify(originalUrl);
-    var coreJson = JSON.stringify(nestedCore);
-    var wrapperJson = JSON.stringify(nestedWrapperTemplate);
-    var wrapper = nestedWrapperTemplate
-      .replace("__ORIGINAL_SCRIPT_URL__", function() { return originalUrlJson; })
-      .replace("__SPOOF_CORE__", function() { return coreJson; })
-      .replace("__NESTED_WRAPPER_TEMPLATE__", function() { return wrapperJson; });
+    var originalUrlJson = __i_jsonStringify(originalUrl);
+    var coreJson = __i_jsonStringify(nestedCore);
+    var wrapperJson = __i_jsonStringify(nestedWrapperTemplate);
+    var wrapper = __i_stringReplace(__i_stringReplace(__i_stringReplace(nestedWrapperTemplate, "__ORIGINAL_SCRIPT_URL__", function() { return originalUrlJson; }), "__SPOOF_CORE__", function() { return coreJson; }), "__NESTED_WRAPPER_TEMPLATE__", function() { return wrapperJson; });
     return "(function(){" + nestedCore + wrapper + "})();";
   }
 
@@ -525,8 +549,8 @@ function lookupNestedBlob(url) {
       return construct(url);
     }
     try {
-      var urlStr = url instanceof URL ? url.href : String(url);
-      if (urlStr.indexOf("blob:") === 0) {
+      var urlStr = url instanceof URL ? url.href : __i_globalString(url);
+      if (__i_stringIndexOf(urlStr, "blob:") === 0) {
         // Compose a new Blob from [payload, originalBlob] using the
         // worker-realm URL.createObjectURL tracker installed above.
         // No fetch, no XHR, no importScripts — strictly in-memory
@@ -534,10 +558,10 @@ function lookupNestedBlob(url) {
         var origBlob = lookupNestedBlob(urlStr);
         if (!origBlob) return construct(url);
         var payload = buildNestedPayload(urlStr);
-        var blob = new Blob([payload + "\\n", origBlob], { type: "application/javascript" });
-        return construct(URL.createObjectURL(blob));
+        var blob = new __i_globalBlob([payload + "\\n", origBlob], { type: "application/javascript" });
+        return construct(__i_createObjectURL(blob));
       }
-      if (urlStr.indexOf("data:") === 0) {
+      if (__i_stringIndexOf(urlStr, "data:") === 0) {
         if (__gsSelfIsData) {
           // Inside a held data: worker the page's CSP may allow data: workers
           // and not blob: ones, so the nested worker stays on data:. Its base
@@ -546,15 +570,15 @@ function lookupNestedBlob(url) {
           var composed = __gsComposeData(urlStr, buildNestedPayload(__gsScriptBase));
           return construct(composed !== null ? composed : url);
         }
-        var commaIdx = urlStr.indexOf(",");
-        var meta = urlStr.substring(5, commaIdx);
-        var encoded = urlStr.substring(commaIdx + 1);
-        var decoded = meta.indexOf(";base64") !== -1
-          ? atob(encoded)
-          : decodeURIComponent(encoded);
+        var commaIdx = __i_stringIndexOf(urlStr, ",");
+        var meta = __i_stringSubstring(urlStr, 5, commaIdx);
+        var encoded = __i_stringSubstring(urlStr, commaIdx + 1);
+        var decoded = __i_stringIndexOf(meta, ";base64") !== -1
+          ? __i_globalAtob(encoded)
+          : __i_globalDecodeURIComponent(encoded);
         var payload2 = buildNestedPayload(self.location.href);
-        var newBlob = new Blob([payload2 + "\\n" + decoded], { type: "application/javascript" });
-        return construct(URL.createObjectURL(newBlob));
+        var newBlob = new __i_globalBlob([payload2 + "\\n" + decoded], { type: "application/javascript" });
+        return construct(__i_createObjectURL(newBlob));
       }
       // URL-based nested worker: pass through unpatched. We can't
       // announce from worker context to the background.
@@ -566,7 +590,7 @@ function lookupNestedBlob(url) {
   spoofedNestedWorker.prototype = OrigW.prototype;
   // As natively, Worker.prototype.constructor is Worker.
   try {
-    Object.defineProperty(OrigW.prototype, "constructor", { value: spoofedNestedWorker });
+    __define(OrigW.prototype, "constructor", { value: spoofedNestedWorker });
   } catch(e) { /* frozen prototype: leave the native constructor in place */ }
   if (typeof __register === "function") __register(spoofedNestedWorker, "Worker");
   __installWorkerGlobal("Worker", spoofedNestedWorker);
@@ -607,12 +631,18 @@ function generateInlineWorkerPayload(originalScriptUrl: string): string {
     nativeFractionalOffset,
     engineTimezoneMode
   );
-  const originalUrlJson = JSON.stringify(originalScriptUrl);
-  const coreJson = JSON.stringify(core);
-  const wrapperJson = JSON.stringify(WORKER_WRAPPER);
-  const wrapper = WORKER_WRAPPER.replace("__ORIGINAL_SCRIPT_URL__", () => originalUrlJson)
-    .replace("__SPOOF_CORE__", () => coreJson)
-    .replace("__NESTED_WRAPPER_TEMPLATE__", () => wrapperJson);
+  const originalUrlJson = JSONStringify(originalScriptUrl);
+  const coreJson = JSONStringify(core);
+  const wrapperJson = JSONStringify(WORKER_WRAPPER);
+  const wrapper = stringReplace(
+    stringReplace(
+      stringReplace(WORKER_WRAPPER, "__ORIGINAL_SCRIPT_URL__", () => originalUrlJson),
+      "__SPOOF_CORE__",
+      () => coreJson
+    ),
+    "__NESTED_WRAPPER_TEMPLATE__",
+    () => wrapperJson
+  );
 
   return `(function(){\n"use strict";\n${core}\n${wrapper}\n})();`;
 }
@@ -624,19 +654,19 @@ function generateInlineWorkerPayload(originalScriptUrl: string): string {
  * doesn't look like a valid data URL.
  */
 function decodeDataUrl(url: string): string | null {
-  const commaIndex = url.indexOf(",");
+  const commaIndex = stringIndexOf(url, ",");
   if (commaIndex === -1) return null;
-  const meta = url.substring(5, commaIndex);
-  const encoded = url.substring(commaIndex + 1);
-  if (meta.includes(";base64")) {
+  const meta = stringSubstring(url, 5, commaIndex);
+  const encoded = stringSubstring(url, commaIndex + 1);
+  if (stringIncludes(meta, ";base64")) {
     try {
-      return atob(encoded);
+      return NativeAtob(encoded);
     } catch {
       return null;
     }
   }
   try {
-    return decodeURIComponent(encoded);
+    return NativeDecodeURIComponent(encoded);
   } catch {
     return null;
   }
@@ -648,8 +678,8 @@ function decodeDataUrl(url: string): string | null {
  */
 function createPatchedBlobUrl(source: string, payload: string): string {
   const combined = payload + "\n" + source;
-  const blob = new Blob([combined], { type: "application/javascript" });
-  return URL.createObjectURL(blob);
+  const blob = new NativeBlob([combined], { type: "application/javascript" });
+  return nativeCreateObjectURL(blob);
 }
 
 /**
@@ -665,10 +695,10 @@ function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): s
   const originalBlob = lookupTrackedBlob(originalBlobUrl);
   if (!originalBlob) return null;
   try {
-    const patchedBlob = new Blob([payload + "\n", originalBlob], {
+    const patchedBlob = new NativeBlob([payload + "\n", originalBlob], {
       type: "application/javascript",
     });
-    return URL.createObjectURL(patchedBlob);
+    return nativeCreateObjectURL(patchedBlob);
   } catch (err) {
     logger.debug("[worker-patching] Blob composition failed:", err);
     return null;
@@ -725,9 +755,9 @@ function installServiceWorkerAnnouncer(): void {
     // how the geolocation methods are installed on `Geolocation.prototype`.
     // Resolve the prototype via `getPrototypeOf` rather than the global
     // `ServiceWorkerContainer` so we don't depend on that name being exposed.
-    const proto = Object.getPrototypeOf(container) as object | null;
+    const proto = ObjectGetPrototypeOf(container) as object | null;
     if (!proto) return;
-    const originalDescriptor = Object.getOwnPropertyDescriptor(proto, "register");
+    const originalDescriptor = ObjectGetOwnPropertyDescriptor(proto, "register");
     if (!originalDescriptor || typeof originalDescriptor.value !== "function") return;
     const originalRegister = originalDescriptor.value as ServiceWorkerContainer["register"];
 
@@ -743,7 +773,7 @@ function installServiceWorkerAnnouncer(): void {
         logger.debug("[worker-patching] SW announce failed:", err);
       }
 
-      return originalRegister.call(this, scriptURL, options);
+      return nativeCall(originalRegister, this, scriptURL, options);
     };
 
     // Method-shorthand wrap (see installBlobUrlTracking) so the installed
@@ -753,7 +783,7 @@ function installServiceWorkerAnnouncer(): void {
     const finalRegister = stripConstruct(wrappedRegister);
     registerOverride(finalRegister, "register");
     disguiseAsNative(finalRegister, "register", 1);
-    Object.defineProperty(proto, "register", {
+    ObjectDefineProperty(proto, "register", {
       value: finalRegister,
       writable: originalDescriptor.writable ?? true,
       configurable: originalDescriptor.configurable ?? true,
@@ -815,8 +845,8 @@ function installWorkerConstructor(
   registerOverride(wrapper, name);
   disguiseAsNative(wrapper, name, 1);
   mirrorConstructorShape(wrapper, native);
-  const desc = Object.getOwnPropertyDescriptor(target, name);
-  Object.defineProperty(target, name, {
+  const desc = ObjectGetOwnPropertyDescriptor(target, name);
+  ObjectDefineProperty(target, name, {
     value: wrapper,
     writable: desc?.writable ?? true,
     configurable: desc?.configurable ?? true,
@@ -849,8 +879,8 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
           [url, options],
           newTarget
         );
-      const urlStr = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
-      const isInline = urlStr.startsWith("blob:") || urlStr.startsWith("data:");
+      const urlStr = scriptURL instanceof NativeURL ? urlHref(scriptURL) : NativeString(scriptURL);
+      const isInline = stringStartsWith(urlStr, "blob:") || stringStartsWith(urlStr, "data:");
 
       // URL-based workers (http/https/relative): announce so Firefox's
       // webRequest filter patches the response, then pass through. Do
@@ -894,7 +924,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       if (!payload) return construct(scriptURL);
 
       try {
-        if (urlStr.startsWith("blob:")) {
+        if (stringStartsWith(urlStr, "blob:")) {
           const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
           if (blobUrl) return construct(blobUrl);
           // Couldn't read the source (revoked, cross-origin, etc.) —
@@ -954,8 +984,8 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         );
       const opts: WorkerOptions | undefined =
         typeof options === "string" ? { name: options } : options;
-      const urlStr = scriptURL instanceof URL ? scriptURL.href : String(scriptURL);
-      const isInline = urlStr.startsWith("blob:") || urlStr.startsWith("data:");
+      const urlStr = scriptURL instanceof NativeURL ? urlHref(scriptURL) : NativeString(scriptURL);
+      const isInline = stringStartsWith(urlStr, "blob:") || stringStartsWith(urlStr, "data:");
 
       // URL-based: announce + pass through. Same rationale as Worker.
       if (!isInline) {
@@ -972,7 +1002,7 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
       if (!payload) return construct(scriptURL);
 
       try {
-        if (urlStr.startsWith("blob:")) {
+        if (stringStartsWith(urlStr, "blob:")) {
           const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
           if (blobUrl) return construct(blobUrl);
           return construct(scriptURL);

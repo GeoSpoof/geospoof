@@ -262,7 +262,7 @@ describe("Site locations: all consumers agree", () => {
   describe("Firefox bootstrap agrees with the page payload", () => {
     test.each(ROWS)("$label", async (row) => {
       const [payload] = await collectPayloads(row.url);
-      const { earlyFilesFor, planBootstrapScripts } =
+      const { planSeedRegistrations, planBootstrapScripts } =
         await import("@/background/bootstrap-register");
 
       const hits = planBootstrapScripts(SETTINGS).filter((item) => scriptMatchesUrl(item, row.url));
@@ -273,9 +273,7 @@ describe("Site locations: all consumers agree", () => {
       }
       // Every in-scope row here has a seedable pattern, so it gets a script.
       expect(hits).toHaveLength(1);
-      const early = registeredValues({
-        js: earlyFilesFor(hits[0].settings)!.map((f) => `/${f}`),
-      });
+      const early = registeredValues(planSeedRegistrations([hits[0]], "1")[0]);
       expect(early.zone).toBe(payload.timezone?.identifier);
       expect(early.locale).toBe(payload.locale?.tag);
       expect(hits[0].settings.locationName?.city ?? null).toBe(row.place ?? "Tokyo");

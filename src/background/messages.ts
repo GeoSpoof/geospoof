@@ -251,7 +251,7 @@ export async function handleMessage(
         return { success: true };
 
       case "GET_EARLY_PROTECTION_COST":
-        return { groupPatterns: await earlyGroupPatternCount(await loadSettings()) };
+        return earlyGroupPatternCount(await loadSettings());
 
       case "SET_DEBUGGER_MODE":
         logger.debug("Setting debugger mode:", message.payload);
