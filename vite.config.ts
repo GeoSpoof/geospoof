@@ -28,7 +28,7 @@ const __dirname = import.meta.dirname;
  *   popup load as ES modules, but content scripts run as classic scripts)
  * - For Firefox and Chromium: writes the early-seed files under seed/
  */
-function browserTargetPlugin(target: BrowserTarget, eventName: string): Plugin {
+function browserTargetPlugin(target: BrowserTarget): Plugin {
   /** Entry point file paths that need the polyfill on Chromium builds. */
   const entryPointPatterns = [
     /src[/\\]background[/\\]index\.ts$/,
@@ -257,7 +257,7 @@ export default defineConfig(({ mode }) => {
       },
     },
 
-    plugins: [browserTargetPlugin(browserTarget, eventName)],
+    plugins: [browserTargetPlugin(browserTarget)],
 
     resolve: {
       alias: {
