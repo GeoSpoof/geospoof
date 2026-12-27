@@ -64,3 +64,31 @@ for (const kind of ["Worker", "SharedWorker", "nested Worker"] as const) {
     });
   }
 }
+
+test("a blob: URL made inside a worker starts a spoofed worker", async ({ context, server }) => {
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const zones = await page.evaluate(async () => {
+    const run = (url: string, type?: WorkerType) =>
+      new Promise<string>((resolve) => {
+        const worker = new Worker(url, type ? { type } : {});
+        worker.onmessage = (e) => resolve(e.data as string);
+        worker.onerror = () => resolve("error");
+      });
+    // The maker posts back a URL this page never saw created.
+    const make = async () => {
+      const source = `postMessage(URL.createObjectURL(new Blob(
+        ["postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)"],
+        { type: "text/javascript" })))`;
+      return run(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+    };
+    return { classic: await run(await make()), module: await run(await make(), "module") };
+  });
+  expect(zones).toEqual({
+    classic: SPOOF.timezone.identifier,
+    module: SPOOF.timezone.identifier,
+  });
+});

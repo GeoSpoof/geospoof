@@ -82,6 +82,7 @@ import {
   NativeMap,
   NativeString,
   NativeURL,
+  readBlobUrl,
   NativeWeakRef,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
@@ -330,6 +331,19 @@ function lookupTrackedBlob(url: string): Blob | null {
 }
 
 /**
+ * The Blob behind a `blob:` URL: the tracked one, or, for a URL made where
+ * this script doesn't track (inside a worker), a copy read from the URL.
+ */
+function blobFor(url: string): Blob | null {
+  const tracked = lookupTrackedBlob(url);
+  if (tracked) return tracked;
+  if (!stringStartsWith(url, "blob:")) return null;
+  const read = readBlobUrl(url);
+  // The served type is the blob's own, which a module worker's check needs.
+  return read ? new NativeBlob([read.text], { type: read.type }) : null;
+}
+
+/**
  * The page's source for a held inline worker (`worker-relay.ts`): the tracked
  * Blob for a `blob:` URL, or null when it's untracked, revoked, or collected
  * (today's pass-through); the URL itself for a `data:` URL, which the relay
@@ -337,7 +351,7 @@ function lookupTrackedBlob(url: string): Blob | null {
  */
 function resolveRelaySource(urlStr: string): RelaySource | null {
   if (stringStartsWith(urlStr, "blob:")) {
-    const blob = lookupTrackedBlob(urlStr);
+    const blob = blobFor(urlStr);
     return blob ? { kind: "blob", blob } : null;
   }
   if (stringStartsWith(urlStr, "data:")) return { kind: "data", url: urlStr };
@@ -699,7 +713,7 @@ function createPatchedBlobUrl(source: string, payload: string): string {
  * caller must fall through to an unpatched construction.
  */
 function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): string | null {
-  const originalBlob = lookupTrackedBlob(originalBlobUrl);
+  const originalBlob = blobFor(originalBlobUrl);
   if (!originalBlob) return null;
   try {
     const patchedBlob = new NativeBlob([payload + "\n", originalBlob], {
@@ -732,7 +746,7 @@ function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): s
  */
 export function installWorkerPatching(): void {
   installBlobUrlTracking();
-  if (!__SAFARI__) installWorkletPatchingOn(globalThis, lookupTrackedBlob, decodeDataUrl);
+  if (!__SAFARI__) installWorkletPatchingOn(globalThis, blobFor, decodeDataUrl);
   if (OriginalWorker) {
     installWorkerRelay(generateInlineWorkerPayload);
     installWorkerOverride();
@@ -942,9 +956,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       // pass through unpatched: a module worker can't be held in the relay.
       // Safari keeps its page-side behaviour (the pass-through) until measured.
       if (options?.type === "module") {
-        const patched = __SAFARI__
-          ? null
-          : patchedModuleWorkerUrl(urlStr, lookupTrackedBlob, decodeDataUrl);
+        const patched = __SAFARI__ ? null : patchedModuleWorkerUrl(urlStr, blobFor, decodeDataUrl);
         if (patched === null) return construct(scriptURL);
         try {
           return construct(patched);
@@ -1125,5 +1137,5 @@ export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
   installBlobUrlTracking(win);
   installWorkerOverride(realm);
   installSharedWorkerOverride(realm);
-  if (!__SAFARI__) installWorkletPatchingOn(win, lookupTrackedBlob, decodeDataUrl);
+  if (!__SAFARI__) installWorkletPatchingOn(win, blobFor, decodeDataUrl);
 }
