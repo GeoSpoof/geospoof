@@ -51,7 +51,6 @@ import {
   JSONStringify,
   NativeBlob,
   NativePromise,
-  NativeString,
   blobTypeOf,
   nativeBind,
   nativeCreateObjectURL,
@@ -329,7 +328,9 @@ export function installWorkletPatchingOn(
         if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);
         let url: string;
         try {
-          url = isObject ? NativeString(moduleURL) : moduleURL;
+          // A template literal converts as String() does, without String's
+          // own frame in the stack of an error the page's toString throws.
+          url = isObject ? `${moduleURL as unknown as string}` : moduleURL;
         } catch (err) {
           // Natively a rejection, not a throw.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
