@@ -122,7 +122,7 @@ if (names) {
   // The seed files run in this world right after both manifest scripts and
   // dispatch on this name (`shared/seed/event.ts`). This global is the
   // extension's, never the page's.
-  if (!__SAFARI__) (globalThis as Record<string, unknown>)[SEED_NAME_KEY] = names.seed;
+  (globalThis as Record<string, unknown>)[SEED_NAME_KEY] = names.seed;
 }
 
 /** Data dispatched to the injected script via CustomEvent. */

@@ -133,13 +133,13 @@ if (active) installErrorReportSanitizer();
 //    import time, before any overrides replace them.
 import "./state";
 
-// 3b. Static early seeds (Firefox, Chromium). The background registers
+// 3b. Static early seeds. The background registers
 //     document_start isolated-world content scripts, one file per value, that run
 //     right after this script and dispatch the zone, Reported Language and
 //     WebRTC flag on the document's private seed event. The listener applies them
 //     synchronously, before the page's first script (issue #295).
 import { installSeedListener } from "./seed";
-if (active && !__SAFARI__) installSeedListener();
+if (active) installSeedListener();
 
 // 4. Date constructor override — must precede other Date-related overrides
 //    so the global Date is replaced before anything else uses it.

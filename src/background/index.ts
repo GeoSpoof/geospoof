@@ -271,15 +271,12 @@ async function initialize(): Promise<void> {
   setDebugEnabled(settings.debugLogging);
   setVerbosityLevel(settings.verbosityLevel);
 
-  // Firefox and Chromium: (re-)register the document_start early seeds from
-  // the persisted settings, so the synchronous-timezone cold-start race is
-  // closed on the very next navigation, even when nothing has changed this
-  // session (registrations may not survive a browser restart, and an
-  // extension update clears them). Seeds that already match are left in
-  // place. No-op on Safari.
-  if (!__SAFARI__) {
-    await updateBootstrapRegistration(settings);
-  }
+  // (Re-)register the document_start early seeds from the persisted settings,
+  // so the synchronous-timezone cold-start race is closed on the very next
+  // navigation, even when nothing has changed this session (registrations may
+  // not survive a browser restart, and an extension update clears them). Seeds
+  // that already match are left in place.
+  await updateBootstrapRegistration(settings);
 
   // Prime the worker-request-filter cache and install the listener
   // on engines that support webRequest.filterResponseData (Firefox
@@ -588,10 +585,15 @@ browser.runtime.onStartup.addListener(() => {
 // adoptPendingSettingsFromApp() dedups by timestamp, so repeated calls no-op
 // once a change has been applied.
 if (__SAFARI__) {
-  // After adoption, so the site group check sees the app's latest lists.
+  // After adoption, so the site group check sees the app's latest lists, and
+  // the early seeds its latest settings. Seeds are registered here as well as
+  // in `initialize`, which Safari may never call (no `onStartup`).
   // `.then(spawn, spawn)`, not `.finally`: adoption can reject, and `.finally`
   // would pass that on as an unhandled rejection (it's logged where it happens).
-  const spawn = () => void onSafariBackgroundSpawn();
+  const spawn = () => {
+    void onSafariBackgroundSpawn();
+    void loadSettings().then(updateBootstrapRegistration);
+  };
   void adoptPendingSettingsFromApp().then(spawn, spawn);
 
   // NOTE: the VPN resync watchers are armed unconditionally at the top level

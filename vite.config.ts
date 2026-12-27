@@ -26,7 +26,7 @@ const __dirname = import.meta.dirname;
  * - Copies static assets (HTML, CSS, icons) to dist/
  * - For Chromium: re-bundles content scripts as IIFE (service worker and
  *   popup load as ES modules, but content scripts run as classic scripts)
- * - For Firefox and Chromium: writes the early-seed files under seed/
+ * - Writes the early-seed files under content/seed/
  */
 function browserTargetPlugin(target: BrowserTarget): Plugin {
   /** Entry point file paths that need the polyfill on Chromium builds. */
@@ -128,14 +128,11 @@ function browserTargetPlugin(target: BrowserTarget): Plugin {
 
       // Early seeds (issue #295): one static file per time zone, Reported
       // Language tag and WebRTC flag, which the background registers as
-      // isolated-world content scripts (src/shared/seed/catalog.ts). Not Safari:
-      // its registration and match_origin_as_fallback behaviour are unmeasured.
-      if (target === "firefox" || target === "chromium") {
-        for (const [file, source] of buildSeedFiles()) {
-          const out = resolve(__dirname, "dist", file);
-          mkdirSync(resolve(out, ".."), { recursive: true });
-          writeFileSync(out, source);
-        }
+      // isolated-world content scripts (src/shared/seed/catalog.ts).
+      for (const [file, source] of buildSeedFiles(target === "safari")) {
+        const out = resolve(__dirname, "dist", file);
+        mkdirSync(resolve(out, ".."), { recursive: true });
+        writeFileSync(out, source);
       }
       // Copy icons directory
       const iconsSrc = resolve(__dirname, "icons");

@@ -153,13 +153,13 @@ export function registeredValues(registration: { js: string[] }): {
 } {
   const named = (dir: string): string | undefined =>
     registration.js
-      .find((f) => f.startsWith(`seed/${dir}/`))
-      ?.slice(`seed/${dir}/`.length, -".js".length)
+      .find((f) => f.startsWith(`content/seed/${dir}/`))
+      ?.slice(`content/seed/${dir}/`.length, -".js".length)
       .replace(/~/g, "+");
   return {
     zone: named("tz"),
     locale: named("locale"),
-    webrtc: registration.js.includes("seed/webrtc.js"),
+    webrtc: registration.js.includes("content/seed/webrtc.js"),
   };
 }
 

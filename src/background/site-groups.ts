@@ -523,8 +523,7 @@ async function materializeToken(token: string): Promise<Materialized> {
 }
 
 /**
- * Store group data that changes what a referenced token matches. On Firefox
- * this opens a bootstrap write window, as a settings write does: the early
+ * Store group data that changes what a referenced token matches. This opens a bootstrap write window, as a settings write does: the early
  * scripts built from the old data are removed first (waiting at most
  * BOOTSTRAP_INVALIDATION_TIMEOUT_MS) and the scripts for the stored data are
  * registered after, so a page that loads in between gets no early value
@@ -536,16 +535,16 @@ async function materializeToken(token: string): Promise<Materialized> {
 async function writeSiteGroupDataReplacingBootstrap(
   groups: Record<string, StoredSiteGroup>
 ): Promise<void> {
-  const bootstrapWrite = __SAFARI__ ? null : openBootstrapWriteWindow();
-  if (bootstrapWrite?.removed) await bootstrapWrite.removed; // bounded, never rejects
+  const bootstrapWrite = openBootstrapWriteWindow();
+  if (bootstrapWrite.removed) await bootstrapWrite.removed; // bounded, never rejects
   try {
     await writeSiteGroupData(groups);
   } catch (error) {
     // loadSettings never rejects.
-    if (bootstrapWrite) await bootstrapWrite.failed(loadSettings);
+    await bootstrapWrite.failed(loadSettings);
     throw error;
   }
-  if (bootstrapWrite) bootstrapWrite.stored(await loadSettings());
+  bootstrapWrite.stored(await loadSettings());
 }
 
 /**

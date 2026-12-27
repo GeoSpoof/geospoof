@@ -23,6 +23,11 @@
  * (`catalog-data.ts`), so the build writes exactly the files the background
  * may name.
  *
+ * The files live under `content/` because the GeoSpoof app bundles `dist/`
+ * folder by folder (`geospoof-ios` project.pbxproj), and `content/` is one of
+ * its folders. A new top-level folder would be missing from the app, and
+ * WebKit rejects a registration that names a missing file.
+ *
  * Imports nothing outside this directory: `vite.config.ts` loads it directly
  * to write the files.
  */
@@ -40,13 +45,16 @@ import { SEED_NAME_KEY } from "./event";
  */
 export type SeedScope = "any" | "top";
 
+/** Where the files are written, relative to the package root. */
+const SEED_DIR = "content/seed";
+
 /** The scope file for `scope`. */
 export function seedScopePath(scope: SeedScope): string {
-  return scope === "any" ? "seed/scope-any.js" : "seed/scope-top.js";
+  return `${SEED_DIR}/scope-${scope}.js`;
 }
 
 /** The WebRTC Protection file. Named only when the protection is on. */
-export const SEED_WEBRTC_PATH = "seed/webrtc.js";
+export const SEED_WEBRTC_PATH = `${SEED_DIR}/webrtc.js`;
 
 let zoneSet: ReadonlySet<string> | null = null;
 
@@ -54,21 +62,22 @@ let zoneSet: ReadonlySet<string> | null = null;
 export function seedZonePath(identifier: string): string | null {
   zoneSet ??= new Set(SEED_ZONES);
   if (!zoneSet.has(identifier)) return null;
-  return `seed/tz/${identifier.replace(/\+/g, "~")}.js`;
+  return `${SEED_DIR}/tz/${identifier.replace(/\+/g, "~")}.js`;
 }
 
 /** The file for a canonical Reported Language tag, or null when the catalog has none. */
 export function seedLocalePath(tag: string): string | null {
   if (!Object.prototype.hasOwnProperty.call(SEED_LOCALES, tag)) return null;
-  return `seed/locale/${tag}.js`;
+  return `${SEED_DIR}/locale/${tag}.js`;
 }
 
 /**
- * `navigator.languages` for a catalog tag on Gecko and Blink: the tag and its
- * bare language, as `buildLanguageList` gives (a unit test keeps them equal).
+ * `navigator.languages` for a catalog tag, as `buildLanguageList` gives it (a
+ * unit test keeps them equal): the tag alone on WebKit, the tag and its bare
+ * language on Gecko and Blink.
  */
-export function seedLanguages(tag: string): string[] {
-  const primary = SEED_LOCALES[tag];
+export function seedLanguages(tag: string, webkit: boolean): string[] {
+  const primary = webkit ? undefined : SEED_LOCALES[tag];
   return primary && primary !== tag ? [tag, primary] : [tag];
 }
 
@@ -98,8 +107,8 @@ export function seedFileSource(message: string): string {
   );
 }
 
-/** Every seed file a Firefox or Chromium build writes, as `[path, source]` pairs. */
-export function buildSeedFiles(): Array<[string, string]> {
+/** Every seed file a build writes, as `[path, source]` pairs. `webkit` for Safari. */
+export function buildSeedFiles(webkit: boolean): Array<[string, string]> {
   const files: Array<[string, string]> = [
     [seedScopePath("any"), seedFileSource(seedMessage.scope("any"))],
     [seedScopePath("top"), seedFileSource(seedMessage.scope("top"))],
@@ -109,7 +118,7 @@ export function buildSeedFiles(): Array<[string, string]> {
     files.push([seedZonePath(zone)!, seedFileSource(seedMessage.zone(zone))]);
   }
   for (const tag of Object.keys(SEED_LOCALES)) {
-    files.push([seedLocalePath(tag)!, seedFileSource(seedMessage.locale(tag, seedLanguages(tag)))]);
+    files.push([seedLocalePath(tag)!, seedFileSource(seedMessage.locale(tag, seedLanguages(tag, webkit)))]);
   }
   return files;
 }

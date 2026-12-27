@@ -525,7 +525,7 @@ export function validateSettings(settings: Partial<Settings>): Settings {
  * object's `revision` is restored, so a caller that keeps it never holds a
  * revision that wasn't stored.
  *
- * Firefox and Chromium: the document_start early seeds built from the
+ * The document_start early seeds built from the
  * previous settings are removed before the write (waiting at most
  * BOOTSTRAP_INVALIDATION_TIMEOUT_MS), and the ones for the stored settings
  * are registered after it, so the next page load can apply the timezone
@@ -533,15 +533,14 @@ export function validateSettings(settings: Partial<Settings>): Settings {
  * than one for pages the new settings don't cover. When the write changes only
  * the values the seeds carry (a new zone, say), they stay registered through
  * it and their files are swapped after it (`openBootstrapWriteWindow`).
- * Compiled out on Safari.
  */
 export async function saveSettings(settings: Settings): Promise<void> {
   // No statement between opening the window and the try can throw (an await
   // that never rejects, two assignments and a call that can't throw), so the
   // window is always closed by stored() or failed(), and nothing can leave the
   // object holding an unstored revision.
-  const bootstrapWrite = __SAFARI__ ? null : openBootstrapWriteWindow(settings);
-  if (bootstrapWrite?.removed) await bootstrapWrite.removed; // bounded, never rejects
+  const bootstrapWrite = openBootstrapWriteWindow(settings);
+  if (bootstrapWrite.removed) await bootstrapWrite.removed; // bounded, never rejects
   // Stamped after the wait, so a slow userScripts can't make lastUpdated
   // older than the actual write.
   const previousRevision = settings.revision;
@@ -555,13 +554,13 @@ export async function saveSettings(settings: Settings): Promise<void> {
     // applied it would drop every later delivery.
     settings.revision = previousRevision;
     // Re-register what's still stored. loadSettings never rejects.
-    if (bootstrapWrite) await bootstrapWrite.failed(loadSettings);
+    await bootstrapWrite.failed(loadSettings);
     throw error;
   }
 
   // Close the window and register the stored settings; fire-and-forget, so
   // the save never waits on a registration.
-  bootstrapWrite?.stored(settings);
+  bootstrapWrite.stored(settings);
 
   // Push the current region to the native host (Safari only) so the
   // containing app can display the active spoofed location without needing

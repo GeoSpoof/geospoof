@@ -41,7 +41,7 @@ describe("planSeedRegistrations", () => {
     const [r, ...rest] = plan(makeSettings());
     expect(rest).toEqual([]);
     expect(r.id).toBe("gs-seed-9.9.9-gs-tz-bootstrap");
-    expect(r.js).toEqual(["seed/scope-any.js", "seed/tz/Asia/Tokyo.js"]);
+    expect(r.js).toEqual(["content/seed/scope-any.js", "content/seed/tz/Asia/Tokyo.js"]);
     expect(r.allFrames).toBe(true);
     expect(r.matchOriginAsFallback).toBe(true);
     expect(r.matches).toEqual(["http://*/*", "https://*/*"]);
@@ -60,8 +60,8 @@ describe("planSeedRegistrations", () => {
     });
     const regs = plan(s);
     expect(regs.map((r) => r.js)).toEqual([
-      ["seed/scope-top.js", "seed/tz/Asia/Tokyo.js"],
-      ["seed/scope-top.js", "seed/tz/America/Mexico_City.js"],
+      ["content/seed/scope-top.js", "content/seed/tz/Asia/Tokyo.js"],
+      ["content/seed/scope-top.js", "content/seed/tz/America/Mexico_City.js"],
     ]);
     // Same matches and excludes as the plan, so the same pages.
     const items = planBootstrapScripts(s);
@@ -73,7 +73,7 @@ describe("planSeedRegistrations", () => {
   test("Filters in allowlist mode: scope top", () => {
     const regs = plan(makeSettings({ scopeMode: "allowlist", allowlist: ["example.com"] }));
     expect(regs).toHaveLength(1);
-    expect(regs[0].js[0]).toBe("seed/scope-top.js");
+    expect(regs[0].js[0]).toBe("content/seed/scope-top.js");
     expect(regs[0].matches).toEqual(["http://*.example.com/*", "https://*.example.com/*"]);
   });
 
@@ -84,20 +84,22 @@ describe("planSeedRegistrations", () => {
 
   test("Reported Language: the locale file follows the zone; a tag without a file drops the item", () => {
     expect(plan(makeSettings({ localeSpoofing: { mode: "match" } }))[0].js).toEqual([
-      "seed/scope-any.js",
-      "seed/tz/Asia/Tokyo.js",
-      "seed/locale/ja-JP.js",
+      "content/seed/scope-any.js",
+      "content/seed/tz/Asia/Tokyo.js",
+      "content/seed/locale/ja-JP.js",
     ]);
     expect(
       plan(makeSettings({ localeSpoofing: { mode: "custom", locale: "fr-FR" } }))[0].js
-    ).toContain("seed/locale/fr-FR.js");
+    ).toContain("content/seed/locale/fr-FR.js");
     // A spoofed zone next to the real language would be wrong for a moment, so nothing.
     expect(plan(makeSettings({ localeSpoofing: { mode: "custom", locale: "fr-BE" } }))).toEqual([]);
     expect(plan(makeSettings({ localeSpoofing: { mode: "off" } }))[0].js).toHaveLength(2);
   });
 
   test("WebRTC Protection adds its file last", () => {
-    expect(plan(makeSettings({ webrtcProtection: true }))[0].js.at(-1)).toBe("seed/webrtc.js");
+    expect(plan(makeSettings({ webrtcProtection: true }))[0].js.at(-1)).toBe(
+      "content/seed/webrtc.js"
+    );
   });
 
   test("matchOriginAsFallback only where every match has the path *", () => {
@@ -169,7 +171,7 @@ describe("seed registration", () => {
       expect(m.registered).toHaveLength(1);
       expect(m.registered[0]).toMatchObject({
         id: "gs-seed-1.0.0-gs-tz-bootstrap",
-        js: ["seed/scope-any.js", "seed/tz/Asia/Tokyo.js"],
+        js: ["content/seed/scope-any.js", "content/seed/tz/Asia/Tokyo.js"],
         allFrames: true,
         runAt: "document_start",
         world: "ISOLATED",
@@ -202,7 +204,7 @@ describe("seed registration", () => {
       await updateBootstrapRegistration(makeSettings());
       await updateBootstrapRegistration(makeSettings({ timezone: MEXICO_CITY_TZ }));
       expect(m.registered.map((r) => r.js)).toEqual([
-        ["seed/scope-any.js", "seed/tz/America/Mexico_City.js"],
+        ["content/seed/scope-any.js", "content/seed/tz/America/Mexico_City.js"],
       ]);
       await updateBootstrapRegistration(makeSettings({ enabled: false }));
       expect(m.registered).toEqual([]);
@@ -255,7 +257,7 @@ describe("seed registration", () => {
       w.stored(makeSettings({ timezone: MEXICO_CITY_TZ, revision: 2 }));
       await flush();
       expect(m.registered.map((r) => r.js)).toEqual([
-        ["seed/scope-any.js", "seed/tz/America/Mexico_City.js"],
+        ["content/seed/scope-any.js", "content/seed/tz/America/Mexico_City.js"],
       ]);
     } finally {
       m.restore();
