@@ -282,7 +282,7 @@ export function installDateFormattingOverridesOn(
         // no-timezone path too: locale spoofing is independent of timezone
         // spoofing, so a user with a locale but no spoofed zone still needs it.
         // Locales first, then options: the order the native reads them in.
-        const effectiveLocales = resolveEffectiveLocales(locales);
+        const effectiveLocales = resolveEffectiveLocales(locales).locales;
         // The page's options are read once and the native gets the copy (see
         // intl-arguments.ts). Whatever the native throws reaches the page, as
         // it would with no extension: installOverride scrubs our frames.
@@ -318,7 +318,7 @@ export function installDateFormattingOverridesOn(
         // no-timezone path too: locale spoofing is independent of timezone
         // spoofing, so a user with a locale but no spoofed zone still needs it.
         // Locales first, then options: the order the native reads them in.
-        const effectiveLocales = resolveEffectiveLocales(locales);
+        const effectiveLocales = resolveEffectiveLocales(locales).locales;
         // The page's options are read once and the native gets the copy (see
         // intl-arguments.ts). Whatever the native throws reaches the page, as
         // it would with no extension: installOverride scrubs our frames.
@@ -354,7 +354,7 @@ export function installDateFormattingOverridesOn(
         // no-timezone path too: locale spoofing is independent of timezone
         // spoofing, so a user with a locale but no spoofed zone still needs it.
         // Locales first, then options: the order the native reads them in.
-        const effectiveLocales = resolveEffectiveLocales(locales);
+        const effectiveLocales = resolveEffectiveLocales(locales).locales;
         // The page's options are read once and the native gets the copy (see
         // intl-arguments.ts). Whatever the native throws reaches the page, as
         // it would with no extension: installOverride scrubs our frames.

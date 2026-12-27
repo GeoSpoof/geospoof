@@ -177,7 +177,7 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
     const DateTimeFormatOverride = {
       [dtfKey]: function (this: Intl.DateTimeFormat | void): Intl.DateTimeFormat {
         // eslint-disable-next-line prefer-rest-params
-        const locales = arguments[0] as string | string[] | undefined;
+        const locales: unknown = arguments[0];
         // eslint-disable-next-line prefer-rest-params
         const options = arguments[1] as unknown;
         // Honor new.target so `class X extends Intl.DateTimeFormat {}` and
@@ -209,10 +209,11 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
           // numberingSystem, month names) matches the tag we claim. Explicit caller
           // locales always win, exactly like an explicit timeZone. Locales are
           // resolved before options are read: the order the native reads them in.
-          const effectiveLocales = resolveEffectiveLocales(locales);
+          const effective = resolveEffectiveLocales(locales);
+          const effectiveLocales = effective.locales;
           if (!spoofingEnabled || !timezoneData) {
             const instance = construct(effectiveLocales, options);
-            noteInjectedLocale(instance, locales);
+            noteInjectedLocale(instance, effective.injected);
             return instance;
           }
           // The page's options are read once; the native gets the copy (see
@@ -236,11 +237,11 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
             // DateTimeFormat truncates for far fewer tags than Collator/PluralRules
             // do, but it does truncate for some (e.g. `ak-GH` -> `ak`), and the whole
             // point is that all nine agree.
-            noteInjectedLocale(instance, locales);
+            noteInjectedLocale(instance, effective.injected);
             return instance;
           }
           const instance = construct(effectiveLocales, zoned.options);
-          noteInjectedLocale(instance, locales);
+          noteInjectedLocale(instance, effective.injected);
           weakSetAdd(explicitTimezoneInstances, instance);
           return instance;
         } catch (err) {
