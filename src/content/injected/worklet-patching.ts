@@ -50,7 +50,7 @@ import {
   JSONStringify,
   NativeBlob,
   NativePromise,
-  NativeURL,
+  NativeString,
   blobTypeOf,
   nativeBind,
   nativeCreateObjectURL,
@@ -323,23 +323,28 @@ export function installWorkletPatchingOn(
     "addModule",
     function addModule(this: unknown, ...args: unknown[]): Promise<void> {
       try {
-        // Anything but a string or URL (a missing argument, an object with its
-        // own toString) goes to the native method, which converts and throws
-        // exactly as it would.
+        // An object (a URL, a String, anything with a toString) is converted
+        // here, once, and the native method is handed that string: converting
+        // it again could name a different module. A missing or primitive
+        // argument goes through as it is, and throws as it would.
         const moduleURL = args[0];
-        const url =
-          typeof moduleURL === "string"
-            ? moduleURL
-            : moduleURL instanceof NativeURL
-              ? moduleURL.href
-              : null;
-        if (args.length === 0 || url === null || schemeOf(url) === null) {
-          return callAddModule(this, args);
+        const isObject =
+          (typeof moduleURL === "object" && moduleURL !== null) || typeof moduleURL === "function";
+        if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);
+        let url: string;
+        try {
+          url = isObject ? NativeString(moduleURL) : (moduleURL as string);
+        } catch (err) {
+          // Natively a rejection, not a throw.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return new NativePromise<void>((_, reject) => reject(err));
         }
-        if (settingsReceived || spoofingEnabled) return load(this, url, args);
+        const converted = isObject ? (args.length > 1 ? [url, args[1]] : [url]) : args;
+        if (schemeOf(url) === null) return callAddModule(this, converted);
+        if (settingsReceived || spoofingEnabled) return load(this, url, converted);
         // Settings not here yet, and no seed: wait, so the module doesn't start
         // with the real zone.
-        return loadWhenSettled(this, url, args);
+        return loadWhenSettled(this, url, converted);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;
