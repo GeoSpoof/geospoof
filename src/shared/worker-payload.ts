@@ -120,20 +120,26 @@ function __bare(object) {
   __i_setProto(object, null);
   return object;
 }
-// Object.assign writes through setters, which a page can put on Object.prototype
-// to swallow the spoofed timeZone. This defines own properties instead.
-var __i_keys = Object.keys;
-function __assign(target) {
-  for (var i = 1; i < arguments.length; i++) {
-    var source = arguments[i];
-    var keys = __i_keys(source);
-    for (var k = 0; k < keys.length; k++) {
-      __define(target, keys[k], {
-        value: source[keys[k]], writable: true, enumerable: true, configurable: true
-      });
-    }
-  }
-  return target;
+// The page's date-formatting options, read once. Twin of zonedOptions in
+// content/injected/intl-arguments.ts: the timeZone is read once, and the native
+// gets a copy that inherits every other option from the page's object (Object()
+// of it, as the native's ToObject, so a string, number or function counts too)
+// and carries the zone read, or \`zone\` when the page gave none (absent or
+// undefined; null becomes "null", as natively, and the native throws for it).
+// undefined options give a copy with no prototype; null options must not reach
+// this, the native throws for them. A symbol zone is kept so the native throws
+// its own TypeError. The native reads the other options with the copy as this,
+// so the copy's timeZone is non-writable and non-configurable: a page getter
+// for an option read earlier can't change it.
+var __i_globalObject = Object;
+function __zoned(opts, zone) {
+  var target = opts === undefined ? null : __i_globalObject(opts);
+  var value = target === null ? undefined : target.timeZone;
+  var explicit = value !== undefined;
+  if (explicit && typeof value !== "string" && typeof value !== "symbol") value = __i_globalString(value);
+  var copy = __i_create(target);
+  __define(copy, "timeZone", { value: explicit ? value : zone, writable: false, enumerable: true, configurable: false });
+  return { options: copy, explicit: explicit };
 }
 var __i_weakRefDeref = typeof WeakRef === "function" ? WeakRef.prototype.deref : null;
 var __i_reflectApply = Reflect.apply;
@@ -345,14 +351,12 @@ function SpoofedDTF() {
   // explicit caller locale always wins.
   // The native throws for null options; merging them would hide that.
   if (opts === null) return __i_construct(OrigDTF, [args[0], opts], nt);
+  // Locales first, then options: the order the native reads them in.
   var loc = __localeOr(args[0]);
-  if (opts && typeof opts === "object" && "timeZone" in opts) {
-    var instance = __i_construct(OrigDTF, [loc, opts], nt);
-    __i_weakSetAdd(explicitTzInstances, instance);
-    return __noteLocale(instance, args[0]);
-  }
-  var newOpts = __assign({}, opts || {}, { timeZone: __tz_id });
-  return __noteLocale(__i_construct(OrigDTF, [loc, newOpts], nt), args[0]);
+  var zoned = __zoned(opts, __tz_id);
+  var instance = __i_construct(OrigDTF, [loc, zoned.options], nt);
+  if (zoned.explicit) __i_weakSetAdd(explicitTzInstances, instance);
+  return __noteLocale(instance, args[0]);
 }
 // Native prototype and supportedLocalesOf descriptors (a plain assignment made
 // the static enumerable), and prototype.constructor === Intl.DateTimeFormat.
@@ -429,32 +433,41 @@ Date.prototype.getTimezoneOffset = spoofedGTZO;
 var origTLS = Date.prototype.toLocaleString;
 var origTLDS = Date.prototype.toLocaleDateString;
 var origTLTS = Date.prototype.toLocaleTimeString;
+// The native checks its receiver first and returns "Invalid Date" for a NaN
+// time without reading locales or options; for those the page's arguments go
+// to the native untouched, so none of the page's getters runs.
+function __dateReadsNoArguments(d) {
+  try { return __i_globalIsNaN(__i_dateGetTime(d)); } catch (e) { return true; }
+}
 var spoofedTLS = __nativeMethod(function toLocaleString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLS, this, args[0], null);
-  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
-  if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  // No locale asked for means the Reported Language, as on the page.
-  return __i_call(origTLS, this, __localeOr(args[0]), opts);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLS, this, args[0], args[1]);
+  // No locale asked for means the Reported Language, as on the page. Locales
+  // first, then options (read once): the order the native reads them in.
+  var loc = __localeOr(args[0]);
+  return __i_call(origTLS, this, loc, __zoned(args[1], __tz_id).options);
 }, "toLocaleString", 0);
 var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLDS, this, args[0], null);
-  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
-  if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  // No locale asked for means the Reported Language, as on the page.
-  return __i_call(origTLDS, this, __localeOr(args[0]), opts);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLDS, this, args[0], args[1]);
+  // No locale asked for means the Reported Language, as on the page. Locales
+  // first, then options (read once): the order the native reads them in.
+  var loc = __localeOr(args[0]);
+  return __i_call(origTLDS, this, loc, __zoned(args[1], __tz_id).options);
 }, "toLocaleDateString", 0);
 var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLTS, this, args[0], null);
-  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
-  if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  // No locale asked for means the Reported Language, as on the page.
-  return __i_call(origTLTS, this, __localeOr(args[0]), opts);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLTS, this, args[0], args[1]);
+  // No locale asked for means the Reported Language, as on the page. Locales
+  // first, then options (read once): the order the native reads them in.
+  var loc = __localeOr(args[0]);
+  return __i_call(origTLTS, this, loc, __zoned(args[1], __tz_id).options);
 }, "toLocaleTimeString", 0);
 Date.prototype.toLocaleString = spoofedTLS;
 Date.prototype.toLocaleDateString = spoofedTLDS;
@@ -1088,11 +1101,10 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
           var args = __i_slice(arguments);
           var options = args[1];
           if (options === null) return __i_call(native, this, args[0], null);
-          if (name === "Instant" && (options === undefined || (typeof options === "object" && options.timeZone == null))) {
-            options = __assign({}, options || {});
-            options.timeZone = __tz_id;
-          }
-          return __i_call(native, this, __localeOr(args[0]), options);
+          // Locales first, then options (read once): the native's order.
+          var loc = __localeOr(args[0]);
+          if (name === "Instant") options = __zoned(options, __tz_id).options;
+          return __i_call(native, this, loc, options);
         }, "toLocaleString", 0),
         writable: d.writable,
         configurable: d.configurable,
