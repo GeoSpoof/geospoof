@@ -64,7 +64,8 @@
  * a tab's first document request can race the refresh, and requests with no
  * tab (`tabId === -1`, e.g. a service-worker fetch) are unmatched. In the
  * layered variant that race is limited to a navigation into or out of a
- * site-location site.
+ * site-location site. Firefox's listener has neither limit: it judges a
+ * request with no tab by the page Firefox names for it.
  */
 
 import type { Settings } from "@/shared/types/settings";
@@ -75,7 +76,7 @@ import { resolveSiteSettings } from "@/shared/utils/site-locations";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { isRestrictedUrl } from "./tabs";
-import { tabPageUrlCache } from "./worker-request-filter";
+import { tabPageUrlCache, untiedRequestKeepsSiteLocation } from "./worker-request-filter";
 import { tabPageUrl } from "./tab-page-url";
 import { currentSiteGroups } from "./site-groups-store";
 
@@ -111,6 +112,14 @@ interface AcceptLanguageRequestDetails {
   tabId: number;
   type: string;
   requestHeaders?: { name: string; value?: string }[];
+  /** Firefox: the document that made the request. */
+  documentUrl?: string;
+  /** Firefox: where the request came from (a worker's script URL for a worker's own fetch). */
+  originUrl?: string;
+  /** Firefox: the frames above the requesting document, the top-level page last. */
+  frameAncestors?: { url: string; frameId: number }[];
+  /** Firefox: whether the request is third-party to its top-level page. */
+  thirdParty?: boolean;
 }
 
 interface BlockingResponse {
@@ -154,7 +163,9 @@ export function resolveAcceptLanguageFor(
  *
  * A `main_frame` request is judged by its own URL — it *is* the top-level
  * navigation. Any other type is judged by its tab's cached top-level URL, which
- * is what GeoSpoof's scope decision is defined against.
+ * is what GeoSpoof's scope decision is defined against. A request with no tab
+ * (`tabId` -1: a service worker's or SharedWorker's own fetch) is judged by
+ * the page Firefox names for it ({@link rewriteTabless}).
  *
  * Firefox suspends an idle background, and the request that wakes it arrives
  * before the settings or the tab's URL are back in memory. That request waits
@@ -164,13 +175,46 @@ function onBeforeSendHeaders(
   details: AcceptLanguageRequestDetails
 ): BlockingResponse | Promise<BlockingResponse | undefined> | undefined {
   const settings = cachedSettings;
+  if (settings && !mayRewrite(settings)) return undefined;
+  if (isTabless(details)) {
+    return settings ? rewriteTabless(details, settings) : rewriteOnceKnown(details, undefined);
+  }
   const topLevelUrl =
     details.type === "main_frame" ? details.url : tabPageUrlCache.get(details.tabId);
-  if (settings && !mayRewrite(settings)) return undefined;
-  if (!settings || (topLevelUrl === undefined && details.tabId >= 0)) {
+  if (!settings || topLevelUrl === undefined) {
     return rewriteOnceKnown(details, topLevelUrl);
   }
   return rewrite(details, settings, topLevelUrl);
+}
+
+/** A request Firefox ties to no tab, other than a navigation (judged by its own URL). */
+function isTabless(details: AcceptLanguageRequestDetails): boolean {
+  return details.tabId < 0 && details.type !== "main_frame";
+}
+
+/**
+ * Rewrite a request with no tab, judged by its top-level page: the last of
+ * `frameAncestors` when Firefox reports them, else the document that made it,
+ * else its origin (`resolveWorkerPageUrl`'s order). A request from no page
+ * (the browser's own) or from an extension resolves to nothing or to a
+ * restricted URL and is left alone.
+ *
+ * Without `frameAncestors` that document may be an embedded frame, so a site
+ * location applies only where the worker script filter would give the
+ * worker's own code one (`untiedRequestKeepsSiteLocation`); otherwise the
+ * main location decides, and the header agrees with the worker's
+ * `navigator.languages`.
+ */
+function rewriteTabless(
+  details: AcceptLanguageRequestDetails,
+  settings: Settings
+): BlockingResponse | undefined {
+  const url = details.frameAncestors?.at(-1)?.url ?? details.documentUrl ?? details.originUrl;
+  if (url === undefined) return undefined;
+  const keepsSiteLocation =
+    Array.isArray(details.frameAncestors) ||
+    untiedRequestKeepsSiteLocation(settings, url, details.thirdParty);
+  return rewrite(details, keepsSiteLocation ? settings : { ...settings, siteLocations: [] }, url);
 }
 
 /** Whether these settings can change the header at all. */
@@ -189,10 +233,9 @@ async function rewriteOnceKnown(
       if (stored) updateAcceptLanguageSettings(stored);
     }
     if (!cachedSettings || !mayRewrite(cachedSettings)) return undefined;
+    if (isTabless(details)) return rewriteTabless(details, cachedSettings);
     let url = cachedUrl;
-    if (url === undefined && details.tabId >= 0) {
-      url = await tabPageUrl(await browser.tabs.get(details.tabId));
-    }
+    if (url === undefined) url = await tabPageUrl(await browser.tabs.get(details.tabId));
     return rewrite(details, cachedSettings, url);
   } catch (error) {
     logger.debug("[accept-language] request passed through unchanged:", error);

@@ -21,6 +21,7 @@ import {
   planAcceptLanguageRules,
   refreshDnrRule,
   resolveAcceptLanguageFor,
+  updateAcceptLanguageSettings,
   usesPerTabRules,
 } from "@/background/accept-language";
 import { resolveLocale, resolvePageLocale } from "@/shared/locale/resolver";
@@ -465,5 +466,109 @@ describe("a request that wakes a suspended Firefox background", () => {
 
   test("a page's fetch waits for its tab's URL too", async () => {
     expect(await sent(listener(request("xmlhttprequest", 7)))).toMatch(/^fr-FR/);
+  });
+});
+
+describe("a request with no tab (Firefox: service workers, SharedWorkers)", () => {
+  type Listener = (details: unknown) => unknown;
+  let listener: Listener;
+  const custom = makeSettings({ localeSpoofing: { mode: "custom", locale: "fr-FR" } });
+
+  const request = (fields: Record<string, unknown>) => ({
+    requestId: "1",
+    url: "https://example.com/data",
+    tabId: -1,
+    type: "xmlhttprequest",
+    requestHeaders: [{ name: "Accept-Language", value: "en-US" }],
+    ...fields,
+  });
+  const sent = async (result: unknown): Promise<string | undefined> =>
+    ((await result) as { requestHeaders: { value: string }[] } | undefined)?.requestHeaders[0]
+      .value;
+  const install = (settings: Settings, warm: boolean) => {
+    installAcceptLanguageRewriter(() => Promise.resolve(settings));
+    if (warm) updateAcceptLanguageSettings(settings);
+  };
+
+  beforeEach(() => {
+    _resetAcceptLanguageStateForTest();
+    (browser as unknown as { webRequest?: unknown }).webRequest = {
+      onBeforeSendHeaders: {
+        addListener: (fn: Listener) => (listener = fn),
+        removeListener: () => undefined,
+      },
+    };
+  });
+  afterEach(() => {
+    uninstallAcceptLanguageRewriter();
+    delete (browser as unknown as { webRequest?: unknown }).webRequest;
+    _resetAcceptLanguageStateForTest();
+  });
+
+  test.each([true, false])(
+    "is judged by the document that made it (settings in memory: %s)",
+    async (warm) => {
+      install(custom, warm);
+      expect(await sent(listener(request({ originUrl: "https://example.com/sw.js" })))).toMatch(
+        /^fr-FR/
+      );
+      expect(
+        await sent(
+          listener(request({ documentUrl: "https://example.com/", originUrl: "https://x.test/" }))
+        )
+      ).toMatch(/^fr-FR/);
+    }
+  );
+
+  test("a site Filters exclude keeps the browser's header", async () => {
+    install(makeSettings({ ...custom, scopeMode: "denylist", denylist: ["example.com"] }), true);
+    expect(
+      await sent(listener(request({ originUrl: "https://example.com/sw.js" })))
+    ).toBeUndefined();
+    expect(await sent(listener(request({ originUrl: "https://other.test/sw.js" })))).toMatch(
+      /^fr-FR/
+    );
+  });
+
+  test("the top-level page wins when Firefox reports frameAncestors", async () => {
+    install(makeSettings({ ...custom, scopeMode: "denylist", denylist: ["top.test"] }), true);
+    const fromFrame = request({
+      documentUrl: "https://example.com/frame",
+      frameAncestors: [{ url: "https://top.test/", frameId: 0 }],
+    });
+    expect(await sent(listener(fromFrame))).toBeUndefined();
+  });
+
+  test("a request from no page, or from an extension, is left alone", async () => {
+    install(custom, true);
+    expect(await sent(listener(request({})))).toBeUndefined();
+    expect(
+      await sent(listener(request({ originUrl: "moz-extension://abc/background.html" })))
+    ).toBeUndefined();
+  });
+
+  test("a site location applies only where the request names its top-level page", async () => {
+    const zoneAccept = (zone: string): string =>
+      resolveLocale({ mode: "match" }, zone)!.acceptLanguage;
+    install(
+      makeSettings({ localeSpoofing: { mode: "match" }, siteLocations: [ENTRY_DUBLIN] }),
+      true
+    );
+    // With frameAncestors the top-level page is known: Dublin's language.
+    expect(
+      await sent(
+        listener(
+          request({
+            documentUrl: "https://chatgpt.com/",
+            frameAncestors: [{ url: "https://chatgpt.com/", frameId: 0 }],
+          })
+        )
+      )
+    ).toBe(zoneAccept("Europe/Dublin"));
+    // Without it, as the worker script filter decides for the same worker: the
+    // main location's, until the open tabs pin the page down.
+    expect(await sent(listener(request({ originUrl: "https://chatgpt.com/sw.js" })))).toBe(
+      zoneAccept("Europe/Paris")
+    );
   });
 });
