@@ -35,6 +35,10 @@ const KINDS = [
   "srcdoc",
   "sandboxedCrossOrigin",
   "crossOrigin",
+  // Issue #295 verification, P8: their workers used to keep the real zone.
+  "blobInsideData",
+  "blankWrittenByData",
+  "cspSandboxSameSite",
 ] as const;
 type Kind = (typeof KINDS)[number];
 
@@ -47,8 +51,18 @@ async function probeFrame(page: Page, kind: Kind, crossOrigin: string): Promise<
   const outer = `<!doctype html><script>const f=document.createElement("iframe");f.src=${JSON.stringify(
     "data:text/html," + encodeURIComponent(doc)
   ).replace(/</g, "\\u003c")};document.documentElement.append(f)</script>`;
+  const docLiteral = JSON.stringify(doc).replace(/</g, "\\u003c");
+  // A data: frame that makes a blob: frame, and one that writes into an about:blank frame.
+  const outerBlob =
+    `<!doctype html><script>const f=document.createElement("iframe");` +
+    `f.src=URL.createObjectURL(new Blob([${docLiteral}],{type:"text/html"}));` +
+    `document.documentElement.append(f)</script>`;
+  const outerBlank =
+    `<!doctype html><script>const f=document.createElement("iframe");` +
+    `document.documentElement.append(f);const d=f.contentDocument;d.open();` +
+    `d.write(${docLiteral});d.close()</script>`;
   return page.evaluate(
-    ({ kind, tag, doc, outer, crossOrigin }) =>
+    ({ kind, tag, doc, outer, outerBlob, outerBlank, origin, crossOrigin }) =>
       new Promise<FrameReport>((resolve, reject) => {
         const onMessage = (e: MessageEvent) => {
           const d = e.data as { tag?: string; r?: FrameReport };
@@ -123,9 +137,30 @@ async function probeFrame(page: Page, kind: Kind, crossOrigin: string): Promise<
             f.src = `${crossOrigin}/frame-probe?tag=${tag}`;
             document.body.append(f);
             break;
+          case "blobInsideData":
+            f.src = "data:text/html," + encodeURIComponent(outerBlob);
+            document.body.append(f);
+            break;
+          case "blankWrittenByData":
+            f.src = "data:text/html," + encodeURIComponent(outerBlank);
+            document.body.append(f);
+            break;
+          case "cspSandboxSameSite":
+            f.src = `${origin}/frame-probe?tag=${tag}&csp-sandbox=1`;
+            document.body.append(f);
+            break;
         }
       }),
-    { kind, tag, doc, outer, crossOrigin }
+    {
+      kind,
+      tag,
+      doc,
+      outer,
+      outerBlob,
+      outerBlank,
+      origin: new URL(page.url()).origin,
+      crossOrigin,
+    }
   );
 }
 

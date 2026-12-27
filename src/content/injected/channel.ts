@@ -21,6 +21,7 @@
  */
 import { channelNames } from "@/shared/channel";
 import { beforeFirstPageScript } from "@/shared/before-page-scripts";
+import { afterDocumentOpen } from "@/shared/document-open";
 import {
   NativeCustomEvent,
   NativeQueueMicrotask,
@@ -36,11 +37,15 @@ import {
  * page script.
  */
 export function openSettingsChannel(receive: (detail: unknown) => void): void {
-  eventTargetAddEventListener(window, channelNames().settings, (event: Event) => {
+  const name = channelNames().settings;
+  const listener = (event: Event): void => {
     const detail = customEventDetail(event) as unknown;
     if (__SAFARI__) receive(detail);
     else NativeQueueMicrotask(() => receive(detail));
-  });
+  };
+  eventTargetAddEventListener(window, name, listener);
+  // `document.open` erases the listener; add it back (`shared/document-open.ts`).
+  if (!__SAFARI__) afterDocumentOpen(() => eventTargetAddEventListener(window, name, listener));
 }
 
 /**

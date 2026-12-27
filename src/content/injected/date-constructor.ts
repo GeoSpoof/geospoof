@@ -16,8 +16,8 @@
  */
 
 import {
+  arraySlice,
   NativeIsNaN,
-  ObjectDefineProperty,
   ObjectSetPrototypeOf,
   dateGetTime,
   nativeBind,
@@ -71,142 +71,164 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
    * spoofed UTC offsets. Delegates entirely to OriginalDate when spoofing
    * is disabled or for non-ambiguous inputs.
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function DateOverride(this: any, ...args: any[]): any {
-    // Scrub our injected frames from any native throw (e.g. `new Date(Symbol())`
-    // / BigInt coercion) so the extension id can't be read off the stack. This
-    // raw constructor bypasses the stripConstruct scrub net (a constructor can't
-    // be a method-shorthand), so the scrub lives inline here.
-    try {
-      // Capture new.target so subclassing / Reflect.construct preserve the
-      // caller's prototype (native fidelity). Undefined ⇒ called without `new`.
-      const nt: AnyFunction | undefined = new.target as AnyFunction | undefined;
+  // Named by its key and declared with Date's seven parameters, so `name` and
+  // `length` are the engine's own, not defined afterwards. SpiderMonkey creates
+  // both lazily, as it does for the native, so `Reflect.ownKeys(Date)` lists
+  // them where the native does, in whichever order a page first reads them
+  // (issue #295 verification, P3). The parameters are unused: `args` is read
+  // from `arguments` with the captured slice. The key is read from the native
+  // at run time: a literal key let the minifier turn the object into a plain
+  // named function.
+  const dateKey = OriginalDate.name;
+  const DateOverride = {
+    [dateKey]: function (
+      this: unknown,
+      _year?: unknown,
+      _monthIndex?: unknown,
+      _day?: unknown,
+      _hours?: unknown,
+      _minutes?: unknown,
+      _seconds?: unknown,
+      _ms?: unknown
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ): any {
+      // eslint-disable-next-line prefer-rest-params, @typescript-eslint/no-explicit-any
+      const args: any[] = arraySlice(arguments as unknown as unknown[]);
+      // Scrub our injected frames from any native throw (e.g. `new Date(Symbol())`
+      // / BigInt coercion) so the extension id can't be read off the stack. This
+      // raw constructor bypasses the stripConstruct scrub net (a constructor can't
+      // be a method-shorthand), so the scrub lives inline here.
+      try {
+        // Capture new.target so subclassing / Reflect.construct preserve the
+        // caller's prototype (native fidelity). Undefined ⇒ called without `new`.
+        const nt: AnyFunction | undefined = new.target as AnyFunction | undefined;
 
-      // Called as function (without new) — return current time string.
-      //
-      // Native `Date()` returns a string of the current time formatted
-      // in the SYSTEM timezone. If we passed through to the native we'd
-      // produce a system-zone string here while `new Date().toString()`
-      // produces a SPOOFED-zone string (because the instance's
-      // `.toString()` goes through our overridden Date.prototype.toString).
-      //
-      // That inconsistency is detectable: CreepJS's `valid.date` check
-      // compares `new Date() == Date()`, and the two sides coerce to
-      // strings with different timezone labels when system ≠ spoofed.
-      //
-      // Fix: construct a pristine instance and stringify it through the
-      // same prototype chain that `new Date()` uses — our spoofed
-      // toString formats in the spoofed zone, so both sides agree.
-      if (!nt) {
-        if (!spoofingEnabled || !timezoneData) {
-          return OriginalDate();
+        // Called as function (without new) — return current time string.
+        //
+        // Native `Date()` returns a string of the current time formatted
+        // in the SYSTEM timezone. If we passed through to the native we'd
+        // produce a system-zone string here while `new Date().toString()`
+        // produces a SPOOFED-zone string (because the instance's
+        // `.toString()` goes through our overridden Date.prototype.toString).
+        //
+        // That inconsistency is detectable: CreepJS's `valid.date` check
+        // compares `new Date() == Date()`, and the two sides coerce to
+        // strings with different timezone labels when system ≠ spoofed.
+        //
+        // Fix: construct a pristine instance and stringify it through the
+        // same prototype chain that `new Date()` uses — our spoofed
+        // toString formats in the spoofed zone, so both sides agree.
+        if (!nt) {
+          if (!spoofingEnabled || !timezoneData) {
+            return OriginalDate();
+          }
+          return new OriginalDate().toString();
         }
-        return new OriginalDate().toString();
-      }
 
-      // Construct through `new.target` so `class X extends Date {}` and
-      // `Reflect.construct(Date, args, X)` yield an instance with X.prototype,
-      // exactly like native. For the ordinary `new Date(...)` case nt is
-      // DateOverride itself, whose prototype IS OriginalDate.prototype — so the
-      // result is identical to `new OriginalDate(...)`.
-      const construct = (ctorArgs: ReadonlyArray<unknown>): object =>
-        nativeConstruct(
-          OriginalDate as unknown as new (...a: unknown[]) => object,
-          ctorArgs,
-          nt as unknown as new (...a: unknown[]) => object
-        );
+        // Construct through `new.target` so `class X extends Date {}` and
+        // `Reflect.construct(Date, args, X)` yield an instance with X.prototype,
+        // exactly like native. For the ordinary `new Date(...)` case nt is
+        // DateOverride itself, whose prototype IS OriginalDate.prototype — so the
+        // result is identical to `new OriginalDate(...)`.
+        const construct = (ctorArgs: ReadonlyArray<unknown>): object =>
+          nativeConstruct(
+            OriginalDate as unknown as new (...a: unknown[]) => object,
+            ctorArgs,
+            nt as unknown as new (...a: unknown[]) => object
+          );
 
-      // When spoofing is disabled, delegate (still honoring new.target).
-      if (!spoofingEnabled || !timezoneData) {
-        return construct(args);
-      }
+        // When spoofing is disabled, delegate (still honoring new.target).
+        if (!spoofingEnabled || !timezoneData) {
+          return construct(args);
+        }
 
-      // No arguments — current time
-      if (args.length === 0) {
-        return construct([]);
-      }
+        // No arguments — current time
+        if (args.length === 0) {
+          return construct([]);
+        }
 
-      // Single argument
-      if (args.length === 1) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const arg = args[0];
+        // Single argument
+        if (args.length === 1) {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          const arg = args[0];
 
-        // Single numeric argument — absolute epoch, no adjustment
-        if (typeof arg === "number") {
+          // Single numeric argument — absolute epoch, no adjustment
+          if (typeof arg === "number") {
+            return construct([arg]);
+          }
+
+          // Single string argument
+          if (typeof arg === "string") {
+            try {
+              const parsed = new OriginalDate(arg);
+              // If unparseable (NaN), construct an invalid Date (with nt.prototype)
+              if (NativeIsNaN(dateGetTime(parsed))) {
+                return construct([arg]);
+              }
+              // If ambiguous, apply epoch adjustment
+              if (isAmbiguousDateString(arg)) {
+                const adjustment = computeEpochAdjustment(
+                  parsed,
+                  timezoneData.identifier,
+                  timezoneData.offset
+                );
+                logger.trace("Date constructor (string): epoch adjustment", {
+                  input: arg,
+                  adjustment,
+                  original: dateGetTime(parsed),
+                  adjusted: dateGetTime(parsed) + adjustment,
+                });
+                return construct([dateGetTime(parsed) + adjustment]);
+              }
+              // Explicit timezone string — pass through
+              return construct([arg]);
+            } catch {
+              // Fall back to original behavior on error
+              return construct([arg]);
+            }
+          }
+
+          // Any other single argument (Date object, null, undefined, boolean, etc.)
           return construct([arg]);
         }
 
-        // Single string argument
-        if (typeof arg === "string") {
-          try {
-            const parsed = new OriginalDate(arg);
-            // If unparseable (NaN), construct an invalid Date (with nt.prototype)
-            if (NativeIsNaN(dateGetTime(parsed))) {
-              return construct([arg]);
-            }
-            // If ambiguous, apply epoch adjustment
-            if (isAmbiguousDateString(arg)) {
-              const adjustment = computeEpochAdjustment(
-                parsed,
-                timezoneData.identifier,
-                timezoneData.offset
-              );
-              logger.trace("Date constructor (string): epoch adjustment", {
-                input: arg,
-                adjustment,
-                original: dateGetTime(parsed),
-                adjusted: dateGetTime(parsed) + adjustment,
-              });
-              return construct([dateGetTime(parsed) + adjustment]);
-            }
-            // Explicit timezone string — pass through
-            return construct([arg]);
-          } catch {
-            // Fall back to original behavior on error
-            return construct([arg]);
-          }
+        // Multi-argument (2+): year, month, [day, hours, minutes, seconds, ms]
+        const multiArgs: ReadonlyArray<unknown> = [
+          args[0],
+          args[1],
+          args[2] ?? 1,
+          args[3] ?? 0,
+          args[4] ?? 0,
+          args[5] ?? 0,
+          args[6] ?? 0,
+        ];
+        try {
+          const parsed = nativeConstruct(
+            OriginalDate as unknown as new (...a: unknown[]) => object,
+            multiArgs
+          ) as Date;
+          const adjustment = computeEpochAdjustment(
+            parsed,
+            timezoneData.identifier,
+            timezoneData.offset
+          );
+          logger.trace("Date constructor (multi-arg): epoch adjustment", {
+            input: args,
+            adjustment,
+            original: dateGetTime(parsed),
+            adjusted: dateGetTime(parsed) + adjustment,
+          });
+          return construct([dateGetTime(parsed) + adjustment]);
+        } catch {
+          // Fall back to original behavior on error
+          return construct(multiArgs);
         }
-
-        // Any other single argument (Date object, null, undefined, boolean, etc.)
-        return construct([arg]);
+      } catch (err) {
+        stripExtensionFramesFromStack(err);
+        throw err;
       }
-
-      // Multi-argument (2+): year, month, [day, hours, minutes, seconds, ms]
-      const multiArgs: ReadonlyArray<unknown> = [
-        args[0],
-        args[1],
-        args[2] ?? 1,
-        args[3] ?? 0,
-        args[4] ?? 0,
-        args[5] ?? 0,
-        args[6] ?? 0,
-      ];
-      try {
-        const parsed = nativeConstruct(
-          OriginalDate as unknown as new (...a: unknown[]) => object,
-          multiArgs
-        ) as Date;
-        const adjustment = computeEpochAdjustment(
-          parsed,
-          timezoneData.identifier,
-          timezoneData.offset
-        );
-        logger.trace("Date constructor (multi-arg): epoch adjustment", {
-          input: args,
-          adjustment,
-          original: dateGetTime(parsed),
-          adjusted: dateGetTime(parsed) + adjustment,
-        });
-        return construct([dateGetTime(parsed) + adjustment]);
-      } catch {
-        // Fall back to original behavior on error
-        return construct(multiArgs);
-      }
-    } catch (err) {
-      stripExtensionFramesFromStack(err);
-      throw err;
-    }
-  }
+    },
+  }[dateKey];
 
   // ── Date.parse override ──────────────────────────────────────────────
 
@@ -256,20 +278,8 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   };
 
   // ── Install Date constructor override and preserve static methods/prototype ──
-  // Fix name property: "DateOverride" → "Date"
-  ObjectDefineProperty(DateOverride, "name", {
-    value: "Date",
-    configurable: true,
-    enumerable: false,
-    writable: false,
-  });
-  // Fix length property to match native Date.length (7)
-  ObjectDefineProperty(DateOverride, "length", {
-    value: 7,
-    configurable: true,
-    enumerable: false,
-    writable: false,
-  });
+  // `name` ("Date") and `length` (7) come from the function's key and
+  // parameters, and are left unread here (see DateOverride).
   // Disguise dateParseOverride BEFORE installing it on DateOverride
   registerOverride(dateParseOverride, "parse");
   disguiseAsNative(dateParseOverride, "parse", 1);

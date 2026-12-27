@@ -136,7 +136,7 @@ import "./state";
 // 3b. Static early seeds (Firefox, Chromium). The background registers
 //     document_start MAIN-world content scripts, one file per value, that run
 //     right after this script and dispatch the zone, Reported Language and
-//     WebRTC flag on a per-build event. The listener applies them
+//     WebRTC flag on the document's private seed event. The listener applies them
 //     synchronously, before the page's first script (issue #295).
 import { installSeedListener } from "./seed";
 if (active && !__SAFARI__) installSeedListener();

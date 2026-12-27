@@ -176,6 +176,57 @@ describe("isPageAuthoredOpaqueDocument: worker patching in data: and srcdoc docu
     );
     expect(isPageAuthoredOpaqueDocument(loc("about:blank", ["https://a.example"]))).toBe(false);
   });
+
+  // Issue #295 verification, P8: these kept the real zone in their workers.
+  describe("other opaque documents the page made", () => {
+    const opaqueWin = (href: string, ancestors: string[], urlOrigin?: string): Window => {
+      const w = fakeWindow({
+        protocol: href.slice(0, href.indexOf(":") + 1),
+        href,
+        ancestors,
+        origin: "null",
+      });
+      (w.location as unknown as { origin?: string }).origin = urlOrigin;
+      return w;
+    };
+    const check = (w: Window): boolean => isPageAuthoredOpaqueDocument(w.location, w);
+    const PAGE = "https://a.example";
+
+    test("a blob: frame a data: frame made", () => {
+      expect(check(opaqueWin("blob:null/1234", ["null", PAGE]))).toBe(true);
+      expect(check(opaqueWin("blob:null/1234", ["null", "https://b.example", PAGE]))).toBe(false);
+    });
+
+    test("Firefox's moz-nullprincipal ancestor reads as opaque", () => {
+      const moz = "moz-nullprincipal:{ab06f333-5d09-40ac-a31d-996f9e8a06e1}?https://a.example";
+      expect(check(opaqueWin("about:blank", [moz, PAGE]))).toBe(true);
+      expect(check(opaqueWin("blob:null/1", [moz, PAGE]))).toBe(true);
+      expect(check(opaqueWin("about:blank", [moz, "https://b.example", PAGE]))).toBe(false);
+    });
+
+    test("an about:blank frame a data: frame wrote into, but not a same-origin one", () => {
+      expect(check(opaqueWin("about:blank", ["null", PAGE]))).toBe(true);
+      const sameOrigin = fakeWindow({ href: "about:blank", ancestors: [PAGE] });
+      expect(isPageAuthoredOpaqueDocument(sameOrigin.location, sameOrigin)).toBe(false);
+    });
+
+    test("a page of the top's own origin the browser sandboxed (CSP sandbox)", () => {
+      expect(check(opaqueWin(`${PAGE}/sandboxed`, [PAGE], PAGE))).toBe(true);
+      // A third-party page that sandboxes itself is a widget: left alone.
+      expect(check(opaqueWin("https://b.example/w", [PAGE], "https://b.example"))).toBe(false);
+      // Not sandboxed: an ordinary cross-origin frame.
+      const plain = fakeWindow({ protocol: "https:", href: `${PAGE}/x`, ancestors: [PAGE] });
+      expect(isPageAuthoredOpaqueDocument(plain.location, plain)).toBe(false);
+      // No ancestorOrigins to compare with: not accepted.
+      const unknown = fakeWindow({
+        protocol: "https:",
+        href: `${PAGE}/x`,
+        ancestors: null,
+        origin: "null",
+      });
+      expect(isPageAuthoredOpaqueDocument(unknown.location, unknown)).toBe(false);
+    });
+  });
 });
 
 describe("geolocation policy and opaque origins", () => {

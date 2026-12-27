@@ -1,3 +1,4 @@
+/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * XSLT / EXSLT date-time override.
  *
@@ -30,7 +31,6 @@ import {
   NativeString,
   NumberIsFinite,
   dateGetTime,
-  nativeCall,
   regExpTest,
   stringIndexOf,
   stringPadStart,
@@ -38,7 +38,7 @@ import {
 } from "@/shared/intrinsics";
 import { OriginalDate, spoofingEnabled, timezoneData } from "./state";
 import { getIntlBasedOffset, resolvePartsForDate } from "./timezone-helpers";
-import { installOverride } from "./function-masking";
+import { callNative, installOverride } from "./function-masking";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -158,8 +158,8 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
     installOverride(
       proto,
       "transformToFragment",
-      function (this: XSLTProcessor, source: Node, output: Document): DocumentFragment {
-        const result = nativeCall(originalTransformToFragment, this, source, output);
+      function (this: XSLTProcessor, _source: Node, _output: Document): DocumentFragment {
+        const result = callNative<DocumentFragment>(originalTransformToFragment, this, arguments);
         try {
           if (spoofingEnabled && timezoneData && result) rewriteResultDates(result);
         } catch (err) {
@@ -172,8 +172,8 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
     installOverride(
       proto,
       "transformToDocument",
-      function (this: XSLTProcessor, source: Node): Document {
-        const result = nativeCall(originalTransformToDocument, this, source);
+      function (this: XSLTProcessor, _source: Node): Document {
+        const result = callNative<Document>(originalTransformToDocument, this, arguments);
         try {
           if (spoofingEnabled && timezoneData && result) rewriteResultDates(result);
         } catch (err) {

@@ -201,6 +201,23 @@ export function accessorMaskName(kind: "get" | "set", prop: string): string {
 }
 
 /**
+ * Call `native` on `self` with the caller's own `arguments`, count included.
+ *
+ * An override that passed its named parameters on (`nativeCall(native, this, a,
+ * b)`) always handed the native that many arguments, so a call with fewer
+ * failed differently from the native's own "At least 1 argument required"
+ * (Firefox: `URL.createObjectURL.call(o)` said "could not be converted"), and
+ * `insertBefore(node)` succeeded where the native throws (issue #295
+ * verification, P3). It is the captured `Reflect.apply` (`nativeApply`),
+ * retyped, so it adds no stack frame.
+ */
+export const callNative = nativeApply as unknown as <R>(
+  native: unknown,
+  self: unknown,
+  args: IArguments | readonly unknown[]
+) => R;
+
+/**
  * Make a JS function indistinguishable from a native function by:
  * - Setting name/length to match the original
  * - Deleting the prototype property (native functions don't have one)
@@ -479,16 +496,19 @@ export function installConstructorOverride(
  *  - `native.prototype.constructor` points at the override, as
  *    `X.prototype.constructor === X` holds natively (F2).
  *
- * Call after {@link disguiseAsNative} (or another `length`/`name` fix). The
- * override must be a strict-mode `function` expression or declaration, whose own
- * keys start as `length`, `name`, `prototype`. V8's native constructors start
- * with the same three keys, so copying the rest in order reproduces V8's list.
- * SpiderMonkey's don't: Firefox lists the statics first and `prototype`,
+ * The statics are copied before `prototype` is defined. V8 creates a
+ * function's `length`, `name` and `prototype` with the function, so its list is
+ * those three and then the statics, as its natives' are. SpiderMonkey creates
+ * them lazily, on first use, and lists the statics first and `prototype`,
  * `length`, `name` last (native `Date` is `UTC, parse, now, prototype, length,
- * name`), so the override's own-key order differs from Firefox's native order.
- * That is a known gap, not yet compared in the real-browser suite, which runs
- * Chromium only. Each step is best-effort: a step that throws leaves the rest in
- * place.
+ * name`, or `…, name, length` once a page has read `name`). An override that
+ * nothing has read `length`, `name` or `prototype` of before this call, and
+ * whose `name` and `length` are its own (named by an object key, with the
+ * native's number of parameters; `Date`, `Intl.DateTimeFormat` and the other
+ * Intl constructors), gets the native's order in every case (issue #295
+ * verification, P3). One whose `name` and `length` were defined first
+ * ({@link disguiseAsNative}) keeps them first, as before. Each step is
+ * best-effort: a step that throws leaves the rest in place.
  */
 export function mirrorConstructorShape(
   override: AnyFunction,
@@ -496,17 +516,8 @@ export function mirrorConstructorShape(
   replace: Record<string, unknown> = {}
 ): void {
   const nativeProto = (native as unknown as { prototype?: object }).prototype;
-  try {
-    const protoDesc = ObjectGetOwnPropertyDescriptor(native, "prototype");
-    ObjectDefineProperty(override, "prototype", {
-      value: nativeProto,
-      writable: protoDesc?.writable ?? false,
-      enumerable: protoDesc?.enumerable ?? false,
-      configurable: protoDesc?.configurable ?? false,
-    });
-  } catch {
-    // Only reachable if `prototype` was already made non-writable — leave it.
-  }
+  // Statics before `prototype`, so SpiderMonkey lists them in the native's
+  // order (see the doc above).
   const items = ReflectOwnKeys(native);
   for (let i = 0; i < items.length; i++) {
     const key = items[i];
@@ -522,6 +533,17 @@ export function mirrorConstructorShape(
     } catch {
       // A non-configurable own key on the override already — leave it.
     }
+  }
+  try {
+    const protoDesc = ObjectGetOwnPropertyDescriptor(native, "prototype");
+    ObjectDefineProperty(override, "prototype", {
+      value: nativeProto,
+      writable: protoDesc?.writable ?? false,
+      enumerable: protoDesc?.enumerable ?? false,
+      configurable: protoDesc?.configurable ?? false,
+    });
+  } catch {
+    // Only reachable if `prototype` was already made non-writable — leave it.
   }
   try {
     ObjectSetPrototypeOf(override, ObjectGetPrototypeOf(native) as object | null);

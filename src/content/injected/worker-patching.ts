@@ -1,3 +1,4 @@
+/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * Worker constructor interception for timezone spoofing inside Workers.
  *
@@ -89,7 +90,6 @@ import {
   mapGet,
   mapSet,
   nativeBind,
-  nativeCall,
   nativeCreateObjectURL,
   stringIncludes,
   stringIndexOf,
@@ -107,6 +107,7 @@ import {
   engineTimezoneMode,
 } from "./state";
 import {
+  callNative,
   registerOverride,
   disguiseAsNative,
   mirrorConstructorShape,
@@ -123,6 +124,7 @@ import {
 import { COMPOSE_DATA_SOURCE } from "./worker-data-url";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
+import { installWorkletPatchingOn, patchedModuleWorkerUrl } from "./worklet-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -256,7 +258,7 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
   const OriginalRevokeObjectURL = nativeBind(RealmURL.revokeObjectURL, RealmURL);
 
   const spoofedCreateObjectURL = function createObjectURL(obj: Blob | MediaSource): string {
-    const url = OriginalCreateObjectURL(obj);
+    const url = callNative<string>(OriginalCreateObjectURL, undefined, arguments);
     try {
       // Only track Blobs — MediaSource URLs aren't worker-eligible and
       // hoarding their references would leak memory for `<video>`
@@ -275,7 +277,7 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
 
   const spoofedRevokeObjectURL = function revokeObjectURL(url: string): void {
     mapDelete(trackedBlobs, url);
-    return OriginalRevokeObjectURL(url);
+    callNative<void>(OriginalRevokeObjectURL, undefined, arguments);
   };
 
   // Wrap in method-shorthand (via stripConstruct) before disguising so the
@@ -722,6 +724,7 @@ function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): s
  */
 export function installWorkerPatching(): void {
   installBlobUrlTracking();
+  if (!__SAFARI__) installWorkletPatchingOn(globalThis, lookupTrackedBlob, decodeDataUrl);
   if (OriginalWorker) {
     installWorkerRelay(generateInlineWorkerPayload);
     installWorkerOverride();
@@ -761,7 +764,7 @@ function installServiceWorkerAnnouncer(): void {
     const wrappedRegister = function register(
       this: ServiceWorkerContainer,
       scriptURL: string | URL,
-      options?: RegistrationOptions
+      _options?: RegistrationOptions
     ): Promise<ServiceWorkerRegistration> {
       try {
         const announceUrl = resolveAnnounceableUrl(scriptURL, window.location.href);
@@ -770,7 +773,7 @@ function installServiceWorkerAnnouncer(): void {
         logger.debug("[worker-patching] SW announce failed:", err);
       }
 
-      return nativeCall(originalRegister, this, scriptURL, options);
+      return callNative<Promise<ServiceWorkerRegistration>>(originalRegister, this, arguments);
     };
 
     // Method-shorthand wrap (see installBlobUrlTracking) so the installed
@@ -889,12 +892,17 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         return construct(scriptURL);
       }
 
-      // Module workers with inline URLs: blob-wrapping breaks relative
-      // `import` resolution. Pass through unpatched. In practice module
-      // workers with blob/data URLs are rare — bundlers ship module
-      // workers as http URLs which hit the announce path above.
+      // Module workers with inline URLs: once the zone or language is known
+      // (settings, or an early seed), the payload is prepended in a new URL of
+      // the same scheme (`worklet-patching.ts`). A relative `import` can't
+      // resolve against a blob: or data: URL either way. Before that, they
+      // pass through unpatched: a module worker can't be held in the relay.
+      // Safari keeps its page-side behaviour (the pass-through) until measured.
       if (options?.type === "module") {
-        return construct(scriptURL);
+        const patched = __SAFARI__
+          ? null
+          : patchedModuleWorkerUrl(urlStr, lookupTrackedBlob, decodeDataUrl);
+        return construct(patched ?? scriptURL);
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -1065,4 +1073,5 @@ export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
   installBlobUrlTracking(win);
   installWorkerOverride(realm);
   installSharedWorkerOverride(realm);
+  if (!__SAFARI__) installWorkletPatchingOn(win, lookupTrackedBlob, decodeDataUrl);
 }
