@@ -57,9 +57,9 @@ describe("zone list covers the lookup's outputs", () => {
   test("file names are unique even on a case-insensitive file system", () => {
     const paths = SEED_ZONES.map((z) => seedZonePath(z)!);
     expect(new Set(paths.map((p) => p.toLowerCase())).size).toBe(SEED_ZONES.length);
-    for (const p of paths) expect(p).toMatch(/^seed\/tz\/[A-Za-z0-9_~\-/]+\.js$/);
-    expect(seedZonePath("Etc/GMT+5")).toBe("seed/tz/Etc/GMT~5.js");
-    expect(seedZonePath("Etc/GMT-5")).toBe("seed/tz/Etc/GMT-5.js");
+    for (const p of paths) expect(p).toMatch(/^content\/seed\/tz\/[A-Za-z0-9_~\-/]+\.js$/);
+    expect(seedZonePath("Etc/GMT+5")).toBe("content/seed/tz/Etc/GMT~5.js");
+    expect(seedZonePath("Etc/GMT-5")).toBe("content/seed/tz/Etc/GMT-5.js");
   });
 });
 
@@ -71,10 +71,11 @@ describe("locale list", () => {
     expect(wanted.filter((t) => seedLocalePath(t) === null)).toEqual([]);
   });
 
-  test("a file's languages are what the resolver reports on Gecko and Blink", () => {
+  test("a file's languages are what the resolver reports", () => {
     for (const tag of Object.keys(SEED_LOCALES)) {
-      expect(seedLanguages(tag), tag).toEqual(buildLanguageList(tag, "gecko"));
-      expect(seedLanguages(tag), tag).toEqual(buildLanguageList(tag, "blink"));
+      expect(seedLanguages(tag, false), tag).toEqual(buildLanguageList(tag, "gecko"));
+      expect(seedLanguages(tag, false), tag).toEqual(buildLanguageList(tag, "blink"));
+      expect(seedLanguages(tag, true), tag).toEqual(buildLanguageList(tag, "webkit"));
     }
   });
 
@@ -163,13 +164,16 @@ describe("seed files", () => {
   });
 
   test("the build writes the scope, WebRTC, zone and locale files", () => {
-    const files = new Map(buildSeedFiles());
+    const files = new Map(buildSeedFiles(false));
     expect(files.size).toBe(3 + SEED_ZONES.length + Object.keys(SEED_LOCALES).length);
     expect(files.get(seedScopePath("any"))).toContain('"s:a"');
     expect(files.get(seedScopePath("top"))).toContain('"s:t"');
     expect(files.get(SEED_WEBRTC_PATH)).toContain('"w:1"');
-    expect(files.get("seed/tz/Asia/Tokyo.js")).toContain('"z:Asia/Tokyo"');
-    expect(files.get("seed/locale/fr-FR.js")).toContain('"l:fr-FR|fr-FR,fr"');
+    expect(files.get("content/seed/tz/Asia/Tokyo.js")).toContain('"z:Asia/Tokyo"');
+    expect(files.get("content/seed/locale/fr-FR.js")).toContain('"l:fr-FR|fr-FR,fr"');
     expect(seedMessage.locale("ja", ["ja"])).toBe("l:ja|ja");
+    expect(new Map(buildSeedFiles(true)).get("content/seed/locale/fr-FR.js")).toContain(
+      '"l:fr-FR|fr-FR"'
+    );
   });
 });

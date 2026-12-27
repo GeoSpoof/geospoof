@@ -563,14 +563,14 @@ describe("registerNow", () => {
         expect(r.world).toBe("ISOLATED");
         // Every frame; the scope file decides in the page.
         expect(r.allFrames).toBe(true);
-        expect(r.js[0]).toBe("seed/scope-top.js");
+        expect(r.js[0]).toBe("content/seed/scope-top.js");
         expect(r).toHaveProperty("excludeMatches");
       }
       expect(registeredValues(batch[0]).zone).toBe(TOKYO_TZ.identifier);
       expect(registeredValues(batch[1]).zone).toBe(MEXICO_CITY_TZ.identifier);
       for (const r of batch) {
         expect(r.persistAcrossSessions).toBe(true);
-        for (const file of r.js) expect(file).toMatch(/^seed\//);
+        for (const file of r.js) expect(file).toMatch(/^content\/seed\//);
       }
     } finally {
       scripting.restore();

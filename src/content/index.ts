@@ -16,7 +16,7 @@ import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { isParentPatchedFrame } from "./frame-guard";
 import { channelNames, type ChannelNames } from "@/shared/channel";
 import { afterDocumentOpen } from "@/shared/document-open";
-import { SEED_NAME_KEY } from "@/shared/seed/event";
+import { SEED_NAME_KEY, SEED_QUEUE_KEY, seedReadyEvent } from "@/shared/seed/event";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
@@ -119,10 +119,23 @@ if (names) {
   window.addEventListener(announce, onAnnounce);
   // `document.open` erases it; add it back (`shared/document-open.ts`).
   if (!__SAFARI__) afterDocumentOpen(() => window.addEventListener(announce, onAnnounce));
-  // The seed files run in this world right after both manifest scripts and
-  // dispatch on this name (`shared/seed/event.ts`). This global is the
-  // extension's, never the page's.
-  if (!__SAFARI__) (globalThis as Record<string, unknown>)[SEED_NAME_KEY] = names.seed;
+  // The seed files run in this world and dispatch on this name
+  // (`shared/seed/event.ts`). This global is the extension's, never the page's.
+  const isolated = globalThis as Record<string, unknown>;
+  const seedName = names.seed;
+  isolated[SEED_NAME_KEY] = seedName;
+  // Those that ran before the injected script listened are sent again.
+  window.addEventListener(
+    seedReadyEvent(seedName),
+    () => {
+      const queued = isolated[SEED_QUEUE_KEY];
+      if (!Array.isArray(queued)) return;
+      for (const detail of queued) {
+        window.dispatchEvent(new CustomEvent(seedName, { detail: detail as string }));
+      }
+    },
+    { once: true }
+  );
 }
 
 /** Data dispatched to the injected script via CustomEvent. */

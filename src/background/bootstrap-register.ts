@@ -1,6 +1,5 @@
 /**
- * Early-seed registration (Firefox and Chromium): "Instant timezone
- * protection".
+ * Early-seed registration: "Instant timezone protection".
  *
  * The injected content script runs at document_start but receives the spoofing
  * settings asynchronously, which leaves a window where the *synchronous*
@@ -63,6 +62,13 @@
  *     pattern whose hosts a denied group touches (`groupsTouchHost`).
  *   - Chromium registers no site group patterns (their memory cost there is
  *     unmeasured), so a script that would need them is dropped, as before.
+ *
+ * Safari: the settings come from the containing app, which can change them
+ * while the background isn't running. The seeds then hold the previous values
+ * until the background next adopts the app's, so the first page loaded after a
+ * change in the app can give its first script the previous zone (never the
+ * real one while protection stays on). Adoption saves the settings, which
+ * re-registers. Without seeds, every page's first script read the real zone.
  *
  * Everything here is best-effort and fully guarded: if a call throws, we log
  * and register nothing, which leaves the async path.
@@ -380,7 +386,8 @@ export function planBootstrapScripts(
   const entries: SiteLocation[] = [
     ...computeEffectiveSiteLocations(settings.siteLocations, settings.proFeaturesBlocked),
   ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const mode = settings.scopeMode;
+  // As `computeEffectiveEnabled`: without Pro, Safari ignores Filters.
+  const mode = __SAFARI__ && settings.proFeaturesBlocked === true ? "all" : settings.scopeMode;
   // Content scripts match each frame's own URL, but the async path follows the
   // top-level page, so subframes are only safe when every page gets one value.
   const allFrames = mode === "all" && entries.length === 0;
@@ -594,14 +601,12 @@ let latestSettings: Settings | null = null;
  */
 let waitingForSiteGroups = false;
 
-if (!__SAFARI__) {
-  onSiteGroupCacheLoaded(() => {
-    if (!waitingForSiteGroups || latestSettings === null) return;
-    waitingForSiteGroups = false;
-    logger.debug("[bootstrap] site group data loaded; registering the seeds skipped earlier");
-    void updateBootstrapRegistration(latestSettings);
-  });
-}
+onSiteGroupCacheLoaded(() => {
+  if (!waitingForSiteGroups || latestSettings === null) return;
+  waitingForSiteGroups = false;
+  logger.debug("[bootstrap] site group data loaded; registering the seeds skipped earlier");
+  void updateBootstrapRegistration(latestSettings);
+});
 
 /**
  * The seed side of one write, of settings or of site group data; see
@@ -626,7 +631,7 @@ export interface BootstrapWriteWindow {
 }
 
 /**
- * Open a write window. Firefox and Chromium; call once per write that changes
+ * Open a write window. Call once per write that changes
  * what the seeds carry, before the storage write: every `saveSettings`, and
  * every site group data write that changes what a referenced token matches
  * (`writeSiteGroupDataReplacingBootstrap` in `site-groups.ts`). A settings
@@ -737,8 +742,7 @@ function boundedWait(job: Promise<void>): Promise<void> {
  * Register (or refresh) the document_start seeds to reflect the current
  * settings, or remove them when there's nothing to seed.
  *
- * Firefox and Chromium, best-effort; safe to call on any settings change and
- * on startup. Idempotent. Calls run one after another in call order, and the
+ * Best-effort; safe to call on any settings change and on startup. Idempotent. Calls run one after another in call order, and the
  * last call wins: without that, two overlapping calls could unregister twice,
  * then register A, then fail to register B on the duplicate ids and leave A's
  * stale files in place. A call whose settings are older (by settings revision)
@@ -750,9 +754,6 @@ function boundedWait(job: Promise<void>): Promise<void> {
  * don't stay installed.
  */
 export function updateBootstrapRegistration(settings: Settings): Promise<void> {
-  // Compiled out entirely on Safari builds: no seeds.
-  if (__SAFARI__) return Promise.resolve();
-
   const r = readRevision(settings.revision);
   if (isOlderRevision(r, newestRevision)) {
     // No generation bump: the newer registration must not be cancelled.
@@ -809,10 +810,11 @@ async function siteGroupsReadyFor(
 
 // ─────────────────────────────── Static seeds ───────────────────────────────
 //
-// Firefox and Chromium (issue #295). The plan, registered through
+// Issue #295. The plan, registered through
 // `scripting.registerContentScripts` as files from `shared/seed/catalog.ts`,
 // so it needs no optional permission and reaches opaque frames
-// (`matchOriginAsFallback`). A file carries one value and no location; the
+// (`matchOriginAsFallback`, not on Safari, whose manifest scripts don't run
+// there). A file carries one value and no location; the
 // injected script applies it in `content/injected/seed.ts`.
 
 /** Id prefix of every seed registration. The extension version follows it. */
@@ -861,7 +863,7 @@ export function planSeedRegistrations(
     if (locale !== null) {
       const localeFile = seedLocalePath(locale.tag);
       if (localeFile === null) continue;
-      if (seedLanguages(locale.tag).join(",") !== locale.languages.join(",")) continue;
+      if (seedLanguages(locale.tag, __SAFARI__).join(",") !== locale.languages.join(",")) continue;
       js.push(localeFile);
     }
     if (item.settings.webrtcProtection) js.push(SEED_WEBRTC_PATH);
@@ -871,7 +873,8 @@ export function planSeedRegistrations(
       excludeMatches: item.excludeMatches,
       js,
       allFrames: true,
-      matchOriginAsFallback: item.matches.every((m) => m.endsWith("/*")),
+      // Safari's manifest scripts don't run in opaque frames, so no listener is there.
+      matchOriginAsFallback: !__SAFARI__ && item.matches.every((m) => m.endsWith("/*")),
     });
   }
   return out;
@@ -889,7 +892,6 @@ interface SeedScriptsApi {
 }
 
 function getSeedApi(): SeedScriptsApi | null {
-  if (__SAFARI__) return null;
   try {
     const api = (browser as unknown as { scripting?: Partial<SeedScriptsApi> }).scripting;
     if (
@@ -926,6 +928,11 @@ async function removeSeeds(api: SeedScriptsApi): Promise<void> {
   if (ids.length > 0) await api.unregisterContentScripts({ ids });
 }
 
+/** WebKit reports a registration's `world` in lower case. */
+function worldKey(world: unknown): unknown {
+  return typeof world === "string" ? world.toUpperCase() : world;
+}
+
 /** A registration in a comparable form. */
 function seedKey(s: Record<string, unknown>): string {
   const list = (v: unknown): string[] =>
@@ -937,7 +944,7 @@ function seedKey(s: Record<string, unknown>): string {
     list(s.excludeMatches).sort(),
     s.allFrames === true,
     s.matchOriginAsFallback === true,
-    s.world,
+    worldKey(s.world),
     s.runAt,
   ]);
 }
@@ -953,7 +960,7 @@ function seedShapeKey(s: Record<string, unknown>): string {
     list(s.excludeMatches).sort(),
     s.allFrames === true,
     s.matchOriginAsFallback === true,
-    s.world,
+    worldKey(s.world),
     s.runAt,
   ]);
 }

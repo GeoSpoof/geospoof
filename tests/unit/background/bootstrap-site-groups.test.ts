@@ -611,7 +611,7 @@ describe("registerNow uses the store's group data", () => {
       expect(seeding([main], "https://www.twitch.tv/"), "the site location's host").toEqual([]);
       expect(groupsScript.matches).toEqual(["*://*.example.com/*"]);
       // Registered for every frame, but scoped to the top page and its opaque frames.
-      expect(groupsScript.js[0]).toBe("seed/scope-top.js");
+      expect(groupsScript.js[0]).toBe("content/seed/scope-top.js");
       expect(registeredValues(groupsScript).zone).toBe(TOKYO_TZ.identifier);
       expect(seeding([groupsScript], "https://www.example.com/")).toEqual([groupsScript]);
       expect(seeding([groupsScript], "https://stream.example.com/")).toEqual([]);

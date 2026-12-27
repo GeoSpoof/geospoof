@@ -40,7 +40,7 @@ Automatically adjusts your browser's timezone to match your spoofed location for
 
 #### Instant timezone protection
 
-GeoSpoof's settings reach a page just after it starts loading. Without help, a site that reads your timezone in that moment would get your real one. **Instant timezone protection** puts your spoofed timezone, Reported Language and WebRTC Protection in place before the page's first script runs, in the page and in the frames inside it, including `data:` and sandboxed frames. It works on Firefox and Chrome, it's on by default, and it needs no extra permission. On Firefox you can turn it off in **Settings (the ⚙ gear in the popup header)** under **Advanced**. Safari doesn't have it.
+GeoSpoof's settings reach a page just after it starts loading. Without help, a site that reads your timezone in that moment would get your real one. **Instant timezone protection** puts your spoofed timezone, Reported Language and WebRTC Protection in place before the page's first script runs, in the page and in the frames inside it, including `data:` and sandboxed frames. It works on Firefox, Chrome and Safari, it's on by default, and it needs no extra permission. On Firefox you can turn it off in **Settings (the ⚙ gear in the popup header)** under **Advanced**. In Safari, the first page you load after changing something in the GeoSpoof app can get the previous values for a moment.
 
 Some pages still get the values a moment later, and behave as they would with it off: mostly when you use Filters or per-site locations, in tabs that were already open when you installed or updated GeoSpoof (reload them), and on Chrome in frames a page creates in the first second after an update.
 
