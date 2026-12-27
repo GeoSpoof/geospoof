@@ -529,6 +529,53 @@ describe("worker payload SPOOF_CORE — the page's options, read once", () => {
       "(function () { var n = 0; return { get hour() { if (!n++) throw new Error('once'); return 'numeric'; } }; })()";
     expect(() => spoofed(formatter, throwsOnce)).toThrow("once");
   });
+  // calendar is read before timeZone with the options being converted as this.
+  const unsetting = {
+    "own assigning":
+      "{ timeZoneName: 'long', get calendar() { try { this.timeZone = undefined; } catch (e) {} return undefined; } }",
+    "own defining":
+      "{ timeZoneName: 'long', get calendar() { try { Object.defineProperty(this, 'timeZone', { value: undefined, writable: true, configurable: true }); } catch (e) {} return undefined; } }",
+    "inherited assigning":
+      "Object.create({ get calendar() { try { this.timeZone = undefined; } catch (e) {} return undefined; } }, { timeZoneName: { value: 'long', enumerable: true } })",
+    "inherited defining":
+      "Object.create({ get calendar() { try { Object.defineProperty(this, 'timeZone', { value: undefined, writable: true, configurable: true }); } catch (e) {} return undefined; } }, { timeZoneName: { value: 'long', enumerable: true } })",
+  };
+  it.each(formatters)("%s: an option getter can't unset the spoofed zone", (formatter) => {
+    for (const opts of Object.values(unsetting)) {
+      expect(spoofed(formatter, opts)).toBe(explicit(formatter, KOLKATA_LONG));
+    }
+  });
+  it("an option getter can't unset the zone resolvedOptions reports", () => {
+    const realm = spoofedDateInRealm("Asia/Kolkata");
+    for (const opts of Object.values(unsetting)) {
+      expect(
+        realm.evalInRealm<string>(
+          `new Intl.DateTimeFormat('en-US', ${opts}).resolvedOptions().timeZone`
+        )
+      ).toBe("Asia/Kolkata");
+    }
+  });
+  it.each(formatters)("%s: a null timeZone throws a RangeError, as natively", (formatter) => {
+    expect(() => spoofed(formatter, "{ timeZone: null }")).toThrow(/time ?zone/i);
+    expect(() => explicit(formatter, "{ timeZone: null }")).toThrow(/time ?zone/i);
+  });
+  it("reads no arguments for a receiver that isn't a valid Date", () => {
+    const realm = spoofedDateInRealm("Asia/Kolkata");
+    const seen = realm.evalInRealm<string>(`(function () {
+      var reads = 0;
+      var opts = function () { return { get timeZone() { reads++; throw new Error("read"); } }; };
+      var list = function () { return { get length() { reads++; throw new Error("read"); } }; };
+      var out = [];
+      ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"].forEach(function (m) {
+        out.push(new Date(NaN)[m](list(), opts()));
+        try { Date.prototype[m].call({}, list(), opts()); out.push("returned"); }
+        catch (e) { out.push(e.name); }
+      });
+      out.push(String(reads));
+      return out.join("|");
+    })()`);
+    expect(seen).toBe("Invalid Date|TypeError|Invalid Date|TypeError|Invalid Date|TypeError|0");
+  });
   it("reports an explicit zone from resolvedOptions, read once", () => {
     const realm = spoofedDateInRealm("Asia/Kolkata");
     expect(

@@ -13,7 +13,7 @@
  * Keep the two in step.
  */
 
-import { NativeObject, ObjectCreate, ObjectDefineProperty } from "@/shared/intrinsics";
+import { NativeObject, ObjectCreate, ObjectDefineProperty, dateGetTime } from "@/shared/intrinsics";
 
 /** The options to hand the native, and the zone the page asked for, if any. */
 export interface ZonedOptions {
@@ -21,7 +21,8 @@ export interface ZonedOptions {
   options: Intl.DateTimeFormatOptions;
   /**
    * The page's `timeZone` converted to a string once, as the native would, or
-   * `undefined` when the page gave none (absent, `undefined` or `null`). A
+   * `undefined` when the page gave none (absent or `undefined`). `null` becomes
+   * `"null"`, as natively, so the native throws its own RangeError for it. A
    * symbol is kept as it is, so the native throws its own TypeError for it.
    */
   explicit: string | symbol | undefined;
@@ -32,14 +33,19 @@ export interface ZonedOptions {
  * The descriptor goes through the captured `ObjectDefineProperty`, which reads
  * only its own fields, so nothing the page puts on `Object.prototype` (a `get`,
  * say) is read as part of it.
+ *
+ * The native reads the inherited options with the copy as `this`, so a page
+ * getter for an option read before `timeZone` receives the copy. `timeZone`
+ * is therefore non-writable and non-configurable: nothing the page runs during
+ * the conversion can assign or redefine it.
  */
 function withTimeZone(prototype: object | null, value: unknown): Intl.DateTimeFormatOptions {
   const copy = ObjectCreate(prototype) as Intl.DateTimeFormatOptions;
   ObjectDefineProperty(copy, "timeZone", {
     value,
-    writable: true,
+    writable: false,
     enumerable: true,
-    configurable: true,
+    configurable: false,
   });
   return copy;
 }
@@ -71,7 +77,9 @@ export function zonedOptions(options: unknown, zone: string): ZonedOptions {
   }
   const target = NativeObject(options) as { timeZone?: unknown };
   const value = target.timeZone;
-  if (value === undefined || value === null) {
+  // Only `undefined` is absent, as natively: `null` (and `document.all`) are
+  // converted below and the native judges the string.
+  if (value === undefined) {
     return {
       options: withTimeZone(target, zone),
       explicit: undefined,
@@ -85,4 +93,21 @@ export function zonedOptions(options: unknown, zone: string): ZonedOptions {
     options: withTimeZone(target, explicit),
     explicit,
   };
+}
+
+/**
+ * Whether `Date.prototype.toLocale*` reads none of its arguments for this
+ * receiver. The native checks its receiver first (a TypeError for anything
+ * but a Date) and returns "Invalid Date" for a NaN time without reading
+ * locales or options, so the wrappers hand those calls the page's arguments
+ * untouched and none of the page's getters runs.
+ */
+export function dateReadsNoArguments(receiver: unknown): boolean {
+  let time: number;
+  try {
+    time = dateGetTime(receiver);
+  } catch {
+    return true;
+  }
+  return time !== time;
 }
