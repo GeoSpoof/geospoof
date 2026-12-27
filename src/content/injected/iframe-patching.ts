@@ -50,6 +50,7 @@ import {
   addedNodesOf,
   contentWindowOf,
   eventTargetAddEventListener,
+  eventTargetOf,
   mapGet,
   mutationObserverObserve,
   nativeBind,
@@ -684,6 +685,8 @@ function installIframeOverrides(iframeWindow: Window): void {
       installFrameAccessors(iframeHTMLIFrameElementCtor.prototype, patchIframeWindow);
     }
 
+    if (__SAFARI__) installPluginFramePatching(iframeWindow);
+
     // ── 7b. Insertion wrappers on the iframe's own realm ───────────────
     installInsertionWrappers(iframeWindow as Window & typeof globalThis, scanAndPatchIframes);
 
@@ -956,6 +959,41 @@ function patchFrameElement(frame: Node): void {
   } catch {
     /* cross-origin */
   }
+}
+
+/**
+ * Safari: WebKit runs no content script in an `about:blank` `<object>` or
+ * `<embed>`, and gives it a window only when it loads, so it's patched then.
+ * Chromium and Firefox run the extension's own scripts in these frames
+ * (`frame-guard.ts`), and patching them here too would shift local times twice.
+ */
+export function installPluginFramePatching(win: Window): void {
+  const lengthGet = ObjectGetOwnPropertyDescriptor(win, "length")?.get;
+  if (!lengthGet) return;
+  eventTargetAddEventListener(
+    win.document,
+    "load",
+    (event: Event) => {
+      try {
+        const target = eventTargetOf(event) as Node;
+        const tag = nodeTypeOf(target) === 1 ? tagNameOf(target as Element) : "";
+        if (tag !== "OBJECT" && tag !== "EMBED") return;
+        const count = nativeCall(lengthGet, win) as number;
+        for (let i = 0; i < count; i++) {
+          const frame = win[i];
+          try {
+            // Frames with a URL of their own run the scripts themselves.
+            if (frame.location.protocol === "about:") patchIframeWindow(frame);
+          } catch {
+            // cross-origin
+          }
+        }
+      } catch {
+        // Not an element's load.
+      }
+    },
+    { capture: true }
+  );
 }
 
 /** Patch windows opened from the top window. Called by index.ts. */
