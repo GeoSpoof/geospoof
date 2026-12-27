@@ -55,6 +55,10 @@ describe("activation page boundary", () => {
     expect(isActivationPage("https://geospoof.com", "/de/activate", true)).toBe(true);
     expect(isActivationPage("https://geospoof.com", "/pt-BR/activate/", true)).toBe(true);
     expect(isActivationPage("https://geospoof.com", "/zh-TW/activate", true)).toBe(true);
+    // Every prefix the site serves (`geospoof-site:src/lib/i18n/locale-data.mjs`).
+    for (const code of "de es fr id ja pt-BR ru uk zh-CN zh-TW".split(" ")) {
+      expect(isActivationPage("https://geospoof.com", `/${code}/activate`, true), code).toBe(true);
+    }
     expect(isActivationPage("https://geospoof.com", "/zh-tw/activate", true)).toBe(false);
     expect(isActivationPage("https://geospoof.com", "/en/activate", true)).toBe(false);
     expect(isActivationPage("https://geospoof.com", "/de/other/activate", true)).toBe(false);
