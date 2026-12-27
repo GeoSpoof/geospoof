@@ -278,9 +278,8 @@ test.describe("default settings", () => {
     context,
     server,
   }) => {
-    // A blank popup gets its opener's overrides (window-open.ts). GeoSpoof is off
-    // in a blob: top-level page (the background judges it by its own URL), so a
-    // seed there would switch zones inside one document.
+    // window.open() gives a popup its opener's overrides (window-open.ts). They
+    // stay when it then loads a same-origin page, here a blob: one.
     const page = await context.newPage();
     await page.goto(`${server.origin}/blank`);
     const out = await page.evaluate(async () => {
@@ -314,9 +313,7 @@ test.describe("default settings", () => {
     });
     for (const [kind, r] of Object.entries(out)) {
       expect.soft(r.first, `${kind}: first script`).toBe(r.later);
-      expect
-        .soft(r.later, `${kind}: zone`)
-        .toBe(kind === "blob" ? REAL_TZ : SPOOF.timezone.identifier);
+      expect.soft(r.later, `${kind}: zone`).toBe(SPOOF.timezone.identifier);
     }
   });
 
