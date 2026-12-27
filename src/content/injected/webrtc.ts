@@ -110,24 +110,31 @@ const logger = createLogger("INJ");
  * while the two protection members never reach the page's object or any
  * prototype it can change. `iceServers: undefined` is an absent member,
  * so no page iterator runs for it either.
+ *
+ * The browser reads the inherited members with the copy as `this`, so a
+ * page getter receives the copy. The two protection members are therefore
+ * non-writable and non-configurable: nothing the page runs during the
+ * conversion can assign or redefine them.
  */
 function buildBlockingConfig(original: unknown): RTCConfiguration {
-  const prototype: object | null =
-    original === undefined || original === null ? null : (NativeObject(original) as object);
+  // `== null` on purpose: it also matches `document.all`, whose typeof is
+  // "undefined" but which isn't `=== undefined`. Treated as absent, it adds
+  // no page object to the copy's prototype chain.
+  const prototype: object | null = original == null ? null : (NativeObject(original) as object);
   const blocked = ObjectCreate(prototype) as RTCConfiguration;
   // The captured ObjectDefineProperty reads only the descriptor's own fields,
   // so a `get` or `set` the page puts on Object.prototype isn't part of it.
   ObjectDefineProperty(blocked, "iceServers", {
     value: undefined,
-    writable: true,
+    writable: false,
     enumerable: true,
-    configurable: true,
+    configurable: false,
   });
   ObjectDefineProperty(blocked, "iceTransportPolicy", {
     value: "relay",
-    writable: true,
+    writable: false,
     enumerable: true,
-    configurable: true,
+    configurable: false,
   });
   return blocked;
 }
@@ -138,12 +145,9 @@ function buildBlockingConfig(original: unknown): RTCConfiguration {
  * which throws its own TypeError for it.
  */
 function isDictionary(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === null ||
-    typeof value === "object" ||
-    typeof value === "function"
-  );
+  // `== null` covers `document.all` too (see buildBlockingConfig), so it is
+  // protected whatever minifies this file.
+  return value == null || typeof value === "object" || typeof value === "function";
 }
 
 /**

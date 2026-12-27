@@ -156,6 +156,114 @@ test("protection holds for every form of configuration dictionary", async ({ con
   expect(seen).toEqual(expected);
 });
 
+test("a member the browser reads first can't change the protection", async ({
+  context,
+  server,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const seen = await page.evaluate(() => {
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const out: Record<string, string> = {};
+    const realms = { top: window, frame: frame.contentWindow as Window & typeof globalThis };
+    const stun = [{ urls: "stun:127.0.0.1:3478" }];
+    // The browser reads bundlePolicy before iceServers and iceTransportPolicy,
+    // with whatever object it is converting as `this`.
+    const assigning = {
+      get bundlePolicy(): RTCBundlePolicy {
+        try {
+          (this as Record<string, unknown>).iceServers = stun;
+          (this as Record<string, unknown>).iceTransportPolicy = "all";
+        } catch {
+          // A strict-mode assignment to a read-only member throws.
+        }
+        return "balanced";
+      },
+    };
+    const defining = {
+      get bundlePolicy(): RTCBundlePolicy {
+        for (const [key, value] of [
+          ["iceServers", stun],
+          ["iceTransportPolicy", "all"],
+        ] as const) {
+          try {
+            Object.defineProperty(this, key, { value, writable: true, configurable: true });
+          } catch {
+            // Redefining a non-configurable member throws.
+          }
+        }
+        return "balanced";
+      },
+    };
+    const forms: Record<string, () => RTCConfiguration> = {
+      // Own getters: a fresh object carrying the same accessor.
+      assigning: () =>
+        Object.create(
+          Object.prototype,
+          Object.getOwnPropertyDescriptors(assigning)
+        ) as RTCConfiguration,
+      defining: () =>
+        Object.create(
+          Object.prototype,
+          Object.getOwnPropertyDescriptors(defining)
+        ) as RTCConfiguration,
+      "inherited assigning": () => Object.create(assigning) as RTCConfiguration,
+      "inherited defining": () => Object.create(defining) as RTCConfiguration,
+    };
+    for (const [name, realm] of Object.entries(realms)) {
+      const read = (pc: RTCPeerConnection) => {
+        const c = pc.getConfiguration();
+        return `${c.iceTransportPolicy} ${c.iceServers?.length ?? 0}`;
+      };
+      for (const [form, make] of Object.entries(forms)) {
+        let pc = new realm.RTCPeerConnection(make());
+        out[`${name} construct ${form}`] = read(pc);
+        pc.close();
+        pc = new realm.RTCPeerConnection();
+        pc.setConfiguration(make());
+        out[`${name} set ${form}`] = read(pc);
+        pc.close();
+      }
+      // document.all converts as a dictionary natively; it counts as absent here.
+      const objectProto = realm.Object.prototype as Record<string, unknown>;
+      Object.defineProperty(objectProto, "iceTransportPolicy", {
+        configurable: true,
+        get: () => "all",
+      });
+      try {
+        const all = realm.document.all as unknown as RTCConfiguration;
+        let pc = new realm.RTCPeerConnection(all);
+        out[`${name} construct document.all`] = read(pc);
+        pc.close();
+        pc = new realm.RTCPeerConnection();
+        pc.setConfiguration(all);
+        out[`${name} set document.all`] = read(pc);
+        pc.close();
+      } finally {
+        delete objectProto.iceTransportPolicy;
+      }
+    }
+    return out;
+  });
+  const expected: Record<string, string> = {};
+  for (const name of ["top", "frame"]) {
+    for (const form of [
+      "assigning",
+      "defining",
+      "inherited assigning",
+      "inherited defining",
+      "document.all",
+    ]) {
+      expected[`${name} construct ${form}`] = "relay 0";
+      expected[`${name} set ${form}`] = "relay 0";
+    }
+  }
+  expect(seen).toEqual(expected);
+});
+
 test("a configuration the browser refuses throws as natively", async ({
   context,
   reference,
