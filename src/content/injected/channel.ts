@@ -12,8 +12,6 @@
  * the private name from `window.event.type` and forge settings with it. So the
  * listener only takes `detail` with captured functions and hands it to a
  * microtask, which runs after the dispatch, when there is no current event.
- * (Safari keeps applying settings in the listener, as before; its names are the
- * public build name anyway.)
  *
  * The seed listener applies synchronously, because the page's first script
  * must already see the values. It is only open before the page's first script,
@@ -40,8 +38,7 @@ export function openSettingsChannel(receive: (detail: unknown) => void): void {
   const name = channelNames().settings;
   const listener = (event: Event): void => {
     const detail = customEventDetail(event) as unknown;
-    if (__SAFARI__) receive(detail);
-    else NativeQueueMicrotask(() => receive(detail));
+    NativeQueueMicrotask(() => receive(detail));
   };
   eventTargetAddEventListener(window, name, listener);
   // `document.open` erases the listener; add it back (`shared/document-open.ts`).

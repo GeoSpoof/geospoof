@@ -42,8 +42,8 @@
  *   scripts run, so a page could write its own names into `<html>`.
  *   It has no children yet; the parser adds them afterwards.
  *
- * Safari keeps the build's fixed names: its page-side behaviour stays as it is
- * until it can be measured (it ships into the GeoSpoof app from `main`).
+ * Safari does the same. It runs both scripts from the manifest, the content
+ * script in its own world, so the comment reaches both there too.
  */
 import { beforeFirstPageScript } from "./before-page-scripts";
 
@@ -51,11 +51,8 @@ import { beforeFirstPageScript } from "./before-page-scripts";
 declare var process: { env: Record<string, string | undefined> };
 /* eslint-enable no-var */
 
-/** The build's public event name. Safari's settings event; elsewhere it only marks the comment. */
-const BUILD_NAME: string = process.env.EVENT_NAME || "__x_evt";
-
 /** Marks our comment: the build value and a space, then the three names. */
-export const CHANNEL_MARK = `${BUILD_NAME} `;
+export const CHANNEL_MARK = `${process.env.EVENT_NAME || "__x_evt"} `;
 
 export interface ChannelNames {
   /** Event carrying settings, content script to injected script. */
@@ -82,9 +79,7 @@ let agreed: ChannelNames | null = null;
  * the DOM alone).
  */
 export function channelNames(): ChannelNames {
-  agreed ??= __SAFARI__
-    ? { settings: BUILD_NAME, announce: `${BUILD_NAME}_announce`, seed: `${BUILD_NAME}_s` }
-    : agreeNames();
+  agreed ??= agreeNames();
   return agreed;
 }
 
@@ -105,12 +100,12 @@ function agreeNames(): ChannelNames {
     return { settings, announce, seed };
   }
   const names = { settings: randomName(), announce: randomName(), seed: randomName() };
-  // Chromium runs the injected script only at document_start. A content script
+  // Chromium and Safari run the injected script only at document_start. A content script
   // the background adds to an already-loaded tab has nothing to pair with, and
   // a comment would only show the page its names. That tab may still be
   // loading ("interactive"); document_start is always "loading", where skipping
   // the comment would leave the two unpaired.
-  if (__CHROMIUM__ && document.readyState !== "loading") return names;
+  if (!__FIREFOX__ && document.readyState !== "loading") return names;
   const comment = document.createComment(
     `${CHANNEL_MARK}${names.settings} ${names.announce} ${names.seed}`
   );
