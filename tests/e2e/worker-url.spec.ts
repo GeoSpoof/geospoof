@@ -43,7 +43,11 @@ for (const kind of ["Worker", "SharedWorker", "nested Worker"] as const) {
             w.onerror = () => done("error");
           })`;
           if (kind !== "nested Worker") {
-            return (0, eval)(`(${start})`)(kind, shape) as Promise<[number, string]>;
+            const run = (0, eval)(`(${start})`) as (
+              k: string,
+              s: string
+            ) => Promise<[number, string]>;
+            return run(kind, shape);
           }
           const outer = `(${start})("Worker", ${JSON.stringify(shape)}).then(postMessage)`;
           const w = new Worker(URL.createObjectURL(new Blob([outer], { type: "text/javascript" })));
