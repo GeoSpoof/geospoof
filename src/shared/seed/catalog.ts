@@ -118,7 +118,10 @@ export function buildSeedFiles(webkit: boolean): Array<[string, string]> {
     files.push([seedZonePath(zone)!, seedFileSource(seedMessage.zone(zone))]);
   }
   for (const tag of Object.keys(SEED_LOCALES)) {
-    files.push([seedLocalePath(tag)!, seedFileSource(seedMessage.locale(tag, seedLanguages(tag, webkit)))]);
+    files.push([
+      seedLocalePath(tag)!,
+      seedFileSource(seedMessage.locale(tag, seedLanguages(tag, webkit))),
+    ]);
   }
   return files;
 }
