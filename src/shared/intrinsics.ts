@@ -108,21 +108,51 @@ const xhrResponseText =
   (Object.getOwnPropertyDescriptor(NativeXHR.prototype, "responseText")?.get as
     ((this: XMLHttpRequest) => string) | undefined);
 /**
+ * Whether XMLHttpRequest decodes a response of this type differently from a
+ * worker script, which is always UTF-8: an XML MIME type (XHR follows the XML
+ * declaration's encoding) or a `charset` parameter other than UTF-8.
+ */
+function decodesUnlikeScript(type: string): boolean {
+  const lower = stringToLowerCase(type);
+  const semi = stringIndexOf(lower, ";");
+  const essence = stringTrim(semi === -1 ? lower : stringSlice(lower, 0, semi));
+  if (
+    essence === "text/xml" ||
+    essence === "application/xml" ||
+    stringSlice(essence, -4) === "+xml"
+  ) {
+    return true;
+  }
+  if (semi === -1) return false;
+  const charset = regExpExec(/;\s*charset\s*=\s*"?([^";]*)/, stringSlice(lower, semi));
+  return charset !== null && stringTrim(charset[1]) !== "utf-8";
+}
+
+/** One synchronous GET of a `blob:` URL, optionally decoded as UTF-8. */
+function getBlobUrl(url: string, asUtf8: boolean): XMLHttpRequest {
+  const request = new (NativeXHR as typeof XMLHttpRequest)();
+  xhrOpen(request, "GET", url, false);
+  if (asUtf8) xhrOverrideMimeType(request, "text/plain;charset=utf-8");
+  xhrSend(request);
+  return request;
+}
+
+/**
  * The text and type behind a `blob:` URL, read synchronously, or null when it
  * can't be read (revoked, another origin, or refused by `connect-src`).
+ *
+ * The type comes from a read without `overrideMimeType`: Firefox reports the
+ * overridden type as the response's `content-type`. Scripts are decoded as
+ * UTF-8 whatever the blob's type says, so only where XMLHttpRequest would
+ * decode this type otherwise is the text read again, decoded as UTF-8.
  */
 export function readBlobUrl(url: string): { text: string; type: string } | null {
   if (!NativeXHR || !xhrResponseText) return null;
   try {
-    const request = new NativeXHR();
-    xhrOpen(request, "GET", url, false);
-    // Scripts are decoded as UTF-8 whatever the blob's type says.
-    xhrOverrideMimeType(request, "text/plain;charset=utf-8");
-    xhrSend(request);
-    return {
-      text: reflectApply(xhrResponseText as AnyFn, request, []) as string,
-      type: xhrGetResponseHeader(request, "content-type") ?? "",
-    };
+    let request = getBlobUrl(url, false);
+    const type = xhrGetResponseHeader(request, "content-type") ?? "";
+    if (decodesUnlikeScript(type)) request = getBlobUrl(url, true);
+    return { text: reflectApply(xhrResponseText as AnyFn, request, []) as string, type };
   } catch {
     return null;
   }
