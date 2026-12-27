@@ -5,16 +5,17 @@
  * The injected script installs its overrides at document_start, but the
  * settings arrive asynchronously, so a page's first `<script>` (and every
  * script in a `data:` or sandboxed frame, which TZP and the issue's snippet
- * read) used to see the real zone. The background registers MAIN-world
- * content scripts (`scripting.registerContentScripts`) whose files carry one
- * value each: a time zone, a Reported Language tag, or WebRTC Protection. The
- * browser runs them synchronously at document_start, after the manifest's
- * `injected.js`, without a network request, so page CSP, Permissions-Policy
- * and resource timing never see them. Each file dispatches one event on
- * `window`, named by the document's private channel (`shared/channel.ts`); the
- * injected script applies it synchronously and nothing stays behind on the page
- * (`content/injected/seed.ts`). Where there is no channel comment (Safari, a
- * frame GeoSpoof leaves alone), a file does nothing.
+ * read) used to see the real zone. The background registers content scripts
+ * (`scripting.registerContentScripts`) whose files carry one value each: a
+ * time zone, a Reported Language tag, or WebRTC Protection. They run in the
+ * content script's isolated world, synchronously at document_start after the
+ * manifest's `content.js` and `injected.js`, without a network request, so
+ * page CSP, Permissions-Policy and resource timing never see them. Each file
+ * dispatches one event on `window`, named by the document's private seed name,
+ * which the content script keeps on its isolated-world global (`event.ts`);
+ * the injected script applies it synchronously and nothing stays behind on the
+ * page (`content/injected/seed.ts`). Where the content script kept no name
+ * (Safari, a frame GeoSpoof leaves alone), a file does nothing.
  *
  * Files are static, one per value, because registered content scripts can only
  * name files (Firefox's inline `code` is limited to `userScripts`, an optional
@@ -26,9 +27,7 @@
  * to write the files.
  */
 import { SEED_LOCALES, SEED_ZONES } from "./catalog-data";
-import { seedChannelMark } from "./event";
-
-export { seedChannelMark } from "./event";
+import { SEED_NAME_KEY } from "./event";
 
 /**
  * Where a registration's seeds may apply, always the first file it names:
@@ -88,35 +87,29 @@ export const seedMessage = {
 };
 
 /**
- * A file's source: find the document's channel comment (marked with the
- * build's `eventName`) on the root element, and dispatch `message` on `window`
- * on its seed name. Block-scoped, so nothing is left on `window`.
+ * A file's source, run in the content script's isolated world: dispatch
+ * `message` on `window` on the seed name the content script kept there
+ * (`event.ts`). Nothing of it is in the page's world.
  */
-export function seedFileSource(eventName: string, message: string): string {
-  const mark = JSON.stringify(seedChannelMark(eventName));
+export function seedFileSource(message: string): string {
   return (
-    `try{for(let n=document.documentElement.firstChild;n;n=n.nextSibling){` +
-    `if(n.nodeType!==8||n.data.indexOf(${mark})!==0)continue;` +
-    `const s=n.data.slice(${mark}.length).split(" ")[2];` +
-    `if(s)window.dispatchEvent(new CustomEvent(s,{detail:${JSON.stringify(message)}}));break}}catch(e){}\n`
+    `try{const s=globalThis[${JSON.stringify(SEED_NAME_KEY)}];` +
+    `if(typeof s==="string"&&s)window.dispatchEvent(new CustomEvent(s,{detail:${JSON.stringify(message)}}))}catch(e){}\n`
   );
 }
 
 /** Every seed file a Firefox or Chromium build writes, as `[path, source]` pairs. */
-export function buildSeedFiles(eventName: string): Array<[string, string]> {
+export function buildSeedFiles(): Array<[string, string]> {
   const files: Array<[string, string]> = [
-    [seedScopePath("any"), seedFileSource(eventName, seedMessage.scope("any"))],
-    [seedScopePath("top"), seedFileSource(eventName, seedMessage.scope("top"))],
-    [SEED_WEBRTC_PATH, seedFileSource(eventName, seedMessage.webrtc())],
+    [seedScopePath("any"), seedFileSource(seedMessage.scope("any"))],
+    [seedScopePath("top"), seedFileSource(seedMessage.scope("top"))],
+    [SEED_WEBRTC_PATH, seedFileSource(seedMessage.webrtc())],
   ];
   for (const zone of SEED_ZONES) {
-    files.push([seedZonePath(zone)!, seedFileSource(eventName, seedMessage.zone(zone))]);
+    files.push([seedZonePath(zone)!, seedFileSource(seedMessage.zone(zone))]);
   }
   for (const tag of Object.keys(SEED_LOCALES)) {
-    files.push([
-      seedLocalePath(tag)!,
-      seedFileSource(eventName, seedMessage.locale(tag, seedLanguages(tag))),
-    ]);
+    files.push([seedLocalePath(tag)!, seedFileSource(seedMessage.locale(tag, seedLanguages(tag)))]);
   }
   return files;
 }

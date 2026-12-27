@@ -1,7 +1,7 @@
 /**
  * The private event names the content script (isolated world), the injected
- * script (page world) and the early seed files (page world) talk over, agreed
- * per document (issue #295 verification, P1 and P2).
+ * script (page world) and the early seed files (isolated world) talk over,
+ * agreed per document (issue #295 verification, P1 and P2).
  *
  * All three talk through DOM events on `window`, which the page shares. A name
  * fixed at build time is public in every shipped copy (`EVENT_NAME` is the same
@@ -11,11 +11,20 @@
  *
  * The content script and the injected script run at document_start, before
  * anything of the page's, in either order. The first one here appends a comment
- * holding the names to the root element; the second takes them. The seed files
- * the background registers run right after both, still before any page script,
- * and read the seed name from the same comment (`shared/seed/catalog.ts`). The
- * comment is removed before the page's first script (`beforeFirstPageScript`),
- * so no script of the document's own can read it.
+ * holding the names to the root element; the second takes them and removes it.
+ * If the second never comes, the comment is removed before the page's first
+ * script (`beforeFirstPageScript`), so no script of the document's own can read
+ * it. The seed files the background registers run right after both, in the
+ * content script's isolated world, and take the seed name from the content
+ * script there, not from the comment (`shared/seed/event.ts`).
+ *
+ * The comment goes as soon as both scripts have it because of the initial
+ * `about:blank` of a frame that a `data:` or cross-origin frame creates: both
+ * scripts run synchronously inside the creating script's `append`, which reads
+ * the frame's DOM as soon as it returns. Until the issue #295 follow-up the
+ * comment stayed for the seed files: on Chromium that script could read it
+ * (with protection on or off), and on Firefox, which removed it early there,
+ * the seed files found nothing and the frame's first script read the real zone.
  *
  * What this doesn't cover, because something of the page's is already running:
  * - a same-origin parent or opener that watches a new document with a
@@ -88,9 +97,11 @@ function agreeNames(): ChannelNames {
     if (data.indexOf(CHANNEL_MARK) !== 0) continue;
     const [settings, announce, seed] = data.slice(CHANNEL_MARK.length).split(" ");
     if (!settings || !announce || !seed) continue;
-    // Injected late (an open tab at install or update): no seed file runs
-    // after this, so nothing else needs the comment.
-    if (document.readyState !== "loading") root.removeChild(node);
+    // Both scripts have the names now, and nothing else reads the comment (the
+    // seed files take theirs from the content script). Removed at once: in an
+    // initial `about:blank` both scripts run synchronously inside the page
+    // script that made the frame, which would see it when control returns.
+    root.removeChild(node);
     return { settings, announce, seed };
   }
   const names = { settings: randomName(), announce: randomName(), seed: randomName() };

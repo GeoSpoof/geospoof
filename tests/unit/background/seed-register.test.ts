@@ -172,7 +172,7 @@ describe("seed registration", () => {
         js: ["seed/scope-any.js", "seed/tz/Asia/Tokyo.js"],
         allFrames: true,
         runAt: "document_start",
-        world: "MAIN",
+        world: "ISOLATED",
         matchOriginAsFallback: true,
         persistAcrossSessions: true,
       });

@@ -134,7 +134,7 @@ if (active) installErrorReportSanitizer();
 import "./state";
 
 // 3b. Static early seeds (Firefox, Chromium). The background registers
-//     document_start MAIN-world content scripts, one file per value, that run
+//     document_start isolated-world content scripts, one file per value, that run
 //     right after this script and dispatch the zone, Reported Language and
 //     WebRTC flag on the document's private seed event. The listener applies them
 //     synchronously, before the page's first script (issue #295).

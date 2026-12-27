@@ -28,7 +28,7 @@ const __dirname = import.meta.dirname;
  *   popup load as ES modules, but content scripts run as classic scripts)
  * - For Firefox and Chromium: writes the early-seed files under seed/
  */
-function browserTargetPlugin(target: BrowserTarget, eventName: string): Plugin {
+function browserTargetPlugin(target: BrowserTarget): Plugin {
   /** Entry point file paths that need the polyfill on Chromium builds. */
   const entryPointPatterns = [
     /src[/\\]background[/\\]index\.ts$/,
@@ -128,10 +128,10 @@ function browserTargetPlugin(target: BrowserTarget, eventName: string): Plugin {
 
       // Early seeds (issue #295): one static file per time zone, Reported
       // Language tag and WebRTC flag, which the background registers as
-      // MAIN-world content scripts (src/shared/seed/catalog.ts). Not Safari:
+      // isolated-world content scripts (src/shared/seed/catalog.ts). Not Safari:
       // its registration and match_origin_as_fallback behaviour are unmeasured.
       if (target === "firefox" || target === "chromium") {
-        for (const [file, source] of buildSeedFiles(eventName)) {
+        for (const [file, source] of buildSeedFiles()) {
           const out = resolve(__dirname, "dist", file);
           mkdirSync(resolve(out, ".."), { recursive: true });
           writeFileSync(out, source);
@@ -257,7 +257,7 @@ export default defineConfig(({ mode }) => {
       },
     },
 
-    plugins: [browserTargetPlugin(browserTarget, eventName)],
+    plugins: [browserTargetPlugin(browserTarget)],
 
     resolve: {
       alias: {

@@ -3,7 +3,7 @@
  * Language tag. A zone without a file means no seed, so the list must cover
  * every zone the time zone lookup can return.
  */
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import { SEED_GEO_TZ_VERSION, SEED_LOCALES, SEED_ZONES } from "@/shared/seed/catalog-data";
 import {
   SEED_WEBRTC_PATH,
@@ -15,6 +15,7 @@ import {
   seedScopePath,
   seedZonePath,
 } from "@/shared/seed/catalog";
+import { SEED_NAME_KEY } from "@/shared/seed/event";
 import { ZONE_COUNTRY } from "@/shared/locale/zone-country";
 import { COUNTRY_LOCALE } from "@/shared/locale/country-locale";
 import { LOCALE_SUGGESTIONS } from "@/popup/locale-suggestions";
@@ -84,10 +85,16 @@ describe("locale list", () => {
 });
 
 describe("seed files", () => {
-  test("each file dispatches its one message on the document's private seed name", () => {
-    const root = document.documentElement;
-    const comment = document.createComment("_gsu gsettings gannounce gseed1");
-    root.appendChild(comment);
+  /**
+   * Run a file as the browser does, in the content script's isolated world:
+   * its own global (`isolated`), the page's `window` and DOM.
+   */
+  function runIsolated(source: string, isolated: Record<string, unknown>): void {
+    const run = window.eval(`(function (globalThis) {${source}})`) as (g: unknown) => void;
+    run(isolated);
+  }
+
+  test("each file dispatches its one message on the seed name the content script kept", () => {
     const got: unknown[] = [];
     const listener = (e: Event): void => {
       got.push((e as CustomEvent<unknown>).detail);
@@ -95,41 +102,68 @@ describe("seed files", () => {
     window.addEventListener("gseed1", listener);
     const before = new Set(Object.keys(window));
     try {
-      // A classic script in the page's global scope, as the browser runs it.
-      window.eval(seedFileSource("_gsu", "z:Asia/Tokyo"));
+      runIsolated(seedFileSource("z:Asia/Tokyo"), { [SEED_NAME_KEY]: "gseed1" });
       expect(got).toEqual(["z:Asia/Tokyo"]);
       expect(
         Object.keys(window).filter((k) => !before.has(k)),
-        "no globals left"
+        "nothing left on the page's window"
       ).toEqual([]);
-      // Not on the build's public names, which a page could listen to.
-      expect(seedFileSource("_gsu", "z:Asia/Tokyo")).not.toContain("_gsu_s");
+    } finally {
+      window.removeEventListener("gseed1", listener);
+    }
+  });
+
+  test("without a kept name a file does nothing, and it never reads the page's DOM", () => {
+    const got: unknown[] = [];
+    const listener = (e: Event): void => {
+      got.push((e as CustomEvent<unknown>).detail);
+    };
+    window.addEventListener("gseed1", listener);
+    // The channel comment as the old page-world files read it.
+    const comment = document.createComment("_gsu gsettings gannounce gseed1");
+    document.documentElement.appendChild(comment);
+    try {
+      runIsolated(seedFileSource("z:Asia/Tokyo"), {});
+      runIsolated(seedFileSource("z:Asia/Tokyo"), { [SEED_NAME_KEY]: 7 });
+      expect(got).toEqual([]);
+      expect(seedFileSource("z:Asia/Tokyo")).not.toContain("document");
     } finally {
       window.removeEventListener("gseed1", listener);
       comment.remove();
     }
   });
 
-  test("without the channel comment, or with another build's, a file does nothing", () => {
+  test("Firefox's initial about:blank: the seeds arrive though the comment is already gone", async () => {
+    // jsdom's document reads "complete", as Firefox's initial about:blank does
+    // at document_start. The content script runs first and keeps the seed
+    // name; the injected script pairs and removes the comment at once, before
+    // the seed files run (issue #295 follow-up).
+    vi.resetModules();
+    const content = (await import("@/shared/channel")).channelNames();
+    const isolated: Record<string, unknown> = { [SEED_NAME_KEY]: content.seed };
+    vi.resetModules();
+    const injected = (await import("@/shared/channel")).channelNames();
+    expect(injected).toEqual(content);
+    const left = Array.from(document.documentElement.childNodes).filter(
+      (n) => n.nodeType === Node.COMMENT_NODE
+    );
+    expect(left, "no comment left for the page").toHaveLength(0);
     const got: unknown[] = [];
     const listener = (e: Event): void => {
       got.push((e as CustomEvent<unknown>).detail);
     };
-    window.addEventListener("gseed1", listener);
-    const other = document.createComment("__x_evt gsettings gannounce gseed1");
+    window.addEventListener(injected.seed, listener);
     try {
-      window.eval(seedFileSource("_gsu", "z:Asia/Tokyo"));
-      document.documentElement.appendChild(other);
-      window.eval(seedFileSource("_gsu", "z:Asia/Tokyo"));
-      expect(got).toEqual([]);
+      runIsolated(seedFileSource("s:a"), isolated);
+      runIsolated(seedFileSource("z:Asia/Tokyo"), isolated);
+      expect(got).toEqual(["s:a", "z:Asia/Tokyo"]);
     } finally {
-      window.removeEventListener("gseed1", listener);
-      other.remove();
+      window.removeEventListener(injected.seed, listener);
     }
   });
 
   test("the build writes the scope, WebRTC, zone and locale files", () => {
-    const files = new Map(buildSeedFiles("_gsu"));
+    const files = new Map(buildSeedFiles());
     expect(files.size).toBe(3 + SEED_ZONES.length + Object.keys(SEED_LOCALES).length);
     expect(files.get(seedScopePath("any"))).toContain('"s:a"');
     expect(files.get(seedScopePath("top"))).toContain('"s:t"');
