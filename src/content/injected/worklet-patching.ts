@@ -35,8 +35,9 @@
  *
  * Left unpatched: worklet and module-worker modules from http(s) URLs (on
  * Firefox, the response filter patches module workers but not worklets),
- * `blob:` URLs minted before GeoSpoof's script ran or revoked, and module
- * workers created before the zone or language is known.
+ * revoked `blob:` URLs, `blob:` URLs this script didn't see made where the
+ * page's `connect-src` refuses reading them, and module workers created before
+ * the zone or language is known.
  */
 import {
   engineTimezoneMode,
