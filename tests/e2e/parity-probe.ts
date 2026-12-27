@@ -87,6 +87,8 @@ export const ODD_CALLS = `async () => {
   add("appendChild wrong this", () => Node.prototype.appendChild.call({}, el()));
   add("innerHTML wrong this", () => Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML").set.call({}, ""));
   add("contentWindow wrong this", () => Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow").get.call({}));
+  add("terminate shape", () => [Worker.prototype.terminate.name, Worker.prototype.terminate.length, String(Worker.prototype.terminate)].join());
+  add("terminate wrong this", () => Worker.prototype.terminate.call({}));
   add("createObjectURL()", () => URL.createObjectURL());
   add("createObjectURL(1)", () => URL.createObjectURL(1));
   add("revokeObjectURL()", () => URL.revokeObjectURL());

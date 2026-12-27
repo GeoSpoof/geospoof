@@ -82,6 +82,10 @@ import {
   NativeMap,
   NativeString,
   NativeURL,
+  NativeWeakMap,
+  nativeApply,
+  weakMapGet,
+  weakMapSet,
   NativeWeakRef,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
@@ -114,6 +118,7 @@ import {
   mirrorConstructorShape,
   stripConstruct,
   stripExtensionFramesFromStack,
+  installOverride,
 } from "./function-masking";
 import type { AnyFunction } from "./types";
 import {
@@ -125,7 +130,11 @@ import {
 import { COMPOSE_DATA_SOURCE } from "./worker-data-url";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
-import { installWorkletPatchingOn, patchedModuleWorkerUrl } from "./worklet-patching";
+import {
+  installWorkletPatchingOn,
+  nativeRevokeObjectURL,
+  patchedModuleWorkerUrl,
+} from "./worklet-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -712,6 +721,31 @@ function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): s
   }
 }
 
+// ── Composed URLs ────────────────────────────────────────────────────
+
+/**
+ * The `blob:` URL composed for each inline worker, revoked when the page
+ * terminates it. Kept until then: the worker's code can start more workers from
+ * its own URL (`self.location.href`), as thread pools do.
+ */
+const composedUrls = new NativeWeakMap<Worker, string>();
+
+function keepComposedUrl<T extends Worker>(worker: T, url: string): T {
+  if (stringStartsWith(url, "blob:")) weakMapSet(composedUrls, worker, url);
+  return worker;
+}
+
+function installTerminateRelease(prototype: Worker): void {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the caller's `this`
+  const nativeTerminate = prototype.terminate;
+  if (typeof nativeTerminate !== "function") return;
+  installOverride(prototype, "terminate", function (this: Worker, ...args: unknown[]): void {
+    nativeApply(nativeTerminate, this, args as []);
+    const url = weakMapGet(composedUrls, this);
+    if (url !== undefined) nativeRevokeObjectURL(url);
+  });
+}
+
 // ── Worker constructor wrapper ───────────────────────────────────────
 
 /**
@@ -899,6 +933,7 @@ function scriptUrlString(url: unknown): string {
 function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   const RealWorker = realm.Worker;
   if (!RealWorker) return;
+  installTerminateRelease(RealWorker.prototype);
 
   const SpoofedWorker = function Worker(
     this: unknown,
@@ -947,7 +982,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
           : patchedModuleWorkerUrl(urlStr, lookupTrackedBlob, decodeDataUrl);
         if (patched === null) return construct(scriptURL);
         try {
-          return construct(patched);
+          return keepComposedUrl(construct(patched), patched);
         } catch (err) {
           // A page that enforces Trusted Types refuses our string; its own
           // TrustedScriptURL must still work.
@@ -982,7 +1017,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       try {
         if (stringStartsWith(urlStr, "blob:")) {
           const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
-          if (blobUrl) return construct(blobUrl);
+          if (blobUrl) return keepComposedUrl(construct(blobUrl), blobUrl);
           // Couldn't read the source (revoked, cross-origin, etc.) —
           // fall through to unpatched rather than re-injecting an
           // `importScripts(blob:)` bootstrap that would be blocked
@@ -993,7 +1028,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         const source = decodeDataUrl(urlStr);
         if (source !== null) {
           const patchedUrl = createPatchedBlobUrl(source, payload);
-          return construct(patchedUrl);
+          return keepComposedUrl(construct(patchedUrl), patchedUrl);
         }
         // Couldn't decode — fall through to unpatched.
         return construct(scriptURL);
