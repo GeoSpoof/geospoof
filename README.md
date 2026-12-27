@@ -150,14 +150,20 @@ This is separate from the **Language** setting further down the same panel, whic
 
 The browser extension keeps your **browser** private. GeoSpoof GPS goes a level deeper: it moves your iPhone or iPad's **real, system-level GPS** to the location you choose, so location-aware apps across the whole device match it — not just Safari.
 
-- **Whole-device, not just the browser** — sets the OS-level location every app reads, driven from a companion app for Mac.
-- **Secure one-time pairing** — set up from your Mac over a secure pairing. No jailbreak.
+- **Whole-device, not just the browser** — sets the OS-level location every app reads, driven from a companion app for Mac or Windows.
+- **Secure one-time pairing** — set up from your computer over a secure pairing. No jailbreak.
 - **Fully reversible** — reverts to your real GPS the moment you turn it off.
 - **Private by design** — same no-account, no-tracking stance as the extension. Built for privacy and for testing location-based features; not designed for AR games.
 
-GeoSpoof GPS is an optional **Pro** feature — browser and Safari spoofing stay free. It ships as a signed, notarized macOS app.
+GeoSpoof GPS is an optional **Pro** feature — browser and Safari spoofing stay free. It's a signed app for macOS and Windows.
 
 **Download it at [geospoof.com/gps](https://geospoof.com/gps?utm_source=github&utm_medium=readme).**
+
+On a Mac, you can also install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask geospoof-gps
+```
 
 > GeoSpoof GPS is a separate, closed-source product and is **not** part of this repository — this repo is the open-source browser extension. See the [Privacy Policy](PRIVACY_POLICY.md) for exactly what each surface sends and to whom.
 
