@@ -10,15 +10,23 @@
  * with Tokyo spoofed from Los Angeles, `new Date(2020, 0, 1, 12).getHours()`
  * returned 19 on Firefox 162 and Chromium 160.
  *
- * Both checks are needed. A readable parent under an unreadable top is an
+ * Only `<iframe>` windows are patched by the parent. A window in `<object>`,
+ * `<embed>` or `<frame>` runs these scripts itself.
+ *
+ * Both parent checks are needed. A readable parent under an unreadable top is an
  * `about:blank` frame inside a cross-origin frame, and the injected script
  * skips iframe patching there (`isCrossOriginFrame`), so nothing else covers
  * it. Opaque frames (`data:`, sandboxed) can't read their parent at all.
  */
+import { tagNameOf } from "@/shared/intrinsics";
+
 export function isParentPatchedFrame(win: Window = window): boolean {
   try {
     if (win === win.top) return false;
     if (win.location.protocol !== "about:") return false;
+    const owner = win.frameElement;
+    // The saved getter: the element is the parent's, and so is its `tagName`.
+    if (owner && tagNameOf(owner) !== "IFRAME") return false;
     // Each read throws a SecurityError when that window is cross-origin.
     void win.parent.location.href;
     void win.top?.location.href;

@@ -449,6 +449,10 @@ export const tagNameOf = getter<string>(
   typeof Element === "function" ? Element.prototype : undefined,
   "tagName"
 );
+export const eventTargetOf = getter<EventTarget | null>(
+  typeof Event === "function" ? Event.prototype : undefined,
+  "target"
+);
 export const addedNodesOf = getter<NodeList>(
   typeof MutationRecord === "function" ? MutationRecord.prototype : undefined,
   "addedNodes"

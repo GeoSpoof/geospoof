@@ -620,6 +620,19 @@ export function computeEffectiveEnabled(args: {
     return false;
   }
 
+  // Per-site filtering (allowlist/denylist) is Pro-gated on iOS Safari. When
+  // the app signals proFeaturesBlocked, force "all" so a free user always
+  // spoofs everywhere and can't narrow scope. Fail-open + Safari-only.
+  const effectiveMode: ScopeMode =
+    __SAFARI__ && args.proFeaturesBlocked === true ? "all" : scopeMode;
+
+  // A `blob:` page with an opaque origin, such as a sandboxed frame's pop-up,
+  // names no site. Scripts run in it, so it's spoofed wherever that needs no
+  // site: not in allowlist mode, which spoofs only the sites listed.
+  if (topLevelUrl.startsWith("blob:null/")) {
+    return effectiveMode !== "allowlist";
+  }
+
   // Req 6.9: an unparseable URL or a URL with no derivable hostname means we
   // cannot make a scoping decision ⇒ do not spoof. (Typed patterns match the
   // full URL below; only site group tokens match this hostname.)
@@ -638,11 +651,6 @@ export function computeEffectiveEnabled(args: {
     return false;
   }
 
-  // Per-site filtering (allowlist/denylist) is Pro-gated on iOS Safari. When
-  // the app signals proFeaturesBlocked, force "all" so a free user always
-  // spoofs everywhere and can't narrow scope. Fail-open + Safari-only.
-  const effectiveMode: ScopeMode =
-    __SAFARI__ && args.proFeaturesBlocked === true ? "all" : scopeMode;
   // Req 6.3/6.4/6.5: resolve against the active scope mode, matching the full
   // top-level URL (typed entries) and its host (group tokens) against the
   // active list (Req 6.1, 6.4, 6.5).

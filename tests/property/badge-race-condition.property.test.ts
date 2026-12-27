@@ -112,7 +112,6 @@ const restrictedUrlArb = fc.oneof(
   fc.constant("resource://gre/modules/foo.js"),
   fc.constant("view-source:https://example.com"),
   fc.constant("data:text/html,<h1>hi</h1>"),
-  fc.constant("blob:null/uuid"),
   fc.constant("file:///home/user/doc.html"),
   fc.constant("https://addons.mozilla.org/en-US/firefox/addon/geospoof/"),
   fc.constant("https://addons.mozilla.org/"),
