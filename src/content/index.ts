@@ -93,7 +93,7 @@ const idleFrame = !__SAFARI__ && isParentPatchedFrame();
 /**
  * This document's settings and announce event names, agreed with the injected
  * script at document_start (`shared/channel.ts`). Not taken in an idle frame,
- * which must leave the DOM alone. On Safari, the build's fixed names.
+ * which must leave the DOM alone.
  */
 const names: ChannelNames | null = idleFrame ? null : channelNames();
 
