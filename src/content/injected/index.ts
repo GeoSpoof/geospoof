@@ -55,13 +55,13 @@
 //
 // 5. Extension initialization race — Overrides install at
 //    document_start, but spoofing settings arrive asynchronously
-//    (50-250ms on cold page loads). On Firefox and Chromium the static
-//    early seeds (seed.ts) hand most pages and frames their zone,
-//    language and WebRTC flag before their first script; where no seed
-//    applies (some Filters and per-site location setups, Safari), a
-//    script that reads timezone synchronously in <head> can still win
-//    that race. Dedicated inline workers created in this window are
-//    held until settings arrive (worker-relay.ts).
+//    (50-250ms on cold page loads). The static early seeds (seed.ts)
+//    hand most pages and frames their zone, language and WebRTC flag
+//    before their first script; where no seed applies (some Filters and
+//    per-site location setups), a script that reads the timezone
+//    synchronously in <head> can still win that race. Dedicated inline
+//    workers created in this window are held until settings arrive
+//    (worker-relay.ts).
 //
 // 6. IP geolocation mismatch — The extension does not mask the
 //    user's IP address. Fingerprinting scripts cross-check public

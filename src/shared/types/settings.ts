@@ -222,7 +222,8 @@ export interface Settings {
    * "Instant timezone protection" (Firefox): register packaged files so a
    * page's first script already sees the spoofed values (see
    * `background/bootstrap-register.ts`). On by default. Turning it off saves
-   * the memory that large site groups cost with it on. No effect elsewhere.
+   * the memory that large site groups cost with it on. Other browsers have no
+   * switch for it, and register the files while it's on.
    */
   earlyProtection: boolean;
   /** Whether the user has completed onboarding */

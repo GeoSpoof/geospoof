@@ -3,7 +3,7 @@
  * All cross-module state is centralized here with controlled access via setters.
  */
 
-import { NativeMap, NativeWeakSet, nativeBind } from "@/shared/intrinsics";
+import { NativeWeakSet, nativeBind, NativeWeakMap } from "@/shared/intrinsics";
 import type { SpoofedLocation, TimezoneData, LocaleData, AnyFunction } from "./types";
 import {
   decideNativeFractionalOffset,
@@ -47,7 +47,9 @@ export const componentsViaShortOffset: boolean = detectComponentsViaShortOffset(
 
 // ── Override registry ────────────────────────────────────────────────
 
-export const overrideRegistry = new NativeMap<AnyFunction, string>();
+// Weak: a removed frame's overrides are keys here, and a strong map would keep
+// the frame alive until the page closes.
+export const overrideRegistry = new NativeWeakMap<AnyFunction, string>();
 
 // ── Explicit timezone instances tracking ─────────────────────────────
 
