@@ -125,6 +125,15 @@ export const ODD_CALLS = `async () => {
   add("number.toLocaleString wrong this", () => Number.prototype.toLocaleString.call("x"));
   add("localeCompare()", () => "a".localeCompare());
   add("language wrong this", () => Object.getOwnPropertyDescriptor(Navigator.prototype, "language").get.call({}));
+  if (globalThis.Temporal) for (const T of ["Instant", "ZonedDateTime", "PlainDate", "Duration"]) {
+    const fn = Temporal[T].prototype.toLocaleString;
+    add(T + ".toLocaleString shape", () => [fn.name, fn.length, "prototype" in fn, String(fn)].join());
+    add(T + ".toLocaleString wrong this", () => fn.call({}));
+    add(T + ".toLocaleString(,null)", () => fn.call(T === "Duration" ? Temporal.Duration.from({ hours: 1 })
+      : T === "Instant" ? Temporal.Instant.fromEpochMilliseconds(0)
+      : T === "PlainDate" ? Temporal.PlainDate.from("2024-01-15")
+      : Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO("UTC"), "en", null));
+  }
   if (globalThis.Temporal) for (const m of ["timeZoneId","zonedDateTimeISO","plainDateTimeISO","plainDateISO","plainTimeISO"]) {
     add("Temporal." + m + "(bad)", () => Temporal.Now[m]("No/Where"));
     add("Temporal." + m + "(1)", () => Temporal.Now[m](1));

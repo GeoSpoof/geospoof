@@ -2,8 +2,9 @@
  * Temporal API overrides.
  *
  * Feature-detects the Temporal API and overrides `Temporal.Now` methods
- * to return the spoofed timezone when enabled. No-ops gracefully if
- * Temporal is unavailable.
+ * to return the spoofed timezone when enabled, and each type's
+ * `toLocaleString` to use the spoofed zone and Reported Language. No-ops
+ * gracefully if Temporal is unavailable.
  *
  * Exposes two entry points:
  *   - `installTemporalOverrides()` — installs on the top-level realm.
@@ -16,9 +17,48 @@
 import { ObjectGetOwnPropertyDescriptor, nativeBind, nativeCall } from "@/shared/intrinsics";
 import { spoofingEnabled, timezoneData } from "./state";
 import { installOverride, installScrubbedAccessor } from "./function-masking";
+import { resolveEffectiveLocales } from "./locale-overrides";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
+
+/**
+ * The types whose `toLocaleString` formats in the default locale. `Instant`
+ * also formats in the default zone; `ZonedDateTime` carries its own and
+ * refuses a `timeZone` option, and the plain types have none.
+ */
+const FORMATTED_TYPES = [
+  "Instant",
+  "ZonedDateTime",
+  "PlainDateTime",
+  "PlainDate",
+  "PlainTime",
+  "PlainYearMonth",
+  "PlainMonthDay",
+  "Duration",
+] as const;
+
+function installToLocaleStringOverrides(temporalNs: object): void {
+  for (let i = 0; i < FORMATTED_TYPES.length; i++) {
+    const name = FORMATTED_TYPES[i];
+    const proto = (temporalNs as Record<string, { prototype?: object } | undefined>)[name]
+      ?.prototype as { toLocaleString?: (...args: unknown[]) => string } | undefined;
+    const native = proto?.toLocaleString;
+    if (!proto || typeof native !== "function") continue;
+    const usesZone = name === "Instant";
+    installOverride(proto, "toLocaleString", function (this: unknown, ...args: unknown[]): string {
+      const locales = args[0] as string | string[] | undefined;
+      const options = args[1] as Intl.DateTimeFormatOptions | null | undefined;
+      // The native throws for null options; merging them would hide that.
+      if (options === null) return nativeCall(native, this, locales, options);
+      const zoned =
+        usesZone && spoofingEnabled && timezoneData && options?.timeZone == null
+          ? { ...options, timeZone: timezoneData.identifier }
+          : options;
+      return nativeCall(native, this, resolveEffectiveLocales(locales), zoned);
+    });
+  }
+}
 
 /**
  * Install `Temporal.Now` + `Temporal.ZonedDateTime` overrides on the
@@ -37,6 +77,7 @@ export function installTemporalOverridesOn(temporalNs: NonNullable<typeof Tempor
     // strict type-checking since the eslint TS parser cannot resolve the ambient
     // Temporal declarations inside this IIFE.
 
+    installToLocaleStringOverrides(temporalNs);
     const TemporalNow: TemporalNow = temporalNs.Now;
 
     // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here, or called with an explicit receiver
