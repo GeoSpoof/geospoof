@@ -1062,6 +1062,31 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
     __installNow("zonedDateTimeISO", function zonedDateTimeISO(tz) {
       return __origZDTISO(tz === undefined ? __tz_id : tz);
     });
+
+    // toLocaleString formats in the default zone (Instant) and locale.
+    var __patchTemporalFormat = function(name) {
+      var proto = Temporal[name] && Temporal[name].prototype;
+      var d = proto && __i_objectGetOwnPropertyDescriptor(proto, "toLocaleString");
+      if (!d || typeof d.value !== "function") return;
+      var native = d.value;
+      __define(proto, "toLocaleString", {
+        value: __nativeMethod(function toLocaleString() {
+          var args = __i_slice(arguments);
+          var options = args[1];
+          if (options === null) return __i_call(native, this, args[0], null);
+          if (name === "Instant" && (options === undefined || (typeof options === "object" && options.timeZone == null))) {
+            options = __assign({}, options || {});
+            options.timeZone = __tz_id;
+          }
+          return __i_call(native, this, __localeOr(args[0]), options);
+        }, "toLocaleString", 0),
+        writable: d.writable,
+        configurable: d.configurable,
+        enumerable: d.enumerable
+      });
+    };
+    var __formatted = ["Instant", "ZonedDateTime", "PlainDateTime", "PlainDate", "PlainTime", "PlainYearMonth", "PlainMonthDay", "Duration"];
+    for (var __ti = 0; __ti < __formatted.length; __ti++) __patchTemporalFormat(__formatted[__ti]);
   } catch(e) {
     // Temporal override failed — leave originals in place.
   }
