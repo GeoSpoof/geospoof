@@ -23,6 +23,9 @@ import {
   stringMatch,
   stringPadStart,
   stringTrim,
+  NativeMap,
+  mapGet,
+  mapSet,
 } from "@/shared/intrinsics";
 import type { TimezoneData } from "./types";
 import {
@@ -126,6 +129,28 @@ export const WEEKDAY_TO_NUMBER: Record<string, number> = {
   Sat: 6,
 };
 
+// ── Formatters ───────────────────────────────────────────────────────
+// Building an Intl.DateTimeFormat costs tens of times more than using one, and
+// code like a calendar asks for thousands of offsets, so one is kept per zone.
+const partsFormatters = new NativeMap<string, Intl.DateTimeFormat>();
+const offsetFormatters = new NativeMap<string, Intl.DateTimeFormat>();
+const longNameFormatters = new NativeMap<string, Intl.DateTimeFormat>();
+
+function formatterFor(
+  cache: Map<string, Intl.DateTimeFormat>,
+  timezoneId: string,
+  options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+  let formatter = mapGet(cache, timezoneId);
+  if (!formatter) {
+    options.timeZone = timezoneId;
+    // Throws for a zone the engine doesn't have, so nothing bad is kept.
+    formatter = new OriginalDateTimeFormat("en-US", bareObject(options));
+    mapSet(cache, timezoneId, formatter);
+  }
+  return formatter;
+}
+
 // ── Single-entry cache for resolvePartsForDate ───────────────────────
 let _partsCacheEpoch = NaN;
 let _partsCacheTz = "";
@@ -148,20 +173,16 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
     return _partsCacheValue;
   }
 
-  const fmt = new OriginalDateTimeFormat(
-    "en-US",
-    bareObject({
-      timeZone: timezoneId,
-      weekday: "short",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-      hour12: false,
-    })
-  );
+  const fmt = formatterFor(partsFormatters, timezoneId, {
+    weekday: "short",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    hour12: false,
+  });
 
   const parts = dateTimeFormatFormatToParts(fmt, date);
 
@@ -316,13 +337,9 @@ export function getIntlBasedOffset(date: Date, timezoneId: string, fallbackOffse
     return _offsetCacheValue;
   }
   try {
-    const formatter = new OriginalDateTimeFormat(
-      "en-US",
-      bareObject({
-        timeZone: timezoneId,
-        timeZoneName: "shortOffset",
-      })
-    );
+    const formatter = formatterFor(offsetFormatters, timezoneId, {
+      timeZoneName: "shortOffset",
+    });
     const parts = dateTimeFormatFormatToParts(formatter, date);
     const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
     const result = parseGMTOffset(tzPart?.value ?? "GMT");
@@ -372,13 +389,7 @@ export function formatGMTOffset(offsetMinutes: number): string {
 /** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
 export function getLongTimezoneName(date: Date, timezoneId: string): string {
   try {
-    const formatter = new OriginalDateTimeFormat(
-      "en-US",
-      bareObject({
-        timeZone: timezoneId,
-        timeZoneName: "long",
-      })
-    );
+    const formatter = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
     const parts = dateTimeFormatFormatToParts(formatter, date);
     const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
     return tzPart?.value ?? timezoneId;
