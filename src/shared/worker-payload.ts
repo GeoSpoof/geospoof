@@ -124,18 +124,21 @@ function __bare(object) {
 // content/injected/intl-arguments.ts: the timeZone is read once, and the native
 // gets a copy that inherits every other option from the page's object (Object()
 // of it, as the native's ToObject, so a string, number or function counts too)
-// and carries the zone read, or \`zone\` when the page gave none (absent,
-// undefined or null). undefined options give a copy with no prototype; null
-// must not reach this, the native throws for it. A symbol zone is kept so the
-// native throws its own TypeError.
+// and carries the zone read, or \`zone\` when the page gave none (absent or
+// undefined; null becomes "null", as natively, and the native throws for it).
+// undefined options give a copy with no prototype; null options must not reach
+// this, the native throws for them. A symbol zone is kept so the native throws
+// its own TypeError. The native reads the other options with the copy as this,
+// so the copy's timeZone is non-writable and non-configurable: a page getter
+// for an option read earlier can't change it.
 var __i_globalObject = Object;
 function __zoned(opts, zone) {
   var target = opts === undefined ? null : __i_globalObject(opts);
   var value = target === null ? undefined : target.timeZone;
-  var explicit = value !== undefined && value !== null;
+  var explicit = value !== undefined;
   if (explicit && typeof value !== "string" && typeof value !== "symbol") value = __i_globalString(value);
   var copy = __i_create(target);
-  __define(copy, "timeZone", { value: explicit ? value : zone, writable: true, enumerable: true, configurable: true });
+  __define(copy, "timeZone", { value: explicit ? value : zone, writable: false, enumerable: true, configurable: false });
   return { options: copy, explicit: explicit };
 }
 var __i_weakRefDeref = typeof WeakRef === "function" ? WeakRef.prototype.deref : null;
@@ -479,10 +482,17 @@ Date.prototype.getTimezoneOffset = spoofedGTZO;
 var origTLS = Date.prototype.toLocaleString;
 var origTLDS = Date.prototype.toLocaleDateString;
 var origTLTS = Date.prototype.toLocaleTimeString;
+// The native checks its receiver first and returns "Invalid Date" for a NaN
+// time without reading locales or options; for those the page's arguments go
+// to the native untouched, so none of the page's getters runs.
+function __dateReadsNoArguments(d) {
+  try { return __i_globalIsNaN(__i_dateGetTime(d)); } catch (e) { return true; }
+}
 var spoofedTLS = __nativeMethod(function toLocaleString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLS, this, args[0], null);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLS, this, args[0], args[1]);
   // No locale asked for means the Reported Language, as on the page. Locales
   // first, then options (read once): the order the native reads them in.
   var loc = __localeOr(args[0]);
@@ -492,6 +502,7 @@ var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLDS, this, args[0], null);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLDS, this, args[0], args[1]);
   // No locale asked for means the Reported Language, as on the page. Locales
   // first, then options (read once): the order the native reads them in.
   var loc = __localeOr(args[0]);
@@ -501,6 +512,7 @@ var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLTS, this, args[0], null);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLTS, this, args[0], args[1]);
   // No locale asked for means the Reported Language, as on the page. Locales
   // first, then options (read once): the order the native reads them in.
   var loc = __localeOr(args[0]);

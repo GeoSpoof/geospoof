@@ -3,9 +3,10 @@
  * browser reads them, in the page, a same-origin frame and a worker:
  *
  * - options: one that answers differently on a second read, `timeZone:
- *   undefined`, options that aren't a plain object, inherited options and an
- *   option that throws all behave as natively, with the spoofed zone as the
- *   default;
+ *   undefined` or `null`, options that aren't a plain object, inherited
+ *   options, an option getter that unsets `timeZone` on the object being
+ *   converted, an option that throws and a receiver that isn't a valid Date
+ *   all behave as natively, with the spoofed zone as the default;
  * - locales: a list whose `length` answers differently on a second read, a
  *   plain object tagged as an `Intl.Locale`, an empty list and a list element
  *   that converts to a tag all behave as natively, with the Reported Language
@@ -43,6 +44,28 @@ const READ = `() => {
     return { get hour() { if (!reads++) throw new Error("once"); return "numeric"; } };
   };
   const fn = () => Object.assign(function () {}, { timeZoneName: "long" });
+  // calendar is read before timeZone, with the options being converted as
+  // this; natively that is the page's object, whose timeZone it then unsets.
+  const unsetting = {
+    assigning() {
+      try { this.timeZone = undefined; } catch (e) {}
+      return undefined;
+    },
+    defining() {
+      try { Object.defineProperty(this, "timeZone", { value: undefined, writable: true, configurable: true }); } catch (e) {}
+      return undefined;
+    },
+  };
+  const getters = {};
+  for (const [how, get] of Object.entries(unsetting)) {
+    getters["own " + how] = () => Object.defineProperties({}, {
+      timeZoneName: { value: "long", enumerable: true, writable: true, configurable: true },
+      calendar: { get, enumerable: true, configurable: true },
+    });
+    getters["inherited " + how] = () => Object.create(Object.defineProperty({}, "calendar", { get, configurable: true }), {
+      timeZoneName: { value: "long", enumerable: true, writable: true, configurable: true },
+    });
+  }
   const out = { zone };
   for (const [name, format] of Object.entries(formatters)) {
     const long = format({ timeZoneName: "long", timeZone: zone });
@@ -53,6 +76,9 @@ const READ = `() => {
     out[name + " number"] = format(5) === format({ timeZone: zone });
     out[name + " inherited"] =
       format(Object.create({ timeZoneName: "short" })) === format({ timeZoneName: "short", timeZone: zone });
+    for (const [getter, make] of Object.entries(getters)) {
+      out[name + " " + getter + " calendar getter"] = format(make()) === long;
+    }
     try {
       format(throwsOnce());
       out[name + " throws"] = "returned";
@@ -63,11 +89,33 @@ const READ = `() => {
   const resolved = (o) => new Intl.DateTimeFormat("en-US", o).resolvedOptions().timeZone;
   out["resolvedOptions read once"] = resolved(flipping()) === "UTC";
   out["resolvedOptions timeZone undefined"] = resolved({ timeZone: undefined }) === zone;
+  for (const [getter, make] of Object.entries(getters)) {
+    out["resolvedOptions " + getter + " calendar getter"] = resolved(make()) === zone;
+  }
+  // A null timeZone is the string "null", which the browser refuses.
+  const errorName = (f) => { try { f(); return "returned"; } catch (e) { return e.name; } };
+  out["DateTimeFormat timeZone null"] = errorName(() => new Intl.DateTimeFormat("en-US", { timeZone: null }));
+  out["toLocaleString timeZone null"] = errorName(() => date.toLocaleString("en-US", { timeZone: null }));
+  // A receiver that isn't a valid Date reads none of the arguments.
+  let reads = 0;
+  const counting = () => ({ get timeZone() { reads++; throw new Error("read"); } });
+  const list = () => ({ get length() { reads++; throw new Error("read"); } });
+  for (const method of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+    out[method + " invalid date"] = [
+      () => new Date(NaN)[method](list(), counting()),
+      () => new Date(NaN)[method](undefined, counting()),
+    ]
+      .map((f) => { try { return f(); } catch (e) { return "threw " + e.message; } })
+      .join(" ");
+    out[method + " not a date"] = errorName(() => Date.prototype[method].call({}, list(), counting()));
+  }
+  out["arguments read for no valid Date"] = reads;
   return out;
 }`;
 
-function expected(zone: string): Record<string, string | boolean> {
-  const out: Record<string, string | boolean> = { zone };
+const GETTERS = ["own assigning", "inherited assigning", "own defining", "inherited defining"];
+function expected(zone: string): Record<string, string | boolean | number> {
+  const out: Record<string, string | boolean | number> = { zone };
   for (const name of [
     "toLocaleString",
     "toLocaleDateString",
@@ -87,9 +135,18 @@ function expected(zone: string): Record<string, string | boolean> {
       out[`${name} ${key}`] = true;
     }
     out[`${name} throws`] = "once";
+    for (const getter of GETTERS) out[`${name} ${getter} calendar getter`] = true;
   }
   out["resolvedOptions read once"] = true;
   out["resolvedOptions timeZone undefined"] = true;
+  for (const getter of GETTERS) out[`resolvedOptions ${getter} calendar getter`] = true;
+  out["DateTimeFormat timeZone null"] = "RangeError";
+  out["toLocaleString timeZone null"] = "RangeError";
+  for (const method of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+    out[`${method} invalid date`] = "Invalid Date Invalid Date";
+    out[`${method} not a date`] = "TypeError";
+  }
+  out["arguments read for no valid Date"] = 0;
   return out;
 }
 

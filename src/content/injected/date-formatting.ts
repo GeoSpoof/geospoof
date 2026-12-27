@@ -45,7 +45,7 @@ import {
 } from "./state";
 import { installOverride } from "./function-masking";
 import { resolveEffectiveLocales } from "./locale-overrides";
-import { zonedOptions } from "./intl-arguments";
+import { dateReadsNoArguments, zonedOptions } from "./intl-arguments";
 import { createLogger } from "@/shared/utils/debug-logger";
 import {
   resolvePartsForDate,
@@ -268,12 +268,13 @@ export function installDateFormattingOverridesOn(
       "toLocaleString",
       function (this: Date, locales?: string | string[], options?: unknown): string {
         // The native throws for null options; merging them would hide that.
-        if (options === null)
+        // A receiver that isn't a valid Date reads no arguments at all.
+        if (options === null || dateReadsNoArguments(this))
           return nativeCall(
             originals.toLocaleString,
             this,
             locales as string,
-            options as unknown as Intl.DateTimeFormatOptions
+            options as Intl.DateTimeFormatOptions
           );
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
@@ -303,12 +304,13 @@ export function installDateFormattingOverridesOn(
       "toLocaleDateString",
       function (this: Date, locales?: string | string[], options?: unknown): string {
         // The native throws for null options; merging them would hide that.
-        if (options === null)
+        // A receiver that isn't a valid Date reads no arguments at all.
+        if (options === null || dateReadsNoArguments(this))
           return nativeCall(
             originals.toLocaleDateString,
             this,
             locales as string,
-            options as unknown as Intl.DateTimeFormatOptions
+            options as Intl.DateTimeFormatOptions
           );
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
@@ -338,12 +340,13 @@ export function installDateFormattingOverridesOn(
       "toLocaleTimeString",
       function (this: Date, locales?: string | string[], options?: unknown): string {
         // The native throws for null options; merging them would hide that.
-        if (options === null)
+        // A receiver that isn't a valid Date reads no arguments at all.
+        if (options === null || dateReadsNoArguments(this))
           return nativeCall(
             originals.toLocaleTimeString,
             this,
             locales as string,
-            options as unknown as Intl.DateTimeFormatOptions
+            options as Intl.DateTimeFormatOptions
           );
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
