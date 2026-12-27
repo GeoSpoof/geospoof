@@ -386,11 +386,16 @@ function isTopFrame(): boolean {
   }
 }
 
-/** Why settings are being requested: first load, a bfcache restore, or prerender activation. */
-type SettingsRequestReason = "load" | "pageshow" | "prerenderingchange";
+/**
+ * Why settings are being requested: first load, a bfcache restore, prerender
+ * activation, or (Safari) the page being returned to.
+ */
+type SettingsRequestReason = "load" | "pageshow" | "prerenderingchange" | "return";
 
 /** Incremented per request, so only the newest reply is applied. */
 let settingsRequestSeq = 0;
+/** When the newest request was sent (`now()`). */
+let settingsRequestedAt = 0;
 
 /**
  * Ask the background for this page's settings and dispatch the reply.
@@ -413,6 +418,7 @@ function requestSettings(reason: SettingsRequestReason): void {
   // Timing probes for cold-start diagnosis. Routed through logger.debug
   // so they're silent by default and surface when debug logging is on.
   const sentAt = now();
+  settingsRequestedAt = sentAt;
   logger.debug(
     `Sending GET_SETTINGS to background (reason=${reason}, page-start=${sentAt.toFixed(1)}ms)`
   );
@@ -455,6 +461,23 @@ if (!idleFrame)
       requestSettings("pageshow");
     }
   });
+
+// Safari: the user changes settings in the GeoSpoof app, and coming back to
+// Safari loads nothing and switches no tab, so the background isn't told. The
+// page asks when it's returned to, and the background adopts the app's settings
+// before answering. Two events, because on a Mac Safari's window can stay
+// visible while the app is used, and only its focus changes. A page can
+// dispatch both, so requests are at least this far apart.
+const RETURN_REQUEST_GAP_MS = 1000;
+if (__SAFARI__) {
+  const onReturn = (): void => {
+    if (document.visibilityState !== "visible") return;
+    if (now() - settingsRequestedAt < RETURN_REQUEST_GAP_MS) return;
+    requestSettings("return");
+  };
+  document.addEventListener("visibilitychange", onReturn);
+  window.addEventListener("focus", onReturn);
+}
 
 // A page Chrome prerenders gets its settings while hidden, and its subframes
 // are judged by the page being left (Known Limitation 14). Ask again when it's
