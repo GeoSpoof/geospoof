@@ -18,7 +18,8 @@ const logger = createLogger("INJ");
 /**
  * Patch `opened` if it is a window nothing else covers yet.
  *
- * Only a window still on `about:blank` qualifies. One that has moved on (a
+ * Only a window still on `about:blank`, with or without a fragment or query,
+ * qualifies. One that has moved on (a
  * named window the call reused) runs its own copy of this script. `_self`,
  * `_parent` and `_top` return a window this realm is already running under, and
  * a cross-origin window throws on `location`.
@@ -26,7 +27,9 @@ const logger = createLogger("INJ");
 function patchOpened(opened: Window, patch: (win: Window) => void): void {
   try {
     if (opened === window || opened === window.parent || opened === window.top) return;
-    if (opened.location.href !== "about:blank") return;
+    // Also with a fragment or query: the same empty document.
+    const { protocol, pathname } = opened.location;
+    if (protocol !== "about:" || pathname !== "blank") return;
     patch(opened);
   } catch (error) {
     logger.debug("[window-open] opened window left alone:", error);
