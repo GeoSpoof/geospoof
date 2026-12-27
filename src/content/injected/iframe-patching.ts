@@ -108,6 +108,8 @@ import { installTemporalOverridesOn } from "./temporal";
 import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
+import { installWindowOpenOn } from "./window-open";
+
 const logger = createLogger("INJ");
 
 // Track which iframe windows have already been patched to avoid re-patching
@@ -166,6 +168,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       }
     })(),
   });
+
+  // Windows opened from this realm. First, so a failure below can't skip it.
+  installWindowOpenOn(iframeWindow as Window & typeof globalThis, patchIframeWindow);
 
   // ── 0. Error-report sanitizer ─────────────────────────────────────────
   // Install first so an uncaught throw from any override below (in this iframe
@@ -1163,6 +1168,11 @@ function patchFrameElement(frame: Node): void {
   } catch {
     /* cross-origin */
   }
+}
+
+/** Patch windows opened from the top window. Called by index.ts. */
+export function installWindowOpenPatching(): void {
+  installWindowOpenOn(window, patchIframeWindow);
 }
 
 /**

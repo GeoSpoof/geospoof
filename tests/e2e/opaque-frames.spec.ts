@@ -278,8 +278,8 @@ test.describe("default settings", () => {
     context,
     server,
   }) => {
-    // GeoSpoof is off in an opaque top-level window (the background judges it
-    // by its own URL), so a seed there would switch zones inside one document.
+    // window.open() gives a popup its opener's overrides (window-open.ts). They
+    // stay when it then loads a same-origin page, here a blob: one.
     const page = await context.newPage();
     await page.goto(`${server.origin}/blank`);
     const out = await page.evaluate(async () => {
@@ -313,7 +313,7 @@ test.describe("default settings", () => {
     });
     for (const [kind, r] of Object.entries(out)) {
       expect.soft(r.first, `${kind}: first script`).toBe(r.later);
-      expect.soft(r.later, `${kind}: GeoSpoof is off there`).toBe(REAL_TZ);
+      expect.soft(r.later, `${kind}: zone`).toBe(SPOOF.timezone.identifier);
     }
   });
 
