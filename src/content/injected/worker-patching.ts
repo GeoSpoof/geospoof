@@ -134,6 +134,7 @@ import { COMPOSE_DATA_SOURCE } from "./worker-data-url";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
 import {
+  JS_MIME_ESSENCES,
   installWorkletPatchingOn,
   nativeRevokeObjectURL,
   patchedModuleWorkerUrl,
@@ -490,8 +491,9 @@ const WORKER_WRAPPER = `
 //
 // Read before any page code runs, so a page that later patches
 // WorkerLocation can't change the decision. True only inside a held data:
-// worker (worker-relay.ts) and the nested data: workers composed from it;
-// patched data: workers created after settings run as blob:.
+// worker (worker-relay.ts), a patched data: module worker, and the nested
+// data: workers composed from them; patched classic data: workers created
+// after settings run as blob:.
 var __gsSelfIsData = false;
 try { __gsSelfIsData = self.location.protocol === "data:"; } catch(e) { /* keep false */ }
 
@@ -639,6 +641,30 @@ function lookupNestedBlob(url) {
   var isScriptURL = trustedTypesFactory && trustedTypesFactory.isScriptURL;
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
+  var toLowerCase = __uncurry(String.prototype.toLowerCase);
+  var charCodeAt = __uncurry(String.prototype.charCodeAt);
+  var blobTypeGetter = typeof Blob === "function"
+    ? __i_objectGetOwnPropertyDescriptor(Blob.prototype, "type")
+    : undefined;
+  var blobTypeOf = blobTypeGetter && blobTypeGetter.get ? __uncurry(blobTypeGetter.get) : function() { return null; };
+  // The essences a browser runs as a module script (JS_MIME_ESSENCES in
+  // worklet-patching.ts, where isJavaScriptMimeType is the twin of this).
+  var jsMimeEssences = ${JSONStringify(JS_MIME_ESSENCES)};
+  function isStrippable(code) {
+    return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
+  }
+  function isJavaScriptMimeType(type) {
+    var semi = __i_stringIndexOf(type, ";");
+    var end = semi === -1 ? type.length : semi;
+    var start = 0;
+    while (start < end && isStrippable(charCodeAt(type, start))) start++;
+    while (end > start && isStrippable(charCodeAt(type, end - 1))) end--;
+    var essence = toLowerCase(__i_stringSubstring(type, start, end));
+    for (var i = 0; i < jsMimeEssences.length; i++) {
+      if (jsMimeEssences[i] === essence) return true;
+    }
+    return false;
+  }
 
   function buildNestedPayload(originalUrl) {
     // Use callback form so $$, $&, etc. in the large code blobs
@@ -697,15 +723,33 @@ function lookupNestedBlob(url) {
       if (proto !== null) __i_objectSetPrototypeOf(worker, proto);
       return worker;
     }
-    if (copied !== null && typeof copied === "object" && copied.type === "module") {
-      return construct(url);
-    }
+    var isModule = copied !== null && typeof copied === "object" && copied.type === "module";
     // Only our own composition falls back to the page's URL here; the
     // construction is outside this try.
     var composedUrl = null;
     try {
       var urlStr = __i_globalString(url);
-      if (__i_stringIndexOf(urlStr, "blob:") === 0) {
+      if (isModule) {
+        // As for the page's module workers: the payload is prepended in a URL
+        // of the same scheme, and only a module of a JavaScript MIME type is
+        // composed; any other type is left for the browser to refuse.
+        if (__i_stringIndexOf(urlStr, "blob:") === 0) {
+          var moduleBlob = lookupNestedBlob(urlStr);
+          var moduleType = moduleBlob ? blobTypeOf(moduleBlob) : null;
+          if (moduleBlob && typeof moduleType === "string" && isJavaScriptMimeType(moduleType)) {
+            composedUrl = __i_createObjectURL(new __i_globalBlob(
+              [buildNestedPayload(urlStr) + "\\n", moduleBlob], { type: moduleType }));
+          }
+        } else if (__i_stringIndexOf(urlStr, "data:") === 0) {
+          var moduleComma = __i_stringIndexOf(urlStr, ",");
+          if (moduleComma !== -1 && isJavaScriptMimeType(__i_stringSubstring(urlStr, 5, moduleComma))) {
+            // A JavaScript type, decoded as UTF-8 as every module is. Its
+            // base is the page URL: self.location.href in a data: worker is
+            // the whole URL.
+            composedUrl = __gsComposeData(urlStr, buildNestedPayload(__gsScriptBase));
+          }
+        }
+      } else if (__i_stringIndexOf(urlStr, "blob:") === 0) {
         // Compose a new Blob from [payload, originalBlob] using the
         // worker-realm URL.createObjectURL tracker installed above.
         // No fetch, no XHR, no importScripts — strictly in-memory
@@ -1121,13 +1165,17 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       }
 
       // Module workers with inline URLs: once the zone or language is known
-      // (settings, or an early seed), the payload is prepended in a new URL of
-      // the same scheme (`worklet-patching.ts`). A relative `import` can't
-      // resolve against a blob: or data: URL either way. Before that, they
-      // pass through unpatched: a module worker can't be held in the relay.
-      // Safari keeps its page-side behaviour (the pass-through) until measured.
+      // (settings, or an early seed), the payload a classic worker gets is
+      // prepended in a new URL of the same scheme (`worklet-patching.ts`). A
+      // relative `import` can't resolve against a blob: or data: URL either
+      // way. Before that, they pass through unpatched: a module worker can't
+      // be held in the relay. Safari too: measured in WebKit, blob: and data:
+      // module workers, one with an absolute import, start and read the zone.
       if (copiedWorkerType(copiedOptions) === "module") {
-        const patched = __SAFARI__ ? null : patchedModuleWorkerUrl(urlStr, blobFor, decodeDataUrl);
+        const modulePayload = generateInlineWorkerPayload(realm.baseUrl());
+        const patched = modulePayload
+          ? patchedModuleWorkerUrl(urlStr, blobFor, decodeDataUrl, modulePayload + "\n")
+          : null;
         if (patched === null) return construct(scriptURL);
         return constructComposed(construct, patched, scriptURL, keepComposedUrl);
       }

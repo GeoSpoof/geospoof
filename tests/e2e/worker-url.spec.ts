@@ -93,6 +93,52 @@ test("a blob: URL made inside a worker starts a spoofed worker", async ({ contex
   });
 });
 
+test("workers started inside a worker are spoofed, module or classic", async ({
+  context,
+  server,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const zones = await page.evaluate(async () => {
+    // Runs in the outer worker: starts the inner one and passes on what it read.
+    const inner = (scheme: string, type: string) => `
+      const source = "postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)";
+      const url = ${JSON.stringify(scheme)} === "blob"
+        ? URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
+        : "data:text/javascript," + encodeURIComponent(source);
+      const w = new Worker(url, { type: ${JSON.stringify(type)} });
+      w.onmessage = (e) => postMessage(e.data);
+      w.onerror = (e) => { e.preventDefault(); postMessage("inner error"); };`;
+    const run = (outerType: WorkerType, scheme: string, innerType: string) =>
+      new Promise<string>((resolve) => {
+        const code = inner(scheme, innerType);
+        const url =
+          scheme === "blob"
+            ? URL.createObjectURL(new Blob([code], { type: "text/javascript" }))
+            : "data:text/javascript," + encodeURIComponent(code);
+        const w = new Worker(url, { type: outerType });
+        w.onmessage = (e) => resolve(e.data as string);
+        w.onerror = () => resolve("outer error");
+      });
+    const out: Record<string, string> = {};
+    for (const outer of ["classic", "module"] as const) {
+      for (const scheme of ["blob", "data"]) {
+        for (const innerType of ["classic", "module"]) {
+          out[`${scheme} ${innerType} in a ${outer} worker`] = await run(outer, scheme, innerType);
+        }
+      }
+    }
+    return out;
+  });
+  for (const [label, zone] of Object.entries(zones)) {
+    expect.soft(zone, label).toBe(SPOOF.timezone.identifier);
+  }
+  expect(Object.keys(zones)).toHaveLength(8);
+});
+
 test("terminating an inline worker releases the URL composed for it", async ({
   context,
   server,
@@ -318,14 +364,11 @@ for (const realm of ONCE_REALMS) {
     const expected = await run(native);
     const actual = await run(page);
     await native.close();
-    // What the native constructor does, with the spoofed zone wherever a worker
-    // ran. Module workers started inside a worker aren't patched yet.
+    // What the native constructor does, with the spoofed zone wherever a worker ran.
     const spoofed = Object.fromEntries(
       Object.entries(expected).map(([label, outcome]) => [
         label,
-        realm === "worker" && outcome.startsWith("ran object")
-          ? outcome
-          : outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
       ])
     );
     expect(Object.keys(expected).length).toBeGreaterThan(10);
