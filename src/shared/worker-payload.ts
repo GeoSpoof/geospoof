@@ -332,6 +332,8 @@ function SpoofedDTF() {
   // a coherent {locale, timeZone} pair and everything ICU derives from the
   // locale matches the tag we claim. No-op when locale spoofing is off, and an
   // explicit caller locale always wins.
+  // The native throws for null options; merging them would hide that.
+  if (opts === null) return __i_construct(OrigDTF, [args[0], opts], nt);
   var loc = __localeOr(args[0]);
   if (opts && typeof opts === "object" && "timeZone" in opts) {
     var instance = __i_construct(OrigDTF, [loc, opts], nt);
@@ -418,18 +420,24 @@ var origTLDS = Date.prototype.toLocaleDateString;
 var origTLTS = Date.prototype.toLocaleTimeString;
 var spoofedTLS = __nativeMethod(function toLocaleString() {
   var args = __i_slice(arguments);
+  // The native throws for null options.
+  if (args[1] === null) return __i_call(origTLS, this, args[0], null);
   var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
   return __i_call(origTLS, this, args[0], opts);
 }, "toLocaleString", 0);
 var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   var args = __i_slice(arguments);
+  // The native throws for null options.
+  if (args[1] === null) return __i_call(origTLDS, this, args[0], null);
   var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
   return __i_call(origTLDS, this, args[0], opts);
 }, "toLocaleDateString", 0);
 var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   var args = __i_slice(arguments);
+  // The native throws for null options.
+  if (args[1] === null) return __i_call(origTLTS, this, args[0], null);
   var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
   return __i_call(origTLTS, this, args[0], opts);
@@ -902,10 +910,10 @@ function __spoofedSetHours(h, m, s, ms) {
   try {
     if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var nh = __i_globalNumber(h);
-    var nm = a.length >= 2 ? __i_globalNumber(m) : p.minute;
-    var ns = a.length >= 3 ? __i_globalNumber(s) : p.second;
-    var nms = a.length >= 4 ? __i_globalNumber(ms) : __i_dateGetMilliseconds(this);
+    var nh = +h;
+    var nm = a.length >= 2 ? +m : p.minute;
+    var ns = a.length >= 3 ? +s : p.second;
+    var nms = a.length >= 4 ? +ms : __i_dateGetMilliseconds(this);
     var e = __composeUtcFromSpoofedLocal(p.year, p.month0, p.day, nh, nm, ns, nms);
     __i_call(__origSetTime, this, e);
     return e;
@@ -919,9 +927,9 @@ function __spoofedSetMinutes(m, s, ms) {
   try {
     if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var nm = __i_globalNumber(m);
-    var ns = a.length >= 2 ? __i_globalNumber(s) : p.second;
-    var nms = a.length >= 3 ? __i_globalNumber(ms) : __i_dateGetMilliseconds(this);
+    var nm = +m;
+    var ns = a.length >= 2 ? +s : p.second;
+    var nms = a.length >= 3 ? +ms : __i_dateGetMilliseconds(this);
     var e = __composeUtcFromSpoofedLocal(p.year, p.month0, p.day, p.hour, nm, ns, nms);
     __i_call(__origSetTime, this, e);
     return e;
@@ -935,8 +943,8 @@ function __spoofedSetSeconds(s, ms) {
   try {
     if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var ns = __i_globalNumber(s);
-    var nms = a.length >= 2 ? __i_globalNumber(ms) : __i_dateGetMilliseconds(this);
+    var ns = +s;
+    var nms = a.length >= 2 ? +ms : __i_dateGetMilliseconds(this);
     var e = __composeUtcFromSpoofedLocal(p.year, p.month0, p.day, p.hour, p.minute, ns, nms);
     __i_call(__origSetTime, this, e);
     return e;
@@ -951,7 +959,7 @@ function __spoofedSetDate(d) {
     if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
     var e = __composeUtcFromSpoofedLocal(
-      p.year, p.month0, __i_globalNumber(d), p.hour, p.minute, p.second, __i_dateGetMilliseconds(this)
+      p.year, p.month0, +d, p.hour, p.minute, p.second, __i_dateGetMilliseconds(this)
     );
     __i_call(__origSetTime, this, e);
     return e;
@@ -965,8 +973,8 @@ function __spoofedSetMonth(m, d) {
   try {
     if (__i_globalIsNaN(__i_dateGetTime(this))) return NaN;
     var p = __spoofedParts(this);
-    var nMonth = __i_globalNumber(m);
-    var nDay = a.length >= 2 ? __i_globalNumber(d) : p.day;
+    var nMonth = +m;
+    var nDay = a.length >= 2 ? +d : p.day;
     var e = __composeUtcFromSpoofedLocal(
       p.year, nMonth, nDay, p.hour, p.minute, p.second, __i_dateGetMilliseconds(this)
     );
@@ -984,9 +992,9 @@ function __spoofedSetFullYear(y, m, d) {
     // Spec: setFullYear on a NaN date starts from epoch 0.
     var p = __i_globalIsNaN(epoch) ? __spoofedParts(new OrigDate(0)) : __spoofedParts(this);
     var ms = __i_globalIsNaN(epoch) ? 0 : __i_dateGetMilliseconds(this);
-    var nYear = __i_globalNumber(y);
-    var nMonth = a.length >= 2 ? __i_globalNumber(m) : p.month0;
-    var nDay = a.length >= 3 ? __i_globalNumber(d) : p.day;
+    var nYear = +y;
+    var nMonth = a.length >= 2 ? +m : p.month0;
+    var nDay = a.length >= 3 ? +d : p.day;
     var e = __composeUtcFromSpoofedLocal(nYear, nMonth, nDay, p.hour, p.minute, p.second, ms);
     __i_call(__origSetTime, this, e);
     return e;
