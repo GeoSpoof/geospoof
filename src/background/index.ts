@@ -14,6 +14,7 @@ import { loadSettings, runSettingsWrite, saveSettings } from "./settings";
 import { setDebugEnabled, setVerbosityLevel, createLogger } from "@/shared/utils/debug-logger";
 import { now } from "@/shared/utils/safe-time";
 import { setWebRTCProtection } from "./webrtc";
+import { tabPageUrl } from "./tab-page-url";
 import { updateBadge, applyTabIndicator } from "./badge";
 import { broadcastSettingsToTabs, sendSettingsToTab, checkTabInjection } from "./tabs";
 import { computeEffectiveSiteLocations } from "@/shared/utils/scope";
@@ -701,7 +702,7 @@ if (browser.tabs && browser.tabs.onUpdated) {
           await sendSettingsToTab(tab, settings);
 
           // Badge + title (names a site location when the new route has one).
-          applyTabIndicator(tabId, settings, tab.url);
+          applyTabIndicator(tabId, settings, tab.url || (await tabPageUrl(tab)));
           // Per-tab Accept-Language rules key on tab ids, so a route that
           // crosses a scope or site-location boundary needs a re-plan.
           refreshAcceptLanguageOnNavigation(settings);
@@ -729,7 +730,7 @@ if (browser.tabs && browser.tabs.onUpdated) {
           // truth, then map to the three-state badge (Req 12.1–12.5) and the
           // title. Restricted/out-of-scope URLs resolve to disabled and
           // therefore show the out-of-scope badge.
-          const r = applyTabIndicator(tabId, settings, tab.url);
+          const r = applyTabIndicator(tabId, settings, tab.url || (await tabPageUrl(tab)));
           // Re-plan per-tab Accept-Language rules for the new document.
           refreshAcceptLanguageOnNavigation(settings);
 

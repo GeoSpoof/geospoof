@@ -172,3 +172,58 @@ test("open and Document.prototype.open look native", async ({ context, reference
   await native.goto(`${server.origin}/blank`);
   expect(await page.evaluate(shape)).toEqual(await native.evaluate(shape));
 });
+
+// A blob: page belongs to the site that made it. Switching off there would let a
+// page send itself to one and read the real location, with no pop-up or click.
+for (const how of ["the same tab", "a new tab"] as const) {
+  test(`a blob: page opened in ${how} is spoofed`, async ({ context, extension, server }) => {
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation({ latitude: 51.5074, longitude: -0.1278 });
+    const page = await context.newPage();
+    await spoofedPage(page, server.origin);
+    const opened = how === "a new tab" ? context.waitForEvent("page") : Promise.resolve(page);
+    await page.evaluate(
+      (target) => {
+        const html =
+          "<!doctype html><script>window.first = Intl.DateTimeFormat().resolvedOptions().timeZone;</script>";
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+        link.target = target;
+        document.body.appendChild(link);
+        link.click();
+      },
+      how === "a new tab" ? "_blank" : "_self"
+    );
+    const blob = await opened;
+    await blob.waitForURL(/^blob:/);
+    const read = () =>
+      blob.evaluate(async () => {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject)
+        );
+        return {
+          first: (window as unknown as { first: string }).first,
+          zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          latitude: position.coords.latitude.toFixed(2),
+        };
+      });
+    const spoofed = {
+      first: SPOOF.timezone.identifier,
+      zone: SPOOF.timezone.identifier,
+      latitude: SPOOF.latitude.toFixed(2),
+    };
+    await blob.waitForTimeout(1000);
+    expect(await read()).toEqual(spoofed);
+    // A later settings change pushes to the tab, whose URL the background can't
+    // read from the tab itself.
+    await extension.serviceWorker.evaluate(async () => {
+      const { settings } = (await browser.storage.local.get("settings")) as { settings: object };
+      await browser.storage.local.set({ settings: { ...settings, lastUpdated: Date.now() } });
+    });
+    const popup = await extension.openPopup();
+    await popup.locator("#mainView").getByText("WebRTC Protection", { exact: true }).click();
+    await popup.close();
+    await blob.waitForTimeout(800);
+    expect(await read()).toEqual(spoofed);
+  });
+}

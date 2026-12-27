@@ -127,7 +127,12 @@ describe("seedScopeApplies: never under an opaque top-level window", () => {
     expect(seedScopeApplies("x", w)).toBe(false);
   });
 
-  test("a popup on about:blank, blob: or data: takes no seed: the background turns it off", () => {
+  test("a blob: page a site made takes the seed: it follows that site's settings", () => {
+    const w = fakeWindow({ isTop: true, protocol: "blob:" });
+    Object.assign(w.location, { origin: "https://a.example" });
+    expect(seedScopeApplies("a", w)).toBe(true);
+  });
+  test("a popup on about:blank, data: or an opaque blob: takes no seed", () => {
     for (const protocol of ["about:", "blob:", "data:"]) {
       const w = fakeWindow({ isTop: true, protocol });
       expect(seedScopeApplies("a", w), protocol).toBe(false);

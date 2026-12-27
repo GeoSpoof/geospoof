@@ -352,8 +352,10 @@ if (!idleFrame)
         applySettings(message.payload, "Settings updated:");
         updateInjectedScript();
       } else if (message.type === "PING") {
-        // Respond to ping to confirm content script is injected
-        return Promise.resolve({ pong: true });
+        // Respond to ping to confirm content script is injected. The URL is for
+        // tabs the background can't read it for (see `tabPageUrl`); this is the
+        // isolated world, so the page can't change or see it.
+        return Promise.resolve({ pong: true, url: window.location.href });
       }
     }
   );
