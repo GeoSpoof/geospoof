@@ -42,7 +42,6 @@
 
 import {
   ObjectDefineProperty,
-  NativeNumber,
   NativeWeakMap,
   ObjectFreeze,
   ObjectGetOwnPropertyDescriptor,
@@ -50,7 +49,6 @@ import {
   arraySlice,
   nativeApply,
   nativeConstruct,
-  objectToString,
   weakMapGet,
   weakMapSet,
 } from "@/shared/intrinsics";
@@ -63,6 +61,7 @@ import {
   mirrorConstructorShape,
   stripExtensionFramesFromStack,
 } from "./function-masking";
+import { snapshotLocales } from "./intl-arguments";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -80,74 +79,44 @@ function activeLanguages(): readonly string[] | null {
   return spoofingEnabled && localeData ? localeData.languages : null;
 }
 
+/** The `locales` to hand the native, and whether we supplied them. */
+export interface EffectiveLocales {
+  locales: unknown;
+  /** True when the page asked for the default and gets the spoofed tag. */
+  injected: boolean;
+}
+
 /**
  * Resolve the `locales` argument to hand the native implementation.
  *
- * Returns the caller's value untouched whenever they supplied one; substitutes
- * the spoofed tag only for the default case. `null` is meaningful in the Intl
- * spec (it coerces to the string "null" and throws), so only `undefined` counts
- * as "caller passed nothing".
+ * With locale spoofing off the page's value goes to the native untouched and
+ * unread. Otherwise it is read once ({@link snapshotLocales}, following
+ * ECMA-402 CanonicalizeLocaleList): an empty list, which natively selects the
+ * default locale, becomes the spoofed tag; anything else becomes the copy the
+ * snapshot made, so the native never reads the page's object a second time.
  *
- * Exported because `timezone-overrides.ts` (`Intl.DateTimeFormat`) and
- * `date-formatting.ts` (`Date.prototype.toLocale*`) inject the locale inside
- * their own existing wrappers rather than being wrapped again here. Sharing this
- * one function is what keeps "explicit caller locales always win" identical
- * across all of them instead of three near-copies that could drift.
+ * "Use the default locale" is NOT only `undefined`: `[]`, `{ length: 0 }`, a
+ * `Set` (iterables aren't iterated; only `length` is read) and a number all
+ * build an empty list. TZP's `get_locale_intl` passes `[]` for
+ * `Intl.DisplayNames`, so checking only `undefined` reported region and
+ * language names in the user's real language. Strings, `""` included, are one
+ * requested tag, and an `Intl.Locale` (recognised by its internal slot, so a
+ * tagged plain object isn't one) is one explicit tag.
+ *
+ * Exported because `timezone-overrides.ts` (`Intl.DateTimeFormat`),
+ * `date-formatting.ts` (`Date.prototype.toLocale*`) and `temporal.ts` inject
+ * the locale inside their own existing wrappers rather than being wrapped
+ * again here. Sharing this one function is what keeps "explicit caller locales
+ * always win" identical across all of them.
  */
-export function resolveEffectiveLocales(
-  locales: string | string[] | undefined
-): string | string[] | undefined {
-  if (!isDefaultLocaleRequest(locales)) return locales;
-  return activeTag() ?? undefined;
+export function resolveEffectiveLocales(locales: unknown): EffectiveLocales {
+  const tag = activeTag();
+  if (tag === null) return { locales, injected: false };
+  const snapshot = snapshotLocales(locales);
+  return snapshot.isDefault
+    ? { locales: tag, injected: true }
+    : { locales: snapshot.locales, injected: false };
 }
-
-/**
- * Whether `locales` means "use the default locale".
- *
- * `undefined` is NOT the only way to say that. ECMA-402
- * [CanonicalizeLocaleList](https://tc39.es/ecma402/#sec-canonicalizelocalelist)
- * builds a *list* of requested tags, and an EMPTY list is what triggers the
- * default-locale path — so every one of these is a default request, verified
- * against the engine:
- *
- *   - `undefined`
- *   - `[]` — an empty array
- *   - any array-like whose `length` is 0 or absent, e.g. `{ length: 0 }`, or a
- *     `Set` (iterables aren't iterated; only `length` is read, and a Set has none)
- *
- * Checking only `undefined` left every one of those reporting the REAL locale.
- * That is not academic: TZP's `get_locale_intl` passes `[]` for `Intl.DisplayNames`
- * (`let locIntl = undefined == locTest ? [] : locTest`), so region and language
- * display names came back in the user's actual language while everything else was
- * spoofed — both a leak and a self-contradiction.
- *
- * Two things deliberately excluded:
- *   - **Strings**, including `""`. A string is always a single requested tag, and
- *     `""` is a malformed one the engine must reject with `RangeError`.
- *   - **`Intl.Locale` instances**, which carry an `[[InitializedLocale]]` slot and
- *     are treated as one explicit tag despite having no `length`. Detected by
- *     `Symbol.toStringTag` so it works across realms. Without this check an
- *     explicit `new Intl.Locale("de-DE")` would be silently overridden.
- */
-function isDefaultLocaleRequest(locales: unknown): boolean {
-  if (locales === undefined) return true;
-  // A string is one requested tag; null/ToObject-hostile values must reach the
-  // native so it throws what the page would have seen anyway.
-  if (typeof locales === "string" || locales === null) return false;
-  if (typeof locales !== "object") return false;
-  try {
-    if (objectToString(locales) === "[object Intl.Locale]") return false;
-    // ToLength semantics: absent/NaN/0 all yield an empty list. Reading `length`
-    // on a genuine Array is side-effect-free; for exotic array-likes the native
-    // reads it too, so at worst a contrived counting getter sees two reads.
-    const length = NativeNumber((locales as { length?: unknown }).length);
-    return !(length > 0);
-  } catch {
-    // A throwing `length` getter — leave it to the native.
-    return false;
-  }
-}
-
 // ── Reported locale of default-constructed instances ─────────────────────────
 
 /**
@@ -188,26 +157,22 @@ const injectedLocaleTags = new NativeWeakMap<object, string>();
 /**
  * Record that `instance` was built with a locale WE substituted.
  *
- * No-op when the caller supplied their own `locales` (explicit requests must
- * report the engine's genuine resolution, truncation included) or when locale
- * spoofing is off.
+ * No-op unless `injected`, the flag {@link resolveEffectiveLocales} returned:
+ * explicit requests must report the engine's genuine resolution, truncation
+ * included.
  *
  * Exported for the `Intl.DateTimeFormat` wrapper in `timezone-overrides.ts`,
  * which injects the locale inside its own timezone-aware wrapper rather than
  * being wrapped again here.
  */
-export function noteInjectedLocale(
-  instance: object,
-  callerLocales: string | string[] | undefined
-): void {
-  // Must use the same predicate `resolveEffectiveLocales` does, or an instance we
-  // injected into via `[]` would go untracked and report the engine's truncation.
-  if (!isDefaultLocaleRequest(callerLocales)) return;
+export function noteInjectedLocale(instance: object, injected: boolean): void {
+  // Takes the decision resolveEffectiveLocales made from its one read, so the
+  // page's locales are never read again to repeat it.
+  if (!injected) return;
   const tag = activeTag();
   if (tag === null) return;
   weakMapSet(injectedLocaleTags, instance, tag);
 }
-
 /**
  * The tag `instance` should report from `resolvedOptions().locale`, or `null` to
  * report whatever the engine resolved.
@@ -312,7 +277,7 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
     const Override = {
       [name]: function (this: unknown): object {
         // eslint-disable-next-line prefer-rest-params
-        const locales = arguments[0] as string | string[] | undefined;
+        const locales: unknown = arguments[0];
         // eslint-disable-next-line prefer-rest-params
         const options: unknown = arguments[1];
         // Without `new`, the others throw: let the native do it (#311).
@@ -332,33 +297,21 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
         // to its generic overload and yields `object` — no assertion needed on the
         // result, which `noteInjectedLocale` requires.
         const NativeCtor = Native as unknown as new (...a: unknown[]) => object;
+        // Every error reaches the page with our frames scrubbed, and nothing
+        // is retried: what the native throws for the page's arguments is what
+        // the page would have got with no extension. The spoofed tag itself is
+        // one the background confirmed this engine accepts.
         try {
-          const instance = nativeConstruct(
-            NativeCtor,
-            [resolveEffectiveLocales(locales), options],
-            newTarget
-          );
+          const effective = resolveEffectiveLocales(locales);
+          const instance = nativeConstruct(NativeCtor, [effective.locales, options], newTarget);
           // Remember that this instance's locale came from us, so
           // `resolvedOptions()` reports the tag rather than the engine's
-          // per-service truncation of it. Deliberately NOT done on the fallback
-          // path below, which builds with the caller's own arguments.
-          noteInjectedLocale(instance, locales);
+          // per-service truncation of it.
+          noteInjectedLocale(instance, effective.injected);
           return instance;
-        } catch (error) {
-          // The spoofed tag should never break a construction the page would
-          // otherwise have completed — the background already confirmed the engine
-          // supports it. But if anything does go wrong, retry with the caller's
-          // own arguments so the page behaves exactly as it would unspoofed.
-          logger.error(`Error in Intl.${name} constructor override:`, error);
-          try {
-            return nativeConstruct(Native as never, [locales, options], newTarget);
-          } catch (err) {
-            // The caller's own arguments are invalid (e.g. a bad tag from the
-            // page): the engine's genuine RangeError is correct to surface, but
-            // its stack carries our injected frame. Scrub, then rethrow.
-            stripExtensionFramesFromStack(err);
-            throw err;
-          }
+        } catch (err) {
+          stripExtensionFramesFromStack(err);
+          throw err;
         }
       },
     }[name] as unknown as IntlCtor;
@@ -481,8 +434,20 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
 // ── toLocale* / localeCompare on primitives ──────────────────────────────────
 
 /**
- * Wrap one locale-sensitive prototype method so an omitted `locales` argument
- * defaults to the spoofed tag.
+ * How a locale-sensitive method treats its arguments before it reads `locales`:
+ *
+ * - `"number"`: `Number`/`BigInt.prototype.toLocaleString` read nothing of the
+ *   page's before `locales`.
+ * - `"string"`: `localeCompare` and the case mappings convert `this` (and
+ *   `localeCompare` its first argument) to a string first.
+ * - `"array"`: `Array.prototype.toLocaleString` never reads `locales` itself; it
+ *   hands them to each element's own `toLocaleString`.
+ */
+type LocaleMethodKind = "number" | "string" | "array";
+
+/**
+ * Wrap one locale-sensitive prototype method so a request for the default
+ * locale gets the spoofed tag.
  *
  * Covers `Number`/`BigInt`/`Array.prototype.toLocaleString`,
  * `String.prototype.localeCompare`, and the locale-sensitive case mappings.
@@ -490,11 +455,23 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
  * results genuinely differ by locale (Turkish dotless i is the classic case), so
  * leaving them on the real locale would contradict the reported tag.
  *
+ * The page's `locales` are read once ({@link resolveEffectiveLocales}) and the
+ * native gets what was read. A string method's own conversions happen first,
+ * here, in the native's order, and the native gets the strings. Nothing is
+ * retried: an error from the page's arguments reaches the page as natively
+ * (`installOverride` scrubs our frames).
+ *
  * @param proto the prototype to patch, in the target realm
  * @param method the method name
  * @param localesArgIndex which argument position holds `locales`
+ * @param kind what the native reads before `locales`, see {@link LocaleMethodKind}
  */
-function patchLocaleMethod(proto: object, method: string, localesArgIndex: number): void {
+function patchLocaleMethod(
+  proto: object,
+  method: string,
+  localesArgIndex: number,
+  kind: LocaleMethodKind
+): void {
   try {
     const descriptor = ObjectGetOwnPropertyDescriptor(proto, method);
     const native = descriptor?.value as ((...args: unknown[]) => unknown) | undefined;
@@ -504,25 +481,30 @@ function patchLocaleMethod(proto: object, method: string, localesArgIndex: numbe
       proto,
       method,
       function (this: unknown, ...args: unknown[]): unknown {
-        try {
-          const tag = activeTag();
-          if (tag !== null && isDefaultLocaleRequest(args[localesArgIndex])) {
-            // Pad so we can set the locales slot even when the caller passed
-            // fewer arguments than its position.
-            const patched = arraySlice(args);
-            while (patched.length <= localesArgIndex) arrayPush(patched, undefined);
-            patched[localesArgIndex] = tag;
-            return nativeApply(native, this, patched);
-          }
-        } catch (error) {
-          logger.error(`Error in ${method} override:`, error);
-        }
-        try {
+        const locales = args[localesArgIndex];
+        if (activeTag() === null || (kind === "array" && locales !== undefined)) {
+          // Each element's own toLocaleString reads a given list itself.
           return nativeApply(native, this, args);
-        } catch (err) {
-          stripExtensionFramesFromStack(err);
-          throw err;
         }
+        // Pad so we can set the locales slot even when the caller passed
+        // fewer arguments than its position.
+        const patched = arraySlice(args);
+        while (patched.length <= localesArgIndex) arrayPush(patched, undefined);
+        if (kind !== "string") {
+          patched[localesArgIndex] = resolveEffectiveLocales(locales).locales;
+          return nativeApply(native, this, patched);
+        }
+        // The native throws here before it reads anything else.
+        if (this === undefined || this === null || typeof this === "symbol") {
+          return nativeApply(native, this, args);
+        }
+        const receiver = `${this as string}`;
+        if (localesArgIndex === 1) {
+          if (typeof patched[0] === "symbol") return nativeApply(native, receiver, args);
+          patched[0] = `${patched[0] as string}`;
+        }
+        patched[localesArgIndex] = resolveEffectiveLocales(locales).locales;
+        return nativeApply(native, receiver, patched);
       },
       native.length
     );
@@ -556,13 +538,13 @@ export function installLocaleOverridesOn(win: Window & typeof globalThis): void 
 
   // `locales` is argument 0 for toLocaleString and the case mappings, and
   // argument 1 for localeCompare (which takes the comparison string first).
-  if (w.Number) patchLocaleMethod(w.Number.prototype, "toLocaleString", 0);
-  if (w.BigInt) patchLocaleMethod(w.BigInt.prototype, "toLocaleString", 0);
-  if (w.Array) patchLocaleMethod(w.Array.prototype, "toLocaleString", 0);
+  if (w.Number) patchLocaleMethod(w.Number.prototype, "toLocaleString", 0, "number");
+  if (w.BigInt) patchLocaleMethod(w.BigInt.prototype, "toLocaleString", 0, "number");
+  if (w.Array) patchLocaleMethod(w.Array.prototype, "toLocaleString", 0, "array");
   if (w.String) {
-    patchLocaleMethod(w.String.prototype, "localeCompare", 1);
-    patchLocaleMethod(w.String.prototype, "toLocaleUpperCase", 0);
-    patchLocaleMethod(w.String.prototype, "toLocaleLowerCase", 0);
+    patchLocaleMethod(w.String.prototype, "localeCompare", 1, "string");
+    patchLocaleMethod(w.String.prototype, "toLocaleUpperCase", 0, "string");
+    patchLocaleMethod(w.String.prototype, "toLocaleLowerCase", 0, "string");
   }
 }
 

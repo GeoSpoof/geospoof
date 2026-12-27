@@ -53,7 +53,7 @@ function installToLocaleStringOverrides(temporalNs: object): void {
       // The native throws for null options; merging them would hide that.
       if (options === null) return nativeCall(native, this, locales, options);
       // Locales first, then options: the order the native reads them in.
-      const effectiveLocales = resolveEffectiveLocales(locales);
+      const effectiveLocales = resolveEffectiveLocales(locales).locales;
       // The page's options are read once (see intl-arguments.ts); the native
       // gets the copy, whatever zone the page asked for.
       const zoned =

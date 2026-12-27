@@ -1,9 +1,15 @@
 /**
- * The arguments a page passes to a date formatter are read once, as the browser
- * reads them: an option that answers differently on a second read, `timeZone:
- * undefined`, options that aren't a plain object, inherited options and an
- * option that throws all behave as they do natively, with the spoofed zone as
- * the default, in the page, a same-origin frame and a worker.
+ * The arguments a page passes to an Intl formatter are read once, as the
+ * browser reads them, in the page, a same-origin frame and a worker:
+ *
+ * - options: one that answers differently on a second read, `timeZone:
+ *   undefined`, options that aren't a plain object, inherited options and an
+ *   option that throws all behave as natively, with the spoofed zone as the
+ *   default;
+ * - locales: a list whose `length` answers differently on a second read, a
+ *   plain object tagged as an `Intl.Locale`, an empty list and a list element
+ *   that converts to a tag all behave as natively, with the Reported Language
+ *   as the default.
  */
 import { test, expect, SPOOF, REAL_TZ } from "./fixtures";
 
@@ -87,22 +93,23 @@ function expected(zone: string): Record<string, string | boolean> {
   return out;
 }
 
-test.beforeEach(async ({ extension }) => {
-  await extension.setUpSpoof();
-});
+test.describe("time zone option", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof();
+  });
 
-test("date formatters read the page's options once", async ({ context, reference, server }) => {
-  const native = await reference.newPage();
-  await native.goto(`${server.origin}/blank`);
-  expect(await native.evaluate(`(${READ})()`)).toEqual(expected(REAL_TZ));
-  await native.close();
+  test("date formatters read the page's options once", async ({ context, reference, server }) => {
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    expect(await native.evaluate(`(${READ})()`)).toEqual(expected(REAL_TZ));
+    await native.close();
 
-  const page = await context.newPage();
-  await page.goto(`${server.origin}/blank`);
-  await expect
-    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
-    .toBe(SPOOF.timezone.identifier);
-  const seen = await page.evaluate(`(async () => {
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(SPOOF.timezone.identifier);
+    const seen = await page.evaluate(`(async () => {
     const read = ${READ};
     const frame = document.body.appendChild(document.createElement("iframe"));
     const code = "postMessage((" + read + ")())";
@@ -113,6 +120,149 @@ test("date formatters read the page's options once", async ({ context, reference
       worker: await new Promise((r) => (worker.onmessage = (e) => r(e.data))),
     };
   })()`);
-  const spoofed = expected(SPOOF.timezone.identifier);
-  expect(seen).toEqual({ top: spoofed, frame: spoofed, worker: spoofed });
+    const spoofed = expected(SPOOF.timezone.identifier);
+    expect(seen).toEqual({ top: spoofed, frame: spoofed, worker: spoofed });
+  });
+});
+
+/**
+ * A function expression, like {@link READ}, for the locale list. `language` is
+ * the realm's default locale; every other key is true when the call behaved as
+ * it does natively.
+ */
+const READ_LOCALES = `() => {
+  const language = new Intl.NumberFormat().resolvedOptions().locale;
+  const ms = Date.UTC(2024, 0, 15, 3);
+  const date = new Date(ms);
+  const plainDate = typeof Temporal === "undefined" ? null : Temporal.PlainDate.from("2024-01-15");
+  const calls = {
+    toLocaleString: (l) => date.toLocaleString(l),
+    toLocaleDateString: (l) => date.toLocaleDateString(l),
+    toLocaleTimeString: (l) => date.toLocaleTimeString(l),
+    DateTimeFormat: (l) => new Intl.DateTimeFormat(l).format(date),
+    NumberFormat: (l) => new Intl.NumberFormat(l).format(1234.5),
+    NumberFormatCall: (l) => Intl.NumberFormat(l).format(1234.5),
+    numberToLocaleString: (l) => (1234.5).toLocaleString(l),
+    arrayToLocaleString: (l) => [1234.5].toLocaleString(l),
+    PlainDate: (l) => (plainDate ? plainDate.toLocaleString(l) : "no Temporal"),
+    ListFormat: (l) => new Intl.ListFormat(l).format(["a", "b", "c"]),
+    RelativeTimeFormat: (l) => new Intl.RelativeTimeFormat(l).format(-1, "day"),
+  };
+  // Has one element the first time its length is read and none after.
+  const shrinking = () => {
+    let reads = 0;
+    return { 0: "fr-FR", get length() { return reads++ ? 0 : 1; } };
+  };
+  const tagged = () => ({ length: 0, [Symbol.toStringTag]: "Intl.Locale" });
+  const out = { language };
+  for (const [name, call] of Object.entries(calls)) {
+    out[name + " read once"] = call(shrinking()) === call("fr-FR");
+    out[name + " tagged object"] = call(tagged()) === call(undefined);
+    out[name + " empty list"] = call([]) === call(undefined);
+    out[name + " number"] = call(5) === call(undefined);
+    out[name + " Intl.Locale"] = call(new Intl.Locale("fr-FR")) === call("fr-FR");
+    let conversions = 0;
+    const element = { toString() { conversions++; return "fr-FR"; } };
+    out[name + " element"] = call([element]) === call("fr-FR");
+    out[name + " element converted"] = conversions;
+  }
+  const resolved = (l) => new Intl.DateTimeFormat(l).resolvedOptions().locale;
+  out["resolvedOptions tagged object"] = resolved(tagged()) === language;
+  out["resolvedOptions read once"] = resolved(shrinking()) === "fr-FR";
+  out["Collator tagged object"] = new Intl.Collator(tagged()).resolvedOptions().locale === language;
+  out["toLocaleUpperCase read once"] =
+    "i".toLocaleUpperCase({ 0: "tr", get length() { return this.n = (this.n || 0) + 1, this.n > 1 ? 0 : 1; } }) === "\\u0130";
+  let indexReads = 0;
+  const counted = { get 0() { indexReads++; return "fr-FR"; }, length: 1 };
+  new Intl.NumberFormat(counted);
+  out["index reads"] = indexReads;
+  const throwsOnce = () => {
+    let reads = 0;
+    return { get style() { if (!reads++) throw new Error("once"); return "decimal"; } };
+  };
+  try {
+    new Intl.NumberFormat(undefined, throwsOnce());
+    out["NumberFormat throws"] = "returned";
+  } catch (e) {
+    out["NumberFormat throws"] = e.message;
+  }
+  try {
+    (1234.5).toLocaleString(undefined, throwsOnce());
+    out["toLocaleString throws"] = "returned";
+  } catch (e) {
+    out["toLocaleString throws"] = e.message;
+  }
+  return out;
+}`;
+
+function expectedLocales(language: string): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = { language };
+  for (const name of [
+    "toLocaleString",
+    "toLocaleDateString",
+    "toLocaleTimeString",
+    "DateTimeFormat",
+    "NumberFormat",
+    "NumberFormatCall",
+    "numberToLocaleString",
+    "arrayToLocaleString",
+    "PlainDate",
+    "ListFormat",
+    "RelativeTimeFormat",
+  ]) {
+    for (const key of [
+      "read once",
+      "tagged object",
+      "empty list",
+      "number",
+      "Intl.Locale",
+      "element",
+    ]) {
+      out[`${name} ${key}`] = true;
+    }
+    out[`${name} element converted`] = 1;
+  }
+  out["resolvedOptions tagged object"] = true;
+  out["resolvedOptions read once"] = true;
+  out["Collator tagged object"] = true;
+  out["toLocaleUpperCase read once"] = true;
+  out["index reads"] = 1;
+  out["NumberFormat throws"] = "once";
+  out["toLocaleString throws"] = "once";
+  return out;
+}
+
+test.describe("locale list", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof({ localeSpoofing: { mode: "custom", locale: "de-DE" } });
+  });
+
+  test("locale-taking calls read the page's locales once", async ({
+    context,
+    reference,
+    server,
+  }) => {
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const nativeLanguage = await native.evaluate(() => navigator.language);
+    expect(await native.evaluate(`(${READ_LOCALES})()`)).toEqual(expectedLocales(nativeLanguage));
+    await native.close();
+
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect.poll(() => page.evaluate(() => navigator.language)).toBe("de-DE");
+    const seen = await page.evaluate(`(async () => {
+      const read = ${READ_LOCALES};
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      const code = "postMessage((" + read + ")())";
+      const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+      return {
+        top: read(),
+        frame: frame.contentWindow.eval("(" + read + ")()"),
+        worker: await new Promise((r) => (worker.onmessage = (e) => r(e.data))),
+      };
+    })()`);
+    const spoofed = expectedLocales("de-DE");
+    expect(seen).toEqual({ top: spoofed, frame: spoofed, worker: spoofed });
+  });
 });
