@@ -332,3 +332,249 @@ for (const realm of ONCE_REALMS) {
     expect(actual).toEqual(spoofed);
   });
 }
+
+/** Run a self-contained probe in the top window, a same-origin frame, or a blob: worker. */
+function runInRealm<T>(
+  page: import("@playwright/test").Page,
+  realm: (typeof ONCE_REALMS)[number],
+  probe: () => Promise<T>
+): Promise<T> {
+  return page.evaluate(
+    async ([realm, source]) => {
+      if (realm === "top") return ((0, eval)(`(${source})`) as () => Promise<T>)();
+      if (realm === "same-origin frame") {
+        const frame = document.createElement("iframe");
+        document.body.appendChild(frame);
+        const win = frame.contentWindow as unknown as typeof globalThis;
+        return (win.eval(`(${source})`) as () => Promise<T>)();
+      }
+      const code = `(${source})().then(postMessage)`;
+      const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+      return new Promise<T>((resolve) => {
+        w.onmessage = (e: MessageEvent<T>) => resolve(e.data);
+        w.onerror = (e) => resolve({ outer: `error ${e.message}` } as T);
+      });
+    },
+    [realm, probe.toString()] as const
+  );
+}
+
+/**
+ * The zone each inline worker reads, for `data:` and `blob:` URLs written the
+ * ways the browser parses and decodes but a simpler reading gets wrong ("ran
+ * <zone>", "error", or "threw <error>"). Self-contained: serialised into
+ * frames and workers.
+ */
+async function inlineUrlProbe(): Promise<Record<string, string>> {
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const src = `postMessage(${zone})`;
+  const sharedSrc = `onconnect = (e) => e.ports[0].postMessage(${zone})`;
+  const b64 = (code: string) => btoa(code);
+  const urls = (code: string): Record<string, string> => {
+    const plain = "data:text/javascript," + encodeURIComponent(code);
+    const base64 = b64(code);
+    const blob = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    return {
+      "data: plain": plain,
+      "data: lone %": plain + "//%",
+      "data: percent-encoded base64":
+        "data:text/javascript;base64,%" + base64.charCodeAt(0).toString(16) + base64.slice(1),
+      "data: upper-case BASE64": "data:text/javascript;BASE64," + base64,
+      "data: fragment": plain + "#x",
+      "data: base64 and a fragment": "data:text/javascript;base64," + base64 + "#x",
+      "data: leading space": " " + plain,
+      "data: upper-case scheme": "DATA" + plain.slice(4),
+      "data: invalid base64": "data:text/javascript;base64,@@",
+      "blob: upper-case scheme": "BLOB" + blob.slice(4),
+      "blob: fragment": blob + "#x",
+    };
+  };
+  const wait = (w: Worker | SharedWorker, port: MessagePort | null) =>
+    new Promise<string>((resolve) => {
+      const target = port ?? (w as Worker);
+      target.onmessage = (e: MessageEvent<string>) => resolve(`ran ${e.data}`);
+      w.onerror = (e) => {
+        e.preventDefault();
+        resolve("error");
+      };
+      if (port) port.start();
+      setTimeout(() => resolve("no answer"), 5000);
+    });
+  const out: Record<string, string> = {};
+  for (const type of ["classic", "module"] as const) {
+    for (const [label, url] of Object.entries(urls(src))) {
+      try {
+        const w = new Worker(url, { type });
+        out[`Worker ${type} ${label}`] = await wait(w, null);
+        w.terminate();
+      } catch (e) {
+        out[`Worker ${type} ${label}`] = `threw ${(e as Error).name}`;
+      }
+    }
+  }
+  if ("SharedWorker" in globalThis) {
+    const shared = urls(sharedSrc);
+    for (const label of ["data: lone %", "data: upper-case BASE64", "data: leading space"]) {
+      try {
+        const name = `probe ${label} ${Math.random()}`;
+        const w = new SharedWorker(shared[label], { name });
+        out[`SharedWorker ${label}`] = await wait(w, w.port);
+      } catch (e) {
+        out[`SharedWorker ${label}`] = `threw ${(e as Error).name}`;
+      }
+    }
+  }
+  return out;
+}
+
+for (const realm of ONCE_REALMS) {
+  test(`inline worker URLs are read as the browser parses and decodes them (${realm})`, async ({
+    context,
+    reference,
+    server,
+  }) => {
+    test.setTimeout(120_000);
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(SPOOF.timezone.identifier);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await runInRealm(native, realm, inlineUrlProbe);
+    const actual = await runInRealm(page, realm, inlineUrlProbe);
+    await native.close();
+    // What the native constructor does, with the spoofed zone wherever a worker
+    // ran. Module workers started inside a worker aren't patched yet.
+    const spoofed = Object.fromEntries(
+      Object.entries(expected).map(([label, outcome]) => [
+        label,
+        realm === "worker" && label.startsWith("Worker module")
+          ? outcome
+          : outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    );
+    expect(Object.keys(expected).length).toBeGreaterThan(20);
+    expect(expected["Worker classic data: lone %"]).toBe(`ran ${REAL_TZ}`);
+    expect(expected["Worker classic data: invalid base64"]).toBe("error");
+    expect(actual).toEqual(spoofed);
+  });
+}
+
+/**
+ * What the browser reads from a worker's options and new.target: the members
+ * of the options object it reads, in order, for `blob:` and URL-based Worker
+ * and SharedWorker; and the prototype of an instance made with a `new.target`
+ * whose `prototype` has no prototype, isn't an object, or is a subclass's.
+ * Self-contained: serialised into frames and workers.
+ */
+function optionsReadProbe(): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const blobUrl = URL.createObjectURL(new Blob(["0"], { type: "text/javascript" }));
+  const urls = { blob: blobUrl, "URL-based": "/blank?worker" };
+  const logged = () => {
+    const log: string[] = [];
+    const options = new Proxy(
+      {},
+      {
+        get(_target, key) {
+          log.push(String(key));
+          return undefined;
+        },
+      }
+    );
+    return { log, options };
+  };
+  for (const [kind, url] of Object.entries(urls)) {
+    const ctors: Array<[string, unknown]> = [
+      ["Worker", Worker],
+      ["SharedWorker", typeof SharedWorker === "function" ? SharedWorker : null],
+    ];
+    for (const [name, Ctor] of ctors) {
+      if (!Ctor) continue;
+      const { log, options } = logged();
+      try {
+        const w = new (Ctor as new (u: string, o: unknown) => Worker)(url, options);
+        w.onerror = (e) => e.preventDefault();
+        if (name === "Worker") w.terminate();
+        out[`${name} ${kind} reads`] = log.join(",");
+      } catch (e) {
+        out[`${name} ${kind} reads`] = `threw ${(e as Error).name}: ${log.join(",")}`;
+      }
+    }
+  }
+  const prototypeOf = (label: string, proto: unknown) => {
+    const F = function () {} as unknown as new () => object;
+    (F as unknown as { prototype: unknown }).prototype = proto;
+    let instance: object;
+    try {
+      instance = Reflect.construct(Worker, [blobUrl], F);
+    } catch (e) {
+      out[label] = `threw ${(e as Error).name}`;
+      return;
+    }
+    const got = Object.getPrototypeOf(instance) as unknown;
+    out[label] =
+      got === proto ? "F.prototype" : got === Worker.prototype ? "Worker.prototype" : "other";
+    Worker.prototype.terminate.call(instance);
+  };
+  prototypeOf("new.target.prototype without a prototype", Object.create(null));
+  prototypeOf("new.target.prototype a number", 5);
+  prototypeOf("new.target.prototype a subclass's", Object.create(Worker.prototype));
+  return Promise.resolve(out);
+}
+
+for (const realm of ONCE_REALMS) {
+  test(`worker options and new.target are read as natively (${realm})`, async ({
+    context,
+    reference,
+    server,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await runInRealm(native, realm, optionsReadProbe);
+    const actual = await runInRealm(page, realm, optionsReadProbe);
+    await native.close();
+    expect(expected["Worker blob reads"]).toContain("credentials,name,type");
+    expect(actual).toEqual(expected);
+  });
+}
+
+test("importScripts converts each argument once", async ({ context, reference, server }) => {
+  const probe = async () => {
+    const empty = URL.createObjectURL(new Blob([""], { type: "text/javascript" }));
+    let conversions = 0;
+    const once = {
+      toString() {
+        if (conversions++ === 0) throw new Error("first conversion");
+        return empty;
+      },
+    };
+    let outcome: string;
+    try {
+      (self as unknown as { importScripts: (url: unknown) => void }).importScripts(once);
+      outcome = "imported";
+    } catch (e) {
+      outcome = `threw ${(e as Error).message}`;
+    }
+    return Promise.resolve({ outcome, conversions: String(conversions) });
+  };
+  const run = (page: import("@playwright/test").Page) =>
+    page.evaluate((source) => {
+      const code = `(${source})().then(postMessage)`;
+      const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+      return new Promise<Record<string, string>>((resolve) => {
+        w.onmessage = (e: MessageEvent<Record<string, string>>) => resolve(e.data);
+      });
+    }, probe.toString());
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  const native = await reference.newPage();
+  await native.goto(`${server.origin}/blank`);
+  const expected = await run(native);
+  await native.close();
+  expect(expected).toEqual({ outcome: "threw first conversion", conversions: "1" });
+  expect(await run(page)).toEqual(expected);
+});

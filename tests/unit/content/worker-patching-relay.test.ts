@@ -996,10 +996,40 @@ describe("Nested data: workers inside held data: workers", () => {
     expect(r.mintedNested).toBe(1);
   });
 
-  test("16. a nested URL the composer rejects starts from the original URL", async () => {
+  test("16. a nested URL that can't load starts a URL that can't either, never the page's", async () => {
     const payload = await heldDataPayload();
     const r = realm(payload, "data:", PARENT_HREF);
     r.run('new self.Worker("data:application/javascript")');
-    expect(r.nested).toEqual([{ url: "data:application/javascript", opts: undefined }]);
+    r.run('new self.Worker("data:application/javascript;base64,@@@@")');
+    r.run('new self.Worker("data:application/javascript," + "a".repeat(2000000))');
+    expect(r.nested.map((n) => n.url)).toEqual([
+      "data:text/javascript;base64,=",
+      "data:text/javascript;base64,=",
+      "data:text/javascript;base64,=",
+    ]);
+  });
+
+  test("16. the page's replacements of the built-ins the composer uses change nothing", async () => {
+    const payload = await heldDataPayload();
+    const r = realm(payload, "data:", PARENT_HREF);
+    r.run('new self.Worker("data:application/javascript,postMessage(1)")');
+    r.run(`
+      encodeURIComponent = function () { return ""; };
+      URL = function () { throw new Error("replaced"); };
+      atob = function () { throw new Error("replaced"); };
+      String.prototype.indexOf = function () { return -1; };
+      String.prototype.substring = function () { return ""; };
+      String.prototype.charCodeAt = function () { return 0; };
+      Array.prototype.join = function () { return ""; };
+      Object.defineProperty(Array.prototype, "0", { set: function () { throw new Error("set"); }, configurable: true });
+      Object.defineProperty(Object.prototype, "get", { get: function () { throw new Error("read"); }, configurable: true });
+      new self.Worker("data:application/javascript,postMessage(1)");
+      new self.Worker("data:application/javascript;base64," + "cG9zdE1lc3NhZ2UoMSk=");
+      delete Object.prototype.get;
+      delete Array.prototype[0];
+    `);
+    expect(r.nested).toHaveLength(3);
+    expect(r.nested[1].url).toBe(r.nested[0].url);
+    expect(decodeComposed(r.nested[2].url)).toBe(decodeComposed(r.nested[0].url));
   });
 });

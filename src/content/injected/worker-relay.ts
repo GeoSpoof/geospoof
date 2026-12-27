@@ -324,8 +324,10 @@ ${COMPOSE_DATA_SOURCE}
       );
     }
     if (payload) {
+      // Null: the page's URL can't load either, so neither does the child.
       var composed = __gsComposeData(src.url, payload);
-      if (composed !== null) return composed;
+      if (composed === null) return __gsUnloadableData;
+      if (__gsDataUrlFits(composed)) return composed;
       note("payload not composed into the data: URL, starting unpatched");
     }
     return src.url;
