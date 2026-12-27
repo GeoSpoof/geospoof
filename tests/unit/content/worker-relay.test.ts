@@ -27,11 +27,14 @@ function polyfillGeolocation(): void {
 
 let RELAY_SOURCE = "";
 let COMPOSE_DATA_SOURCE = "";
+let MAX_DATA_URL = 0;
+let UNLOADABLE_DATA_URL = "";
 
 beforeAll(async () => {
   polyfillGeolocation();
   ({ RELAY_SOURCE } = await import("@/content/injected/worker-relay"));
-  ({ COMPOSE_DATA_SOURCE } = await import("@/content/injected/worker-data-url"));
+  ({ COMPOSE_DATA_SOURCE, MAX_DATA_URL, UNLOADABLE_DATA_URL } =
+    await import("@/content/injected/worker-data-url"));
 });
 
 type Handler = (event: unknown) => void;
@@ -259,18 +262,29 @@ describe("relay worker: control protocol", () => {
     expect(relay.children[0].url).toBe(expected);
   });
 
-  test("4. data source, go with an empty payload or a URL the composer rejects: the page's URL", () => {
+  test("4. data source: an empty payload or a URL too long to compose start the page's URL; one that can't load starts nothing", () => {
     const url = "data:application/javascript,postMessage(1)";
     const unpatched = makeRelay();
     initData(unpatched, url);
     unpatched.go("");
     expect(unpatched.children[0].url).toBe(url);
 
-    const rejected = "data:application/javascript";
-    const relay = makeRelay();
-    initData(relay, rejected);
-    relay.go(PAYLOAD);
-    expect(relay.children[0].url).toBe(rejected);
+    const long = "data:application/javascript," + "a".repeat(MAX_DATA_URL);
+    const tooLong = makeRelay();
+    initData(tooLong, long);
+    tooLong.go(PAYLOAD);
+    expect(tooLong.children[0].url).toBe(long);
+
+    // Never the page's own URL: it can't load either, and the child doesn't.
+    for (const rejected of [
+      "data:application/javascript",
+      "data:application/javascript;base64,@@@@",
+    ]) {
+      const relay = makeRelay();
+      initData(relay, rejected);
+      relay.go(PAYLOAD);
+      expect(relay.children[0].url).toBe(UNLOADABLE_DATA_URL);
+    }
   });
 
   test("5. no go within SELF_TIMEOUT: the child starts unpatched; a later go is ignored", async () => {
