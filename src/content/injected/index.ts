@@ -214,8 +214,13 @@ import { isPageAuthoredOpaqueDocument as pageAuthoredOpaque } from "./frame-cont
 const isPageAuthoredOpaqueDocument = !__SAFARI__ && isCrossOriginFrame && pageAuthoredOpaque();
 
 // 12. Iframe patching (contentWindow/contentDocument getter overrides)
-import { installIframePatching } from "./iframe-patching";
+import { installIframePatching, installWindowOpenPatching } from "./iframe-patching";
 if (active && !isCrossOriginFrame) installIframePatching();
+
+// 12b. window.open() / document.open(): patch the window before the page gets
+//      it. In cross-origin frames too, unlike iframe patching: a frame can open
+//      a blank window of its own origin and read it.
+if (active) installWindowOpenPatching();
 
 // 13. DOM insertion wrapping and MutationObserver fallback
 import { installDomInsertionWrapping } from "./dom-insertion";
