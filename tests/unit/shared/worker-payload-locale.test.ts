@@ -347,3 +347,25 @@ describe("worker payload assembly", () => {
     expect(payload).toContain("fr-FR");
   });
 });
+
+describe("worker locale payload — Date formatting", () => {
+  const date = "new Date(Date.UTC(2024, 0, 15, 12))";
+
+  it.each(["toLocaleString", "toLocaleDateString", "toLocaleTimeString"])(
+    "%s with no locale uses the Reported Language, as the page does",
+    (method) => {
+      const r = realmWith(TZ, LOCALE);
+      expect(r.evalInRealm<string>(`${date}.${method}()`)).toBe(
+        r.evalInRealm<string>(`${date}.${method}("fr-FR")`)
+      );
+      expect(r.evalInRealm<string>(`${date}.${method}([])`)).toBe(
+        r.evalInRealm<string>(`${date}.${method}("fr-FR")`)
+      );
+    }
+  );
+
+  it("honors an explicit locale", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(r.evalInRealm<string>(`${date}.toLocaleDateString("de-DE")`)).toBe("15.1.2024");
+  });
+});

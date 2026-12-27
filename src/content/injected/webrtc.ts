@@ -23,6 +23,8 @@
  *     TURN server — the browser's ICE agent has no way to produce
  *     any candidate type (host, srflx, or relay) and gathering
  *     settles immediately with an empty candidate set.
+ *   - `setConfiguration()` is wrapped to apply the same rules, or a
+ *     page could undo them on a connection it already holds.
  *   - `getStats()` is wrapped to strip the `address` / `ip` /
  *     `relatedAddress` fields from every `local-candidate` report.
  *     The candidate-emission path is already neutered by the above
@@ -242,9 +244,34 @@ export function buildRTCPeerConnectionWrapper(
   return WrappedRTCPeerConnection;
 }
 
+function installRTCSetConfigurationOverride(proto: RTCPeerConnection): void {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-applied with the caller's `this` inside the wrapper
+  const originalSetConfiguration = proto.setConfiguration;
+  if (typeof originalSetConfiguration !== "function") return;
+  installOverride(
+    proto,
+    "setConfiguration",
+    function (this: RTCPeerConnection, ...args: unknown[]): unknown {
+      const configuration = args[0];
+      // With no argument too: the default policy is "all". Anything else that
+      // isn't a dictionary goes to the native, which throws for it.
+      const isDictionary =
+        configuration === undefined || configuration === null || typeof configuration === "object";
+      return nativeApply(
+        originalSetConfiguration,
+        this,
+        webrtcProtectionEnabled && isDictionary
+          ? [buildBlockingConfig(configuration as RTCConfiguration | undefined)]
+          : (args as [])
+      ) as unknown;
+    }
+  );
+}
+
 /**
- * Wrap the `getStats` method on a given `RTCPeerConnection.prototype`
- * so local-candidate addresses are scrubbed when protection is on.
+ * Wrap `setConfiguration` and `getStats` on a given
+ * `RTCPeerConnection.prototype`: the first so protection can't be undone, the
+ * second so local-candidate addresses are scrubbed when protection is on.
  *
  * Installed as a prototype-level override: every instance (even
  * those constructed through an un-wrapped reference a page might
@@ -255,7 +282,8 @@ export function buildRTCPeerConnectionWrapper(
  * Exported so `iframe-patching.ts` can install it on each iframe
  * realm's prototype.
  */
-export function installRTCGetStatsOverride(proto: RTCPeerConnection): void {
+export function installRTCPrototypeOverrides(proto: RTCPeerConnection): void {
+  installRTCSetConfigurationOverride(proto);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-applied with the caller's `this` inside the wrapper
   const originalGetStats = proto.getStats;
   if (typeof originalGetStats !== "function") return;
@@ -330,10 +358,10 @@ export function installWebRTCOverride(): void {
     return;
   }
 
-  // Install the getStats scrubber on the prototype first. Any
+  // Install the prototype wrappers first. Any
   // instance created before or after the wrapper swap picks this
   // up via the prototype chain.
-  installRTCGetStatsOverride(OriginalRTCPeerConnection.prototype);
+  installRTCPrototypeOverrides(OriginalRTCPeerConnection.prototype);
 
   const Wrapped = buildRTCPeerConnectionWrapper(OriginalRTCPeerConnection);
 

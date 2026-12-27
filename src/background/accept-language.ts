@@ -76,6 +76,7 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { isRestrictedUrl } from "./tabs";
 import { tabPageUrlCache } from "./worker-request-filter";
+import { tabPageUrl } from "./tab-page-url";
 import { currentSiteGroups } from "./site-groups-store";
 
 const logger = createLogger("BG");
@@ -98,8 +99,10 @@ let cachedSettings: Settings | null = null;
  */
 let cachedRevision: number | undefined;
 
-let beforeSendHeadersListener:
-  ((details: AcceptLanguageRequestDetails) => BlockingResponse | undefined) | null = null;
+let beforeSendHeadersListener: HeadersListener | null = null;
+
+/** Reads the stored settings, for a request that arrives before the snapshot. */
+let loadStoredSettings: (() => Promise<Settings>) | null = null;
 
 /** The slice of the webRequest details object this module uses. */
 interface AcceptLanguageRequestDetails {
@@ -113,6 +116,11 @@ interface AcceptLanguageRequestDetails {
 interface BlockingResponse {
   requestHeaders?: { name: string; value?: string }[];
 }
+
+/** Firefox holds a blocking request until a returned promise settles. */
+type HeadersListener = (
+  details: AcceptLanguageRequestDetails
+) => BlockingResponse | Promise<BlockingResponse | undefined> | undefined;
 
 /**
  * Resolve the `Accept-Language` value for a given top-level URL, or `null` when
@@ -147,14 +155,56 @@ export function resolveAcceptLanguageFor(
  * A `main_frame` request is judged by its own URL — it *is* the top-level
  * navigation. Any other type is judged by its tab's cached top-level URL, which
  * is what GeoSpoof's scope decision is defined against.
+ *
+ * Firefox suspends an idle background, and the request that wakes it arrives
+ * before the settings or the tab's URL are back in memory. That request waits
+ * for them; passing it through would send the real language.
  */
-function onBeforeSendHeaders(details: AcceptLanguageRequestDetails): BlockingResponse | undefined {
+function onBeforeSendHeaders(
+  details: AcceptLanguageRequestDetails
+): BlockingResponse | Promise<BlockingResponse | undefined> | undefined {
   const settings = cachedSettings;
-  if (!settings) return undefined;
-
   const topLevelUrl =
     details.type === "main_frame" ? details.url : tabPageUrlCache.get(details.tabId);
+  if (settings && !mayRewrite(settings)) return undefined;
+  if (!settings || (topLevelUrl === undefined && details.tabId >= 0)) {
+    return rewriteOnceKnown(details, topLevelUrl);
+  }
+  return rewrite(details, settings, topLevelUrl);
+}
 
+/** Whether these settings can change the header at all. */
+function mayRewrite(settings: Settings): boolean {
+  return settings.enabled && settings.localeSpoofing.mode !== "off";
+}
+
+async function rewriteOnceKnown(
+  details: AcceptLanguageRequestDetails,
+  cachedUrl: string | undefined
+): Promise<BlockingResponse | undefined> {
+  try {
+    if (!cachedSettings) {
+      const stored = await loadStoredSettings?.();
+      // A change may have arrived meanwhile; an older revision never replaces it.
+      if (stored) updateAcceptLanguageSettings(stored);
+    }
+    if (!cachedSettings || !mayRewrite(cachedSettings)) return undefined;
+    let url = cachedUrl;
+    if (url === undefined && details.tabId >= 0) {
+      url = await tabPageUrl(await browser.tabs.get(details.tabId));
+    }
+    return rewrite(details, cachedSettings, url);
+  } catch (error) {
+    logger.debug("[accept-language] request passed through unchanged:", error);
+    return undefined;
+  }
+}
+
+function rewrite(
+  details: AcceptLanguageRequestDetails,
+  settings: Settings,
+  topLevelUrl: string | undefined
+): BlockingResponse | undefined {
   const value = resolveAcceptLanguageFor(settings, topLevelUrl);
   if (!value) return undefined;
 
@@ -184,14 +234,8 @@ function onBeforeSendHeaders(details: AcceptLanguageRequestDetails): BlockingRes
  */
 interface BlockingWebRequest {
   onBeforeSendHeaders?: {
-    addListener: (
-      listener: (details: AcceptLanguageRequestDetails) => BlockingResponse | undefined,
-      filter: { urls: string[] },
-      extra: string[]
-    ) => void;
-    removeListener: (
-      listener: (details: AcceptLanguageRequestDetails) => BlockingResponse | undefined
-    ) => void;
+    addListener: (listener: HeadersListener, filter: { urls: string[] }, extra: string[]) => void;
+    removeListener: (listener: HeadersListener) => void;
   };
 }
 
@@ -502,10 +546,12 @@ export function refreshAcceptLanguageOnNavigation(settings: Settings): void {
 
 /**
  * Install the Firefox blocking header listener. No-op on other engines, which
- * use the DNR path instead. Idempotent.
+ * use the DNR path instead. Idempotent. `load` reads the stored settings for a
+ * request that arrives before {@link updateAcceptLanguageSettings} has run.
  */
-export function installAcceptLanguageRewriter(): void {
+export function installAcceptLanguageRewriter(load: () => Promise<Settings>): void {
   if (!__FIREFOX__) return;
+  loadStoredSettings = load;
   if (beforeSendHeadersListener) return;
 
   try {
@@ -546,6 +592,7 @@ export function uninstallAcceptLanguageRewriter(): void {
 export function _resetAcceptLanguageStateForTest(): void {
   cachedSettings = null;
   cachedRevision = undefined;
+  loadStoredSettings = null;
   appliedDnrRules = null;
   dnrPendingSettings = null;
   dnrChain = Promise.resolve();
