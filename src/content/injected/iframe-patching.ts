@@ -1,4 +1,3 @@
-/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * Iframe geolocation + toString + timezone patching.
  *
@@ -40,24 +39,22 @@
  */
 
 import {
-  ArrayFrom,
+  NativeWeakRef,
+  arraySlice,
+  weakRefDeref,
   NativeError,
   NativeString,
   NativeWeakSet,
-  ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
   addedNodesOf,
-  childNodesOf,
   contentWindowOf,
   eventTargetAddEventListener,
   mapGet,
   mutationObserverObserve,
-  nativeApply,
   nativeBind,
   nativeCall,
   nodeTypeOf,
-  parentElementOf,
   queryAll,
   rememberPromiseRealm,
   stringSplit,
@@ -68,14 +65,10 @@ import {
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
 import {
-  callNative,
   adoptOverridesInto,
   installOverride,
   installScrubbedAccessor,
-  stripConstruct,
   registerOverride,
-  accessorMaskName,
-  disguiseAsNative,
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { installErrorReportSanitizerOn } from "./error-report-sanitizer";
@@ -109,6 +102,7 @@ import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 import { installWindowOpenOn } from "./window-open";
+import { installInsertionWrappers } from "./insertion-wrappers";
 
 const logger = createLogger("INJ");
 
@@ -670,77 +664,17 @@ function installIframeOverrides(iframeWindow: Window): void {
 
   // ── 8. Nested-iframe cascade ─────────────────────────────────────────
   // A same-origin iframe's document has its own HTMLIFrameElement
-  // prototype, its own Node/Element prototypes, and its own document
-  // tree that the top-level MutationObserver cannot see. Without
-  // patching these, a nested iframe created from inside the outer
-  // iframe — via `outerDoc.write("<iframe>")`, `innerHTML`, or any DOM
-  // method called on the outer iframe's own Node.prototype — escapes
-  // every patching vector and leaks real geolocation when
-  // `nested.contentWindow.navigator.geolocation` is read.
-  //
-  // We mirror the top-level `installIframePatching` and
-  // `installDomInsertionWrapping` onto the iframe's own realm so the
-  // patching cascades recursively: a nested iframe gets the same
-  // treatment, and a grand-nested iframe gets it too.
-  //
-  // All shape/descriptor checks must use tag-name / duck-typing rather
-  // than `instanceof` — elements created in the iframe's realm are NOT
-  // instances of the top-level `HTMLIFrameElement` constructor, so
-  // `node instanceof HTMLIFrameElement` (and similar) is always false
-  // across realm boundaries.
+  // prototype, its own DOM prototypes, and its own document tree that the
+  // top-level MutationObserver cannot see. So the frame gets the same
+  // accessors, insertion wrappers and observer as the top window, and a
+  // nested frame gets them too.
   try {
-    /** Cross-realm-safe iframe detection: check tag name rather than instanceof. */
-    const isIframe = (node: unknown): node is HTMLIFrameElement => {
-      return (
-        node !== null &&
-        typeof node === "object" &&
-        nodeTypeOf(node) === 1 &&
-        tagNameOf(node) === "IFRAME"
-      );
-    };
-
-    /**
-     * Scan a node and its descendants for iframes and patch their
-     * contentWindows. Equivalent to top-level `scanAndPatchIframes`
-     * but realm-agnostic — safe to call with nodes from any realm.
-     */
-    const scanAndPatchIframesHere = (node: Node | null | undefined): void => {
-      if (!node) return;
-      try {
-        // The native readers captured at load: a page that replaces the DOM's
-        // getters can't keep a frame from being patched.
-        const own = isIframe(node) ? contentWindowOf(node) : null;
-        if (own) patchIframeWindow(own);
-        // Descendants. Returns nothing for nodes that can't have them.
-        const nested = queryAll(node, "iframe");
-        for (let i = 0; i < nested.length; i += 1) {
-          const win = contentWindowOf(nested[i]);
-          if (win) {
-            try {
-              patchIframeWindow(win);
-            } catch {
-              // cross-origin
-            }
-          }
-        }
-      } catch {
-        // cross-origin or detached node — silently skip
-      }
-    };
-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
     const iframeHTMLIFrameElementCtor = (iframeWindow as any).HTMLIFrameElement as
       { prototype: object } | undefined;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const iframeNodeCtor = (iframeWindow as any).Node as { prototype: object } | undefined;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const iframeElementCtor = (iframeWindow as any).Element as { prototype: object } | undefined;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
     const iframeMutationObserverCtor = (iframeWindow as any).MutationObserver as
       (new (cb: MutationCallback) => MutationObserver) | undefined;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-    const iframeDocumentFragmentCtor = (iframeWindow as any).DocumentFragment as
-      (new () => DocumentFragment) | undefined;
 
     // ── 7a. HTMLIFrameElement.prototype accessors ──────────────────────
     // So `nested.contentWindow` (read from inside the outer iframe)
@@ -750,181 +684,8 @@ function installIframeOverrides(iframeWindow: Window): void {
       installFrameAccessors(iframeHTMLIFrameElementCtor.prototype, patchIframeWindow);
     }
 
-    // ── 7b. Node.prototype / Element.prototype insertion wrappers ──────
-    // Same wrappers `installDomInsertionWrapping` installs at the top
-    // level, but on the iframe's own realm. Synchronously scans
-    // inserted subtrees for iframes and patches them before the next
-    // line of JS runs (arkenfox's `window[n]` race).
-    if (iframeNodeCtor?.prototype) {
-      const nodeProto = iframeNodeCtor.prototype as unknown as {
-        appendChild: (n: Node) => Node;
-        insertBefore: (n: Node, r: Node | null) => Node;
-        replaceChild: (n: Node, o: Node) => Node;
-      };
-
-      // A DocumentFragment's children, read before they move; null for
-      // anything else. Never throws, so a missing or non-Node argument
-      // reaches the native, which throws its own error.
-      const fragmentChildrenHere = (node: unknown): Array<Node> | null => {
-        try {
-          return iframeDocumentFragmentCtor !== undefined &&
-            node instanceof iframeDocumentFragmentCtor
-            ? ArrayFrom(childNodesOf(node))
-            : null;
-        } catch {
-          return null;
-        }
-      };
-      const origAppendChild = nodeProto.appendChild;
-
-      const origInsertBefore = nodeProto.insertBefore;
-
-      const origReplaceChild = nodeProto.replaceChild;
-
-      installOverride(nodeProto, "appendChild", function <T extends Node>(this: Node, node: T): T {
-        const children = fragmentChildrenHere(node);
-        const result = callNative<T>(origAppendChild, this, arguments);
-        if (children) {
-          for (let i = 0; i < children.length; i++) {
-            const c = children[i];
-            scanAndPatchIframesHere(c);
-          }
-        } else {
-          scanAndPatchIframesHere(node);
-        }
-        return result;
-      });
-
-      installOverride(nodeProto, "insertBefore", function <
-        T extends Node,
-      >(this: Node, node: T, _ref: Node | null): T {
-        const children = fragmentChildrenHere(node);
-        const result = callNative<T>(origInsertBefore, this, arguments);
-        if (children) {
-          for (let i = 0; i < children.length; i++) {
-            const c = children[i];
-            scanAndPatchIframesHere(c);
-          }
-        } else {
-          scanAndPatchIframesHere(node);
-        }
-        return result;
-      });
-
-      installOverride(nodeProto, "replaceChild", function <
-        T extends Node,
-      >(this: Node, node: Node, _old: T): T {
-        const children = fragmentChildrenHere(node);
-        const result = callNative<T>(origReplaceChild, this, arguments);
-        if (children) {
-          for (let i = 0; i < children.length; i++) {
-            const c = children[i];
-            scanAndPatchIframesHere(c);
-          }
-        } else {
-          scanAndPatchIframesHere(node);
-        }
-        return result;
-      });
-    }
-
-    if (iframeElementCtor?.prototype) {
-      const elProto = iframeElementCtor.prototype as unknown as {
-        append: (...nodes: Array<Node | string>) => void;
-        prepend: (...nodes: Array<Node | string>) => void;
-        replaceWith: (...nodes: Array<Node | string>) => void;
-        insertAdjacentElement: (pos: InsertPosition, el: Element) => Element | null;
-        insertAdjacentHTML: (pos: InsertPosition, html: string) => void;
-      };
-
-      const origAppend = elProto.append;
-
-      const origPrepend = elProto.prepend;
-
-      const origReplaceWith = elProto.replaceWith;
-
-      const origInsertAdjacentElement = elProto.insertAdjacentElement;
-
-      const origInsertAdjacentHTML = elProto.insertAdjacentHTML;
-
-      installOverride(
-        elProto,
-        "append",
-        function (this: Element, ...nodes: Array<Node | string>): void {
-          nativeApply(origAppend, this, nodes);
-          for (let i = 0; i < nodes.length; i++) {
-            const n = nodes[i];
-            if (typeof n !== "string") scanAndPatchIframesHere(n);
-          }
-        }
-      );
-
-      installOverride(
-        elProto,
-        "prepend",
-        function (this: Element, ...nodes: Array<Node | string>): void {
-          nativeApply(origPrepend, this, nodes);
-          for (let i = 0; i < nodes.length; i++) {
-            const n = nodes[i];
-            if (typeof n !== "string") scanAndPatchIframesHere(n);
-          }
-        }
-      );
-
-      installOverride(
-        elProto,
-        "replaceWith",
-        function (this: Element, ...nodes: Array<Node | string>): void {
-          nativeApply(origReplaceWith, this, nodes);
-          for (let i = 0; i < nodes.length; i++) {
-            const n = nodes[i];
-            if (typeof n !== "string") scanAndPatchIframesHere(n);
-          }
-        }
-      );
-
-      installOverride(
-        elProto,
-        "insertAdjacentElement",
-        function (this: Element, position: InsertPosition, element: Element): Element | null {
-          const result = callNative<Element | null>(origInsertAdjacentElement, this, arguments);
-          scanAndPatchIframesHere(element);
-          return result;
-        }
-      );
-
-      installOverride(
-        elProto,
-        "insertAdjacentHTML",
-        function (this: Element, _position: InsertPosition, _text: string): void {
-          callNative<void>(origInsertAdjacentHTML, this, arguments);
-          scanAndPatchIframesHere(parentElementOf(this) ?? this);
-        }
-      );
-
-      // innerHTML setter — catches the `div.innerHTML = "<iframe>"`
-      // arkenfox pattern from inside the iframe's realm.
-      const innerHTMLDesc = ObjectGetOwnPropertyDescriptor(elProto, "innerHTML");
-      if (innerHTMLDesc?.set) {
-        // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
-        const origInnerHTMLSet = innerHTMLDesc.set;
-        const innerHTMLSetter = stripConstruct(function (this: Element, value: string) {
-          nativeCall(origInnerHTMLSet, this, value);
-          scanAndPatchIframesHere(this);
-        });
-        // Native accessor shape: `name` "set innerHTML", and the engine's own
-        // accessor toString (see accessorMaskName), as for the iframe getters.
-        registerOverride(innerHTMLSetter, accessorMaskName("set", "innerHTML"));
-        disguiseAsNative(innerHTMLSetter, "set innerHTML", 1);
-        ObjectDefineProperty(elProto, "innerHTML", {
-          // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: passing original getter descriptor to Object.defineProperty
-          get: innerHTMLDesc.get,
-          set: innerHTMLSetter,
-          configurable: innerHTMLDesc.configurable,
-          enumerable: innerHTMLDesc.enumerable,
-        });
-      }
-    }
+    // ── 7b. Insertion wrappers on the iframe's own realm ───────────────
+    installInsertionWrappers(iframeWindow as Window & typeof globalThis, scanAndPatchIframes);
 
     // ── 7c. MutationObserver fallback on the iframe's document ─────────
     // Same fallback as the top level — catches anything the wrappers
@@ -938,7 +699,7 @@ function installIframeOverrides(iframeWindow: Window): void {
           const items = addedNodesOf(mutation);
           for (let j = 0; j < items.length; j++) {
             const addedNode = items[j];
-            scanAndPatchIframesHere(addedNode);
+            scanAndPatchIframes(addedNode);
           }
         }
       });
@@ -974,7 +735,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     // outer iframe's contentWindow was first accessed.
     try {
       if (iframeWindow.document.documentElement) {
-        scanAndPatchIframesHere(iframeWindow.document.documentElement);
+        scanAndPatchIframes(iframeWindow.document.documentElement);
       }
     } catch {
       // cross-origin or detached — silently skip
@@ -1151,17 +912,44 @@ function installIframeOverrides(iframeWindow: Window): void {
 export function scanAndPatchIframes(node: Node): void {
   // Native readers captured at load, not `instanceof` or the live getters: a
   // page that replaces those must not keep a frame from being patched.
-  const type = nodeTypeOf(node);
-  if (type === 1 && tagNameOf(node) === "IFRAME") patchFrameElement(node);
-  if (type === 1) {
+  try {
+    if (nodeTypeOf(node) === 1 && tagNameOf(node) === "IFRAME") patchFrameElement(node);
     const frames = queryAll(node, "iframe");
     for (let i = 0; i < frames.length; i++) patchFrameElement(frames[i]);
+  } catch {
+    // Not a Node.
+  }
+  patchPendingFrames();
+}
+
+/**
+ * Frames seen before they had a window, such as one in the shadow tree of an
+ * element not yet in the document. `querySelectorAll` doesn't reach into shadow
+ * trees, so they're kept and looked at again after later insertions. Held
+ * weakly, and only the newest, so a page can't grow this without limit.
+ */
+const MAX_PENDING_FRAMES = 64;
+let pendingFrames: Array<WeakRef<Node>> = [];
+
+function patchPendingFrames(): void {
+  if (pendingFrames.length === 0) return;
+  const waiting = pendingFrames;
+  pendingFrames = [];
+  for (let i = 0; i < waiting.length; i++) {
+    const frame = weakRefDeref(waiting[i]);
+    if (frame) patchFrameElement(frame);
   }
 }
 
 function patchFrameElement(frame: Node): void {
   const win = contentWindowOf(frame);
-  if (!win) return;
+  if (!win) {
+    if (NativeWeakRef) {
+      pendingFrames[pendingFrames.length] = new NativeWeakRef(frame);
+      if (pendingFrames.length > MAX_PENDING_FRAMES) pendingFrames = arraySlice(pendingFrames, 1);
+    }
+    return;
+  }
   try {
     logger.trace("Iframe patching: scanning iframe");
     patchIframeWindow(win);
