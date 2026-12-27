@@ -93,7 +93,7 @@ const idleFrame = !__SAFARI__ && isParentPatchedFrame();
 /**
  * This document's settings and announce event names, agreed with the injected
  * script at document_start (`shared/channel.ts`). Not taken in an idle frame,
- * which must leave the DOM alone. On Safari, the build's fixed names.
+ * which must leave the DOM alone.
  */
 const names: ChannelNames | null = idleFrame ? null : channelNames();
 
@@ -469,7 +469,9 @@ if (!idleFrame)
 // visible while the app is used, and only its focus changes. A page can
 // dispatch both, so requests are at least this far apart.
 const RETURN_REQUEST_GAP_MS = 1000;
-if (__SAFARI__) {
+// The top frame only: the background sends a change it adopts to every frame,
+// and a page with many frames would otherwise ask once from each.
+if (__SAFARI__ && isTopFrame()) {
   const onReturn = (): void => {
     if (document.visibilityState !== "visible") return;
     if (now() - settingsRequestedAt < RETURN_REQUEST_GAP_MS) return;
