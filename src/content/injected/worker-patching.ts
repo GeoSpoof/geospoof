@@ -902,7 +902,15 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         const patched = __SAFARI__
           ? null
           : patchedModuleWorkerUrl(urlStr, lookupTrackedBlob, decodeDataUrl);
-        return construct(patched ?? scriptURL);
+        if (patched === null) return construct(scriptURL);
+        try {
+          return construct(patched);
+        } catch (err) {
+          // A page that enforces Trusted Types refuses our string; its own
+          // TrustedScriptURL must still work.
+          logger.debug("[worker-patching] module worker compose refused, falling back:", err);
+          return construct(scriptURL);
+        }
       }
 
       // Inline classic workers created before settings are known: hold them
