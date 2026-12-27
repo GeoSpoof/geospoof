@@ -262,7 +262,7 @@ Wrapped to synchronously scan inserted subtrees for iframes and patch them befor
 
 ## Opaque frames and early seeds
 
-Firefox and Chromium (issue #295). Safari is unchanged: its build ships in the app, and its handling of both mechanisms is unmeasured.
+Issue #295. Safari has the early seeds but not `match_origin_as_fallback`: its build ships in the app, and its handling of that manifest key is unmeasured.
 
 **Content scripts in opaque frames.** Every `content_scripts` entry sets `match_origin_as_fallback: true` (`src/build/manifest.ts`), so both scripts run in `data:`, sandboxed `srcdoc` and `data:`, `<object>` and `<embed>` `data:`, and `blob:` frames. The browser matches such a frame by the origin that created it. Before this no GeoSpoof code ran there, and those frames reported the real zone.
 
