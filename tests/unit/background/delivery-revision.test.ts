@@ -326,7 +326,7 @@ describe("the Accept-Language snapshot keeps the newer settings", () => {
         removeListener: () => undefined,
       },
     };
-    installAcceptLanguageRewriter();
+    installAcceptLanguageRewriter(() => Promise.reject(new Error("unused")));
     expect(listener, "the Firefox header listener was not installed").toBeDefined();
   });
 

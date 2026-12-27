@@ -93,7 +93,7 @@ import { installXsltOverridesOn } from "./xslt-overrides";
 import { installLocaleOverridesOn } from "./locale-overrides";
 import {
   buildRTCPeerConnectionWrapper,
-  installRTCGetStatsOverride,
+  installRTCPrototypeOverrides,
   installRTCPeerConnectionGlobal,
 } from "./webrtc";
 import { installDateGetterOverridesOn, type DateGetterOriginals } from "./date-getters";
@@ -1109,7 +1109,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     // first. Instances created before or after the constructor swap
     // inherit this via the prototype chain.
     try {
-      installRTCGetStatsOverride(iframeRTC.prototype as RTCPeerConnection);
+      installRTCPrototypeOverrides(iframeRTC.prototype as RTCPeerConnection);
     } catch (err) {
       logger.debug(
         "[patchIframeWindow] section 10 (webrtc) failed to install getStats override:",

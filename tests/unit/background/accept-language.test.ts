@@ -16,6 +16,8 @@ import { MAX_SITE_LOCATIONS } from "@/shared/types/settings";
 import {
   ACCEPT_LANGUAGE_RULE_IDS,
   _resetAcceptLanguageStateForTest,
+  installAcceptLanguageRewriter,
+  uninstallAcceptLanguageRewriter,
   planAcceptLanguageRules,
   refreshDnrRule,
   resolveAcceptLanguageFor,
@@ -419,5 +421,49 @@ describe("DNR refresh (Chromium, Safari)", () => {
     await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
     await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
     expect(dnr().updateSessionRules).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a request that wakes a suspended Firefox background", () => {
+  type Listener = (details: unknown) => unknown;
+  let listener: Listener;
+  const settings = makeSettings({ localeSpoofing: { mode: "custom", locale: "fr-FR" } });
+
+  const request = (type: string, tabId: number) => ({
+    requestId: "1",
+    url: "https://example.com/data",
+    tabId,
+    type,
+    requestHeaders: [{ name: "Accept-Language", value: "en-US" }],
+  });
+  const sent = async (result: unknown): Promise<string | undefined> =>
+    ((await result) as { requestHeaders: { value: string }[] } | undefined)?.requestHeaders[0]
+      .value;
+
+  beforeEach(() => {
+    _resetAcceptLanguageStateForTest();
+    (browser as unknown as { webRequest?: unknown }).webRequest = {
+      onBeforeSendHeaders: {
+        addListener: (fn: Listener) => (listener = fn),
+        removeListener: () => undefined,
+      },
+    };
+    (browser.tabs as unknown as { get: unknown }).get = vi.fn(() =>
+      Promise.resolve({ id: 7, url: "https://example.com/" })
+    );
+    installAcceptLanguageRewriter(() => Promise.resolve(settings));
+  });
+  afterEach(() => {
+    uninstallAcceptLanguageRewriter();
+    delete (browser as unknown as { webRequest?: unknown }).webRequest;
+    _resetAcceptLanguageStateForTest();
+  });
+
+  test("a navigation waits for the settings and gets the spoofed language", async () => {
+    expect(await sent(listener(request("main_frame", 7)))).toMatch(/^fr-FR/);
+  });
+
+  test("a page's fetch waits for its tab's URL too", async () => {
+    expect(await sent(listener(request("xmlhttprequest", 7)))).toMatch(/^fr-FR/);
   });
 });
