@@ -518,6 +518,24 @@ export function untiedWorkerKeepsSiteLocation(
 }
 
 /**
+ * Whether a request Firefox ties to no tab and no `frameAncestors` may take
+ * the site location of `initiatorUrl`: only once the open tabs are known
+ * (`tabCacheSeeded`) and pin it down (`untiedWorkerKeepsSiteLocation`). The
+ * worker script filter and the Firefox Accept-Language listener both ask
+ * this, so a worker's code and its requests' header resolve the same way.
+ */
+export function untiedRequestKeepsSiteLocation(
+  settings: Settings,
+  initiatorUrl: string | undefined,
+  thirdParty: boolean | undefined
+): boolean {
+  return (
+    tabCacheSeeded &&
+    untiedWorkerKeepsSiteLocation(settings, initiatorUrl, thirdParty, tabPageUrlCache.values())
+  );
+}
+
+/**
  * Exposed for unit testing only. Calls the internal `classifyRequest`
  * function with the given details so tests can assert classification
  * decisions without going through the full webRequest listener stack.
@@ -849,13 +867,11 @@ function onBeforeWorkerRequest(details: WebRequestDetails): void {
           ? workerPayloadFor(cachedSettings, state.pageUrl, {
               withoutSiteLocation:
                 state.untied !== undefined &&
-                (!tabCacheSeeded ||
-                  !untiedWorkerKeepsSiteLocation(
-                    cachedSettings,
-                    state.pageUrl,
-                    state.untied.thirdParty,
-                    tabPageUrlCache.values()
-                  )),
+                !untiedRequestKeepsSiteLocation(
+                  cachedSettings,
+                  state.pageUrl,
+                  state.untied.thirdParty
+                ),
             })
           : "";
         if (payload) {
