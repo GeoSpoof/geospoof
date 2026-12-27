@@ -3,7 +3,7 @@
  * Both run in a global scope no content script reaches, and both read the
  * real zone before the payload was added there.
  */
-import { test, expect, SPOOF } from "./fixtures";
+import { test, expect, REAL_TZ, SPOOF } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 const TOKYO = SPOOF.timezone.identifier;
@@ -83,6 +83,58 @@ test.describe("default settings", () => {
       expect(await moduleWorkerZone(page, scheme)).toBe(`${TOKYO} ${SPOOF.getTimezoneOffset}`);
     });
   }
+
+  test("an AudioWorklet from a data: URL reads the spoofed zone however the URL is written", async ({
+    context,
+    reference,
+    server,
+  }) => {
+    const run = (page: Page) =>
+      page.evaluate(async () => {
+        const source =
+          `registerProcessor("p", class extends AudioWorkletProcessor {` +
+          `constructor(){super();this.port.postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)}` +
+          `process(){return false}});`;
+        const plain = "data:text/javascript," + encodeURIComponent(source);
+        const b64 = btoa(source);
+        const urls: Record<string, string> = {
+          "lone %": plain + "//%",
+          "percent-encoded base64":
+            "data:text/javascript;base64,%" + b64.charCodeAt(0).toString(16) + b64.slice(1),
+          "upper-case BASE64": "data:text/javascript;BASE64," + b64,
+          "leading space": " " + plain,
+          "upper-case scheme": "DATA" + plain.slice(4),
+          "invalid base64": "data:text/javascript;base64,@@",
+        };
+        const out: Record<string, string> = {};
+        for (const [label, url] of Object.entries(urls)) {
+          const ctx = new OfflineAudioContext(1, 128, 44100);
+          try {
+            await ctx.audioWorklet.addModule(url);
+          } catch (e) {
+            out[label] = `rejected ${(e as Error).name}`;
+            continue;
+          }
+          const node = new AudioWorkletNode(ctx, "p");
+          out[label] = await new Promise<string>((resolve) => {
+            node.port.onmessage = (e: MessageEvent<string>) => resolve(e.data);
+          });
+        }
+        return out;
+      });
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await run(native);
+    await native.close();
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    expect(expected["lone %"]).toBe(REAL_TZ);
+    expect(await run(page)).toEqual(
+      Object.fromEntries(
+        Object.entries(expected).map(([label, zone]) => [label, zone.replace(REAL_TZ, TOKYO)])
+      )
+    );
+  });
 
   test("an AudioWorklet loaded from the page's first script reads the spoofed zone", async ({
     context,

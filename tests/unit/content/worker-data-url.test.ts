@@ -2,8 +2,8 @@
 /**
  * `__gsComposeData` (COMPOSE_DATA_SOURCE) composes a patched `data:` worker URL
  * from a page's `data:` URL. It runs in worker scope, so it is evaluated here
- * in a `node:vm` context that holds only `URL`, `atob`, and
- * `encodeURIComponent`, which proves the source is self-contained. Node's
+ * in a `node:vm` context that holds only `URL`, `atob`, `encodeURIComponent`
+ * and `TextDecoder`, which proves the source is self-contained. Node's
  * `fetch` on `data:` URLs (undici's implementation of the fetch `data:` URL
  * processor) is the reference decoder: a composed URL is right when it decodes
  * to the payload, a newline, and whatever the page's own URL decodes to.
@@ -11,13 +11,31 @@
 import { describe, test, expect, beforeAll, afterAll } from "vitest";
 import vm from "node:vm";
 import { Worker } from "node:worker_threads";
-import { COMPOSE_DATA_SOURCE, MAX_DATA_URL } from "@/content/injected/worker-data-url";
+import {
+  COMPOSE_DATA_SOURCE,
+  MAX_DATA_URL,
+  UNLOADABLE_DATA_URL,
+  decodeDataUrl,
+  inlineHref,
+} from "@/content/injected/worker-data-url";
 
 type Compose = (url: string, payload: string) => string | null;
+interface Helpers {
+  compose: Compose;
+  decode: (url: string) => string | null;
+  inlineHref: (url: string) => string | null;
+  fits: (url: string) => boolean;
+  unloadable: string;
+  context: vm.Context;
+}
 
-function loadCompose(): Compose {
-  const context = vm.createContext({ URL, atob, encodeURIComponent });
-  return vm.runInContext(`${COMPOSE_DATA_SOURCE}\n__gsComposeData`, context) as Compose;
+function loadHelpers(): Helpers {
+  const context = vm.createContext({ URL, atob, encodeURIComponent, TextDecoder });
+  const h = vm.runInContext(
+    `${COMPOSE_DATA_SOURCE}\n({ compose: __gsComposeData, decode: __gsDecodeData, inlineHref: __gsInlineHref, fits: __gsDataUrlFits, unloadable: __gsUnloadableData })`,
+    context
+  ) as Omit<Helpers, "context">;
+  return { ...h, context };
 }
 
 // tests/setup.ts replaces the global `fetch` with a mock, so the reference
@@ -61,7 +79,8 @@ function decode(dataUrl: string): Promise<string> {
   });
 }
 
-const compose = loadCompose();
+const helpers = loadHelpers();
+const compose = helpers.compose;
 const PAYLOAD = 'var __p = "payload ✓ 100% #1 $& \\u00e9";';
 
 /** What every composed URL starts with, before the page's body. */
@@ -77,12 +96,15 @@ describe("__gsComposeData", () => {
     expect(COMPOSE_DATA_SOURCE).toContain(String(MAX_DATA_URL));
   });
 
-  test("percent-encoded body is appended verbatim (lone %, #fragment, raw non-ASCII)", async () => {
+  test("percent-encoded body is appended as the parsed URL has it (lone %, #fragment, raw non-ASCII)", async () => {
     const page =
       'data:text/javascript;charset=utf-8,var a = "50%"; var b = "%41%zz"; var c = "é日本"; postMessage(a)#frag';
     const composed = compose(page, PAYLOAD);
     expect(composed).not.toBeNull();
-    expect(composed).toBe(prefixFor(PAYLOAD) + page.slice(page.indexOf(",") + 1));
+    const parsed = new URL(page).href;
+    expect(composed).toBe(
+      prefixFor(PAYLOAD) + parsed.slice(parsed.indexOf(",") + 1, parsed.indexOf("#"))
+    );
     const pageText = await decode(page);
     expect(pageText).toBe('var a = "50%"; var b = "A%zz"; var c = "é日本"; postMessage(a)');
     expect(await decode(composed as string)).toBe(PAYLOAD + "\n" + pageText);
@@ -121,22 +143,26 @@ describe("__gsComposeData", () => {
     expect(await decode(composed as string)).toBe(PAYLOAD + "\n" + source);
   });
 
-  test("the guard measures the parsed length: raw é counts as %C3%A9", () => {
+  test("the length check measures the parsed length: raw é counts as %C3%A9", () => {
     const body = "é".repeat(400_000);
     const page = `data:application/javascript,${body}`;
     // Under the limit as a string, over it once parsed.
     expect(prefixFor("p").length + body.length).toBeLessThanOrEqual(MAX_DATA_URL);
     expect(new URL(prefixFor("p") + body).href.length).toBeGreaterThan(MAX_DATA_URL);
-    expect(compose(page, "p")).toBeNull();
+    const composed = compose(page, "p");
+    expect(composed).not.toBeNull();
+    expect(helpers.fits(composed as string)).toBe(false);
   });
 
-  test("a parsed length of exactly MAX_DATA_URL is accepted, one more is rejected", () => {
+  test("a parsed length of exactly MAX_DATA_URL fits, one more does not", () => {
     const prefixLength = new URL(prefixFor(PAYLOAD)).href.length;
     const fits = "a".repeat(MAX_DATA_URL - prefixLength);
     const accepted = compose(`data:application/javascript,${fits}`, PAYLOAD);
     expect(accepted).not.toBeNull();
     expect(new URL(accepted as string).href.length).toBe(MAX_DATA_URL);
-    expect(compose(`data:application/javascript,${fits}a`, PAYLOAD)).toBeNull();
+    expect(helpers.fits(accepted as string)).toBe(true);
+    const over = compose(`data:application/javascript,${fits}a`, PAYLOAD);
+    expect(helpers.fits(over as string)).toBe(false);
   });
 
   test("no comma, or invalid base64: null", () => {
@@ -144,5 +170,118 @@ describe("__gsComposeData", () => {
     expect(compose("data:application/javascript;base64,@@@@", PAYLOAD)).toBeNull();
     expect(compose("data:application/javascript;base64,a", PAYLOAD)).toBeNull();
     expect(compose("data:application/javascript;base64,é", PAYLOAD)).toBeNull();
+  });
+});
+
+/**
+ * data: URLs the fetch data: URL processor decodes, written in ways a decoder
+ * that doesn't follow it gets wrong. Each decodes to SOURCE, then any comment.
+ */
+const SOURCE = 'postMessage("ok é 100%")';
+const B64 = Buffer.from(SOURCE, "utf8").toString("base64");
+const LOADABLE: Array<[string, string]> = [
+  ["plain", "data:text/javascript," + encodeURIComponent(SOURCE)],
+  ["lone %", "data:text/javascript," + encodeURIComponent(SOURCE) + "//%"],
+  ["lone % before non-hex", "data:text/javascript," + encodeURIComponent(SOURCE) + "//%zz%4"],
+  ["raw non-ASCII", 'data:text/javascript,postMessage("ok é 100%25")'],
+  ["base64", "data:text/javascript;base64," + B64],
+  [
+    "percent-encoded base64",
+    "data:text/javascript;base64,%" + B64.charCodeAt(0).toString(16) + B64.slice(1),
+  ],
+  ["upper-case BASE64", "data:text/javascript;BASE64," + B64],
+  ["spaces around base64", "data:text/javascript ;  base64 ," + B64],
+  ["base64 with whitespace", "data:text/javascript;base64," + B64.slice(0, 4) + " " + B64.slice(4)],
+  ["fragment", "data:text/javascript," + encodeURIComponent(SOURCE) + "#x"],
+  ["base64 and a fragment", "data:text/javascript;base64," + B64 + "#x%"],
+  ["leading space", "  data:text/javascript," + encodeURIComponent(SOURCE)],
+  ["upper-case scheme", "DATA:text/javascript," + encodeURIComponent(SOURCE)],
+  ["tab in the scheme", "da\tta:text/javascript," + encodeURIComponent(SOURCE)],
+];
+const UNLOADABLE_URLS = [
+  "data:text/javascript",
+  "data:text/javascript;base64,@@@@",
+  "data:text/javascript;base64,a",
+  "data:text/javascript;base64,%",
+];
+
+describe("decoding a data: URL as the browser does", () => {
+  test.each(LOADABLE)(
+    "%s: decodeDataUrl and __gsDecodeData agree with the reference",
+    async (_label, url) => {
+      const reference = await decode(url);
+      expect(reference.startsWith(SOURCE)).toBe(true);
+      expect(decodeDataUrl(url)).toBe(reference);
+      expect(helpers.decode(url)).toBe(reference);
+    }
+  );
+
+  test.each(LOADABLE)(
+    "%s: the composed URL decodes to the payload and the source",
+    async (_label, url) => {
+      const composed = compose(url, PAYLOAD);
+      expect(composed).not.toBeNull();
+      expect(await decode(composed as string)).toBe(PAYLOAD + "\n" + (await decode(url)));
+    }
+  );
+
+  test("invalid UTF-8 decodes with replacement characters", async () => {
+    const url = "data:text/javascript,%FF%FEx";
+    const expected = await decode(url);
+    expect(decodeDataUrl(url)).toBe(expected);
+    expect(helpers.decode(url)).toBe(expected);
+  });
+
+  test.each(UNLOADABLE_URLS)(
+    "%s: the reference refuses it, and so do the decoders",
+    async (url) => {
+      await expect(decode(url)).rejects.toThrow();
+      expect(decodeDataUrl(url)).toBeNull();
+      expect(helpers.decode(url)).toBeNull();
+      expect(compose(url, PAYLOAD)).toBeNull();
+    }
+  );
+
+  test("the URL that stands in for one that can't load can't load either", async () => {
+    expect(helpers.unloadable).toBe(UNLOADABLE_DATA_URL);
+    await expect(decode(UNLOADABLE_DATA_URL)).rejects.toThrow();
+  });
+
+  test("inlineHref: blob: and data: by their parsed scheme, without the fragment", () => {
+    for (const read of [inlineHref, helpers.inlineHref]) {
+      expect(read(" BLOB:https://example.com/abc#frag")).toBe("blob:https://example.com/abc");
+      expect(read("DATA:,x#y")).toBe("data:,x");
+      expect(read("https://example.com/w.js")).toBeNull();
+      expect(read("/w.js")).toBeNull();
+      expect(read("blob")).toBeNull();
+    }
+  });
+
+  test("the worker-scope helpers use the built-ins captured when they were evaluated", () => {
+    const h = loadHelpers();
+    const base64Url = LOADABLE[5][1];
+    const before = h.compose(base64Url, PAYLOAD);
+    vm.runInContext(
+      `
+      encodeURIComponent = function () { return ""; };
+      atob = function () { throw new Error("replaced"); };
+      URL = function () { throw new Error("replaced"); };
+      TextDecoder = function () { throw new Error("replaced"); };
+      String.prototype.indexOf = function () { return -1; };
+      String.prototype.substring = function () { return ""; };
+      String.prototype.charCodeAt = function () { return 0; };
+      String.fromCharCode = function () { return ""; };
+      Array.prototype.join = function () { return ""; };
+      Object.defineProperty(Array.prototype, "0", { set: function () { throw new Error("set"); }, configurable: true });
+      Object.defineProperty(Object.prototype, "get", { get: function () { throw new Error("read"); }, configurable: true });
+      Object.defineProperty = function () { throw new Error("replaced"); };
+      Reflect.apply = function () { throw new Error("replaced"); };
+      `,
+      h.context
+    );
+    expect(h.compose(base64Url, PAYLOAD)).toBe(before);
+    expect(h.decode(LOADABLE[3][1])).toBe(SOURCE);
+    expect(h.inlineHref("DATA:,x")).toBe("data:,x");
+    expect(h.fits(before as string)).toBe(true);
   });
 });
