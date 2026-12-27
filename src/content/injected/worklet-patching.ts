@@ -333,7 +333,7 @@ export function installWorkletPatchingOn(
         if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);
         let url: string;
         try {
-          url = isObject ? NativeString(moduleURL) : (moduleURL as string);
+          url = isObject ? NativeString(moduleURL) : moduleURL;
         } catch (err) {
           // Natively a rejection, not a throw.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
