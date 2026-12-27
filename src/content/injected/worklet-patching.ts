@@ -70,7 +70,7 @@ const logger = createLogger("INJ");
 // `URL.createObjectURL` tracking wrapper (`src/shared/intrinsics.ts` for the
 // rest), so composing a module hands nothing to a function a page could have
 // replaced.
-const nativeRevokeObjectURL =
+export const nativeRevokeObjectURL =
   typeof URL === "function" && typeof URL.revokeObjectURL === "function"
     ? // eslint-disable-next-line @typescript-eslint/unbound-method -- bound here
       nativeBind(URL.revokeObjectURL, URL)
