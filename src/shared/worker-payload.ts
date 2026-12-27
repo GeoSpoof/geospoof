@@ -424,7 +424,8 @@ var spoofedTLS = __nativeMethod(function toLocaleString() {
   if (args[1] === null) return __i_call(origTLS, this, args[0], null);
   var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  return __i_call(origTLS, this, args[0], opts);
+  // No locale asked for means the Reported Language, as on the page.
+  return __i_call(origTLS, this, __localeOr(args[0]), opts);
 }, "toLocaleString", 0);
 var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   var args = __i_slice(arguments);
@@ -432,7 +433,8 @@ var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   if (args[1] === null) return __i_call(origTLDS, this, args[0], null);
   var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  return __i_call(origTLDS, this, args[0], opts);
+  // No locale asked for means the Reported Language, as on the page.
+  return __i_call(origTLDS, this, __localeOr(args[0]), opts);
 }, "toLocaleDateString", 0);
 var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   var args = __i_slice(arguments);
@@ -440,7 +442,8 @@ var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   if (args[1] === null) return __i_call(origTLTS, this, args[0], null);
   var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
   if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  return __i_call(origTLTS, this, args[0], opts);
+  // No locale asked for means the Reported Language, as on the page.
+  return __i_call(origTLTS, this, __localeOr(args[0]), opts);
 }, "toLocaleTimeString", 0);
 Date.prototype.toLocaleString = spoofedTLS;
 Date.prototype.toLocaleDateString = spoofedTLDS;
@@ -1062,6 +1065,31 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
     __installNow("zonedDateTimeISO", function zonedDateTimeISO(tz) {
       return __origZDTISO(tz === undefined ? __tz_id : tz);
     });
+
+    // toLocaleString formats in the default zone (Instant) and locale.
+    var __patchTemporalFormat = function(name) {
+      var proto = Temporal[name] && Temporal[name].prototype;
+      var d = proto && __i_objectGetOwnPropertyDescriptor(proto, "toLocaleString");
+      if (!d || typeof d.value !== "function") return;
+      var native = d.value;
+      __define(proto, "toLocaleString", {
+        value: __nativeMethod(function toLocaleString() {
+          var args = __i_slice(arguments);
+          var options = args[1];
+          if (options === null) return __i_call(native, this, args[0], null);
+          if (name === "Instant" && (options === undefined || (typeof options === "object" && options.timeZone == null))) {
+            options = __assign({}, options || {});
+            options.timeZone = __tz_id;
+          }
+          return __i_call(native, this, __localeOr(args[0]), options);
+        }, "toLocaleString", 0),
+        writable: d.writable,
+        configurable: d.configurable,
+        enumerable: d.enumerable
+      });
+    };
+    var __formatted = ["Instant", "ZonedDateTime", "PlainDateTime", "PlainDate", "PlainTime", "PlainYearMonth", "PlainMonthDay", "Duration"];
+    for (var __ti = 0; __ti < __formatted.length; __ti++) __patchTemporalFormat(__formatted[__ti]);
   } catch(e) {
     // Temporal override failed — leave originals in place.
   }
