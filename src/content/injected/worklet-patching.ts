@@ -63,7 +63,7 @@ import {
 } from "@/shared/intrinsics";
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
-import { UNLOADABLE_DATA_URL, inlineHref } from "./worker-data-url";
+import { MAX_DATA_URL, UNLOADABLE_DATA_URL, inlineHref } from "./worker-data-url";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -228,9 +228,10 @@ function composeWorkletModule(
 /**
  * A module worker's source with `payload` (the inline-worker payload a classic
  * worker gets, `worker-patching.ts`) prepended, in a URL of the page's scheme
- * (`url` is parsed, `inlineHref`), or null to leave the worker as it is (a
- * `blob:` URL's Blob can't be reached, or it isn't a JavaScript MIME type). A
- * `data:` URL the browser can't decode either, or a failure composing, gives
+ * (`url` is parsed, `inlineHref`; a `data:` URL too long once composed becomes
+ * `blob:`), or null to leave the worker as it is (a `blob:` URL's Blob can't
+ * be reached, or it isn't a JavaScript MIME type). A `data:` URL the browser
+ * can't decode either, or a failure composing, gives
  * {@link UNLOADABLE_DATA_URL}, never the page's URL unpatched. The caller
  * constructs with it.
  */
@@ -253,7 +254,11 @@ export function patchedModuleWorkerUrl(
       if (!isJavaScriptDataUrl(url)) return null;
       const source = decodeData(url);
       if (source === null) return UNLOADABLE_DATA_URL;
-      return `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
+      const composed = `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
+      // Percent-encoded, so its parsed length is its length. Too long for a
+      // worker URL: a blob: URL instead.
+      if (composed.length <= MAX_DATA_URL) return composed;
+      return nativeCreateObjectURL(new NativeBlob([payload + source], { type: MODULE_TYPE }));
     }
   } catch (err) {
     logger.debug("[worklet-patching] module worker compose failed:", err);

@@ -618,3 +618,110 @@ test("importScripts converts each argument once", async ({ context, reference, s
   expect(expected).toEqual({ outcome: "threw first conversion", conversions: "1" });
   expect(await run(page)).toEqual(expected);
 });
+
+/**
+ * Workers a worker starts from URLs it didn't make, or from `data:` URLs after
+ * its own code replaced built-ins, and `data:` module workers whose URL is
+ * near the length limit. Each case runs in a fresh parent worker (a classic
+ * `blob:` one, or a `data:` module one) and reports "ran <zone>", "error" or
+ * "threw <error>". Self-contained: serialised into the page.
+ */
+async function nestedReachProbe(): Promise<Record<string, string>> {
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const child = `postMessage(${zone})`;
+  const pageBlob = URL.createObjectURL(new Blob([child], { type: "text/javascript" }));
+  const dataModule = "data:text/javascript," + encodeURIComponent(child);
+  const longDataModule = dataModule + "//" + "a".repeat(1_990_000);
+  const parentSource = (setup: string, url: string, type: string) =>
+    `${setup};
+    try {
+      const w = new Worker(${JSON.stringify(url)}, { type: ${JSON.stringify(type)} });
+      w.onmessage = (e) => postMessage("ran " + e.data);
+      w.onerror = (e) => { e.preventDefault(); postMessage("error"); };
+    } catch (e) { postMessage("threw " + e.name); }`;
+  const replacements: Record<string, string> = {
+    "encodeURIComponent replaced": `self.encodeURIComponent = () => ""`,
+    "URL replaced": `self.URL = function () { throw new Error("replaced"); }`,
+    "String.prototype.indexOf replaced": `const io = String.prototype.indexOf;
+      String.prototype.indexOf = function (s, i) { return s === "," ? -1 : io.call(this, s, i); }`,
+  };
+  type Case = [label: string, setup: string, url: string, type: string];
+  const cases: Case[] = [
+    ["page-made blob: classic", "", pageBlob, "classic"],
+    ["page-made blob: module", "", pageBlob, "module"],
+  ];
+  for (const [label, setup] of Object.entries(replacements)) {
+    cases.push([`data: module, ${label}`, setup, dataModule, "module"]);
+    cases.push([`data: classic, ${label}`, setup, dataModule, "classic"]);
+  }
+  const run = (url: string, options?: WorkerOptions) =>
+    new Promise<string>((resolve) => {
+      let w: Worker;
+      try {
+        w = new Worker(url, options);
+      } catch (e) {
+        resolve(`threw ${(e as Error).name}`);
+        return;
+      }
+      w.onmessage = (e: MessageEvent<string>) => {
+        resolve(e.data);
+        w.terminate();
+      };
+      w.onerror = (e) => {
+        e.preventDefault();
+        resolve("parent error");
+      };
+      setTimeout(() => resolve("no answer"), 8000);
+    });
+  const out: Record<string, string> = {};
+  for (const [label, setup, url, type] of cases) {
+    const source = parentSource(setup, url, type);
+    out[`in a blob: worker, ${label}`] = await run(
+      URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
+    );
+    out[`in a data: module worker, ${label}`] = await run(
+      "data:text/javascript," + encodeURIComponent(source),
+      { type: "module" }
+    );
+  }
+  out["in a blob: worker, a data: module near the length limit"] = await run(
+    URL.createObjectURL(
+      new Blob([parentSource("", longDataModule, "module")], { type: "text/javascript" })
+    )
+  );
+  out["a data: module near the length limit"] = await run(longDataModule, { type: "module" });
+  return out;
+}
+
+test("workers started inside a worker are spoofed whoever made their URL, and long data: modules load", async ({
+  context,
+  reference,
+  server,
+}) => {
+  test.setTimeout(180_000);
+  const run = (page: import("@playwright/test").Page) =>
+    page.evaluate(
+      (source) => ((0, eval)(`(${source})`) as () => Promise<Record<string, string>>)(),
+      nestedReachProbe.toString()
+    );
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const native = await reference.newPage();
+  await native.goto(`${server.origin}/blank`);
+  const expected = await run(native);
+  await native.close();
+  expect(expected["in a blob: worker, page-made blob: module"]).toBe(`ran ${REAL_TZ}`);
+  expect(expected["a data: module near the length limit"]).toBe(REAL_TZ);
+  const actual = await run(page);
+  expect(actual).toEqual(
+    Object.fromEntries(
+      Object.entries(expected).map(([label, outcome]) => [
+        label,
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    )
+  );
+});

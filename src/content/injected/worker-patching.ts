@@ -687,6 +687,41 @@ function lookupNestedBlob(url) {
   return blob;
 }
 
+// --- Reading a blob: URL this worker didn't make ---
+//
+// A blob: URL the page or another worker made isn't tracked here, so it is
+// read as the page reads one (blobFor in worker-patching.ts): a synchronous
+// XMLHttpRequest, here for a Blob, so its bytes and type are the original's
+// and nothing is decoded. Captured before the page's code runs. Null when it
+// can't be read (revoked, another origin, or refused by the worker's CSP).
+var __gsReadBlob = (function() {
+  var XHR = typeof XMLHttpRequest === "function" ? XMLHttpRequest : null;
+  if (!XHR) return function() { return null; };
+  var proto = XHR.prototype;
+  var open = proto.open, send = proto.send;
+  var typeDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "responseType");
+  var responseDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "response");
+  var setType = typeDescriptor ? typeDescriptor.set : null;
+  var getResponse = responseDescriptor ? responseDescriptor.get : null;
+  if (!setType || !getResponse) return function() { return null; };
+  return function(url) {
+    try {
+      var request = __i_construct(XHR, []);
+      __i_apply(open, request, ["GET", url, false]);
+      __i_apply(setType, request, ["blob"]);
+      __i_apply(send, request, []);
+      var blob = __i_apply(getResponse, request, []);
+      return blob !== null && typeof blob === "object" ? blob : null;
+    } catch(e) {
+      return null;
+    }
+  };
+})();
+
+function nestedBlobFor(url) {
+  return lookupNestedBlob(url) || __gsReadBlob(url);
+}
+
 // --- Nested Worker interception (inline-only) ---
 //
 // A child worker spawned from inside this blob-wrapped worker is given
@@ -784,11 +819,9 @@ function lookupNestedBlob(url) {
   // or a blob: URL this worker didn't make), which starts as it is.
   function composeClassic(href) {
     if (__i_stringIndexOf(href, "blob:") === 0) {
-      // Compose a new Blob from [payload, originalBlob] using the
-      // worker-realm URL.createObjectURL tracker installed above.
-      // No fetch, no XHR, no importScripts — strictly in-memory
-      // concatenation, which no CSP directive gates.
-      var origBlob = lookupNestedBlob(href);
+      // Compose a new Blob from [payload, originalBlob], the Blob tracked
+      // when this worker made the URL, or else read from it.
+      var origBlob = nestedBlobFor(href);
       if (!origBlob) return null;
       var blob = new __i_globalBlob([buildNestedPayload(href) + "\\n", origBlob], { type: "application/javascript" });
       return __i_createObjectURL(blob);
@@ -809,11 +842,12 @@ function lookupNestedBlob(url) {
   // The URL a nested module worker starts from, as for the page's module
   // workers: the payload prepended in a URL of the same scheme, and only a
   // module of a JavaScript MIME type composed; any other type is left for the
-  // browser to refuse (null, as for a blob: URL we can't reach).
-  // __gsUnloadableData when it can't be composed.
+  // browser to refuse (null, as for a blob: URL we can't reach). A data:
+  // module too long to compose becomes blob:, except inside a data: worker,
+  // where it can't. __gsUnloadableData when it can't be composed.
   function composeModule(href) {
     if (__i_stringIndexOf(href, "blob:") === 0) {
-      var moduleBlob = lookupNestedBlob(href);
+      var moduleBlob = nestedBlobFor(href);
       var moduleType = moduleBlob ? blobTypeOf(moduleBlob) : null;
       if (!moduleBlob || typeof moduleType !== "string" || !isJavaScriptMimeType(moduleType)) return null;
       return __i_createObjectURL(new __i_globalBlob(
@@ -823,8 +857,15 @@ function lookupNestedBlob(url) {
     if (moduleComma === -1 || !isJavaScriptMimeType(__i_stringSubstring(href, 5, moduleComma))) return null;
     // A JavaScript type, decoded as UTF-8 as every module is. Its base is the
     // page URL: self.location.href in a data: worker is the whole URL.
-    var composed = __gsComposeData(href, buildNestedPayload(__gsScriptBase));
-    return composed !== null && __gsDataUrlFits(composed) ? composed : __gsUnloadableData;
+    var modulePayload = buildNestedPayload(__gsScriptBase);
+    var composed = __gsComposeData(href, modulePayload);
+    if (composed === null) return __gsUnloadableData;
+    if (__gsDataUrlFits(composed)) return composed;
+    if (__gsSelfIsData) return __gsUnloadableData;
+    var moduleSource = __gsDecodeData(href);
+    if (moduleSource === null) return __gsUnloadableData;
+    return __i_createObjectURL(new __i_globalBlob(
+      [modulePayload + "\\n" + moduleSource], { type: "text/javascript" }));
   }
 
   var spoofedNestedWorker = function Worker(url, opts) {
