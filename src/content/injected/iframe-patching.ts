@@ -855,7 +855,7 @@ function installIframeOverrides(iframeWindow: Window): void {
   //
   // We install the same wrapper pattern as the top-level webrtc.ts:
   // wrap the iframe realm's native constructor, sanitize the
-  // config (`iceServers: []`, `iceTransportPolicy: "relay"`) when
+  // config (no `iceServers`, `iceTransportPolicy: "relay"`) when
   // protection is active, and scrub `local-candidate` addresses
   // from the iframe realm's `RTCPeerConnection.prototype.getStats`.
   //
