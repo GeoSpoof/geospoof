@@ -15,6 +15,7 @@ import { now } from "@/shared/utils/safe-time";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { isParentPatchedFrame } from "./frame-guard";
 import { channelNames, type ChannelNames } from "@/shared/channel";
+import { afterDocumentOpen } from "@/shared/document-open";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
@@ -99,20 +100,25 @@ const names: ChannelNames | null = idleFrame ? null : channelNames();
 // script and forward them to the background. The injected script can't
 // call browser.runtime.sendMessage from MAIN world, so it dispatches a
 // CustomEvent on window which we catch here and relay.
-if (names)
-  window.addEventListener(names.announce, ((event: CustomEvent<{ url: string }>) => {
-    const url = event.detail?.url;
-    if (typeof url !== "string" || !url) return;
-    // Fire-and-forget — don't await, don't fail the worker construction
-    // if the background is slow to respond. If the message is lost the
-    // worker will just not get the payload prepended, which degrades
-    // gracefully to the pre-feature behaviour.
-    void browser.runtime
-      .sendMessage({ type: "ANNOUNCE_WORKER_FETCH", payload: { url } })
-      .catch((err: unknown) => {
-        logger.debug("Failed to forward ANNOUNCE_WORKER_FETCH:", err);
-      });
-  }) as EventListener);
+const onAnnounce = ((event: CustomEvent<{ url: string }>) => {
+  const url = event.detail?.url;
+  if (typeof url !== "string" || !url) return;
+  // Fire-and-forget — don't await, don't fail the worker construction
+  // if the background is slow to respond. If the message is lost the
+  // worker will just not get the payload prepended, which degrades
+  // gracefully to the pre-feature behaviour.
+  void browser.runtime
+    .sendMessage({ type: "ANNOUNCE_WORKER_FETCH", payload: { url } })
+    .catch((err: unknown) => {
+      logger.debug("Failed to forward ANNOUNCE_WORKER_FETCH:", err);
+    });
+}) as EventListener;
+if (names) {
+  const announce = names.announce;
+  window.addEventListener(announce, onAnnounce);
+  // `document.open` erases it; add it back (`shared/document-open.ts`).
+  if (!__SAFARI__) afterDocumentOpen(() => window.addEventListener(announce, onAnnounce));
+}
 
 /** Data dispatched to the injected script via CustomEvent. */
 interface SettingsEventDetail {
@@ -419,7 +425,7 @@ function requestSettings(reason: SettingsRequestReason): void {
 
 // A page restored from the back/forward cache keeps this content script, but
 // it was cached while pushes couldn't reach it, so it asks again when shown.
-// A refresh dispatches once on the same per-build event (the document_start
+// A refresh dispatches once on the same per-document event (the document_start
 // retries ran on the first dispatch), and unchanged settings re-apply
 // identical state. Registered with addEventListener in the isolated world:
 // never `window.onpageshow`, which the page could read.

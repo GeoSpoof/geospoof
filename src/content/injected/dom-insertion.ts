@@ -1,3 +1,4 @@
+/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * DOM insertion method wrapping.
  *
@@ -33,6 +34,7 @@ import {
   originalInsertAdjacentHTML,
 } from "./state";
 import {
+  callNative,
   installOverride,
   registerOverride,
   accessorMaskName,
@@ -44,6 +46,19 @@ import { createLogger } from "@/shared/utils/debug-logger";
 const logger = createLogger("INJ");
 
 /**
+ * The children of `node` when it's a DocumentFragment (they move out on
+ * insertion, so they're read first), else null. Never throws: a missing or
+ * non-Node argument reaches the native, which throws its own error.
+ */
+function fragmentChildren(node: unknown): Node[] | null {
+  try {
+    return nodeTypeOf(node) === 11 ? ArrayFrom(childNodesOf(node)) : null; // DOCUMENT_FRAGMENT_NODE
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Install DOM insertion method wrappers and MutationObserver fallback.
  * Called by index.ts during initialization.
  */
@@ -52,11 +67,10 @@ export function installDomInsertionWrapping(): void {
   // When a DocumentFragment is appended, its children move to the parent
   // and the fragment becomes empty. We snapshot children before insertion.
   installOverride(Node.prototype, "appendChild", function <T extends Node>(this: Node, node: T): T {
-    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
-    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
+    const children = fragmentChildren(node);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-    const result = nativeCall(originalAppendChild, this, node) as any;
-    if (isFragment) {
+    const result = callNative<any>(originalAppendChild, this, arguments);
+    if (children) {
       logger.trace("DOM insertion (appendChild): DocumentFragment, scanning children");
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
@@ -72,12 +86,11 @@ export function installDomInsertionWrapping(): void {
   // Wrap Node.prototype.insertBefore
   installOverride(Node.prototype, "insertBefore", function <
     T extends Node,
-  >(this: Node, node: T, ref: Node | null): T {
-    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
-    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
+  >(this: Node, node: T, _ref: Node | null): T {
+    const children = fragmentChildren(node);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-    const result = nativeCall(originalInsertBefore, this, node, ref) as any;
-    if (isFragment) {
+    const result = callNative<any>(originalInsertBefore, this, arguments);
+    if (children) {
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         scanAndPatchIframes(child);
@@ -92,12 +105,11 @@ export function installDomInsertionWrapping(): void {
   // Wrap Node.prototype.replaceChild
   installOverride(Node.prototype, "replaceChild", function <
     T extends Node,
-  >(this: Node, node: Node, old: T): T {
-    const isFragment = nodeTypeOf(node) === 11; // DOCUMENT_FRAGMENT_NODE
-    const children: Node[] = isFragment ? ArrayFrom(childNodesOf(node)) : [];
+  >(this: Node, node: Node, _old: T): T {
+    const children = fragmentChildren(node);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-    const result = nativeCall(originalReplaceChild, this, node, old) as any;
-    if (isFragment) {
+    const result = callNative<any>(originalReplaceChild, this, arguments);
+    if (children) {
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         scanAndPatchIframes(child);
@@ -153,7 +165,7 @@ export function installDomInsertionWrapping(): void {
     Element.prototype,
     "insertAdjacentElement",
     function (this: Element, position: InsertPosition, element: Element): Element | null {
-      const result = nativeCall(originalInsertAdjacentElement, this, position, element);
+      const result = callNative<Element | null>(originalInsertAdjacentElement, this, arguments);
       scanAndPatchIframes(element);
       return result;
     }
@@ -164,8 +176,8 @@ export function installDomInsertionWrapping(): void {
   installOverride(
     Element.prototype,
     "insertAdjacentHTML",
-    function (this: Element, position: InsertPosition, text: string): void {
-      nativeCall(originalInsertAdjacentHTML, this, position, text);
+    function (this: Element, _position: InsertPosition, _text: string): void {
+      callNative<void>(originalInsertAdjacentHTML, this, arguments);
       logger.trace("DOM insertion (insertAdjacentHTML): scanning for iframes");
       scanAndPatchIframes(parentElementOf(this) ?? this);
     }

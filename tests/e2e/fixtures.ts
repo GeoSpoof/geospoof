@@ -86,6 +86,19 @@ const FORGE = `<!doctype html><html><head><title>forge</title><script>
 })();
 </script></head><body></body></html>`;
 
+/** A page whose first script loads an AudioWorklet that reports its zone (P4). */
+const EARLY_WORKLET = `<!doctype html><html><head><title>early worklet</title><script>
+(async () => {
+  const src = 'registerProcessor("p", class extends AudioWorkletProcessor {' +
+    'constructor(){super();this.port.postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)}' +
+    'process(){return false}});';
+  const ctx = new OfflineAudioContext(1, 128, 44100);
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  const node = new AudioWorkletNode(ctx, "p");
+  node.port.onmessage = (e) => { window.__worklet = e.data; };
+})();
+</script></head><body></body></html>`;
+
 const WORKER_JS = `self.onmessage = () => postMessage({
   tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
   offset: new Date().getTimezoneOffset(),
@@ -144,6 +157,15 @@ function handler(otherOrigin: () => string) {
       case "/early-subclass":
         return send("text/html", EARLY_SUBCLASS);
       case "/frame-probe":
+        if (url.searchParams.has("csp-sandbox")) {
+          // Served sandboxed by its own CSP: an opaque origin on the page's own site.
+          res.writeHead(200, {
+            "content-type": "text/html",
+            "cache-control": "no-store",
+            "content-security-policy": "sandbox allow-scripts",
+          });
+          return res.end(probeDocument());
+        }
         return send("text/html", probeDocument());
       case "/makes-data-frame": {
         // A frame that creates its own data: frame, which reports with the tag.
@@ -157,6 +179,17 @@ function handler(otherOrigin: () => string) {
       }
       case "/forge":
         return send("text/html", FORGE);
+      case "/early-worklet":
+        return send("text/html", EARLY_WORKLET);
+      case "/csp-blob":
+        // Allows blob: scripts and nothing else beyond the page itself.
+        res.writeHead(200, {
+          "content-type": "text/html",
+          "cache-control": "no-store",
+          "content-security-policy":
+            "default-src 'self'; script-src 'self' blob:; worker-src blob:",
+        });
+        return res.end(BLANK);
       case "/worker.js":
         return send("text/javascript", WORKER_JS);
       case "/with-cross-origin-frame":

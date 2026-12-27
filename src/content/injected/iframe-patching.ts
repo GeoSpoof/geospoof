@@ -1,3 +1,4 @@
+/* eslint-disable prefer-rest-params -- overrides pass the page's own `arguments` to the native (`callNative`), so a missing argument fails as it does natively. */
 /**
  * Iframe geolocation + toString + timezone patching.
  *
@@ -67,6 +68,7 @@ import {
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
 import {
+  callNative,
   adoptOverridesInto,
   installOverride,
   installScrubbedAccessor,
@@ -755,6 +757,19 @@ function installIframeOverrides(iframeWindow: Window): void {
         replaceChild: (n: Node, o: Node) => Node;
       };
 
+      // A DocumentFragment's children, read before they move; null for
+      // anything else. Never throws, so a missing or non-Node argument
+      // reaches the native, which throws its own error.
+      const fragmentChildrenHere = (node: unknown): Array<Node> | null => {
+        try {
+          return iframeDocumentFragmentCtor !== undefined &&
+            node instanceof iframeDocumentFragmentCtor
+            ? ArrayFrom(childNodesOf(node))
+            : null;
+        } catch {
+          return null;
+        }
+      };
       const origAppendChild = nodeProto.appendChild;
 
       const origInsertBefore = nodeProto.insertBefore;
@@ -762,11 +777,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       const origReplaceChild = nodeProto.replaceChild;
 
       installOverride(nodeProto, "appendChild", function <T extends Node>(this: Node, node: T): T {
-        const isFrag =
-          iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
-        const result = nativeCall(origAppendChild, this, node) as T;
-        if (isFrag) {
+        const children = fragmentChildrenHere(node);
+        const result = callNative<T>(origAppendChild, this, arguments);
+        if (children) {
           for (let i = 0; i < children.length; i++) {
             const c = children[i];
             scanAndPatchIframesHere(c);
@@ -779,12 +792,10 @@ function installIframeOverrides(iframeWindow: Window): void {
 
       installOverride(nodeProto, "insertBefore", function <
         T extends Node,
-      >(this: Node, node: T, ref: Node | null): T {
-        const isFrag =
-          iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
-        const result = nativeCall(origInsertBefore, this, node, ref) as T;
-        if (isFrag) {
+      >(this: Node, node: T, _ref: Node | null): T {
+        const children = fragmentChildrenHere(node);
+        const result = callNative<T>(origInsertBefore, this, arguments);
+        if (children) {
           for (let i = 0; i < children.length; i++) {
             const c = children[i];
             scanAndPatchIframesHere(c);
@@ -797,12 +808,10 @@ function installIframeOverrides(iframeWindow: Window): void {
 
       installOverride(nodeProto, "replaceChild", function <
         T extends Node,
-      >(this: Node, node: Node, old: T): T {
-        const isFrag =
-          iframeDocumentFragmentCtor !== undefined && node instanceof iframeDocumentFragmentCtor;
-        const children: Array<Node> = isFrag ? ArrayFrom(childNodesOf(node)) : [];
-        const result = nativeCall(origReplaceChild, this, node, old) as T;
-        if (isFrag) {
+      >(this: Node, node: Node, _old: T): T {
+        const children = fragmentChildrenHere(node);
+        const result = callNative<T>(origReplaceChild, this, arguments);
+        if (children) {
           for (let i = 0; i < children.length; i++) {
             const c = children[i];
             scanAndPatchIframesHere(c);
@@ -873,7 +882,7 @@ function installIframeOverrides(iframeWindow: Window): void {
         elProto,
         "insertAdjacentElement",
         function (this: Element, position: InsertPosition, element: Element): Element | null {
-          const result = nativeCall(origInsertAdjacentElement, this, position, element);
+          const result = callNative<Element | null>(origInsertAdjacentElement, this, arguments);
           scanAndPatchIframesHere(element);
           return result;
         }
@@ -882,8 +891,8 @@ function installIframeOverrides(iframeWindow: Window): void {
       installOverride(
         elProto,
         "insertAdjacentHTML",
-        function (this: Element, position: InsertPosition, text: string): void {
-          nativeCall(origInsertAdjacentHTML, this, position, text);
+        function (this: Element, _position: InsertPosition, _text: string): void {
+          callNative<void>(origInsertAdjacentHTML, this, arguments);
           scanAndPatchIframesHere(parentElementOf(this) ?? this);
         }
       );
@@ -1205,8 +1214,10 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
     const origCDGet = cdDesc.get;
     installScrubbedAccessor(proto, "contentDocument", {
       get: function (this: HTMLIFrameElement): Document | null {
-        // Patch first, with the native getter: the `contentWindow` property
-        // may be one the page put there.
+        // The native getter first, so a bad receiver fails with its own
+        // message. Then patch, before the page has the document, through the
+        // native `contentWindow` getter: the property may be the page's.
+        const doc = nativeCall(origCDGet, this) as Document | null;
         const win = contentWindowOf(this);
         if (win) {
           try {
@@ -1215,7 +1226,7 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
             // Ignore cross-origin errors
           }
         }
-        return nativeCall(origCDGet, this) as Document | null;
+        return doc;
       },
     });
   }
