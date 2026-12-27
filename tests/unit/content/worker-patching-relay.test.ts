@@ -315,7 +315,9 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const w = new (PageWorker())(url, opts);
     expect(w).toBeInstanceOf(StubWorker);
     expect(w.url).toBe(loaded.relayBlobUrl);
-    expect(w.options).toBe(opts);
+    // A copy the page can't reach, never the page's own object.
+    expect(w.options).not.toBe(opts);
+    expect(w.options).toEqual(opts);
     expect(w.posts).toHaveLength(1);
     expect(w.posts[0]).toHaveLength(1);
     const init = initOf(w);
@@ -445,7 +447,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const moduleOpts = { type: "module" as const };
     const moduleWorker = new (PageWorker())(blobUrl, moduleOpts);
     expectDirectUnpatched(moduleWorker, blobUrl);
-    expect(moduleWorker.options).toBe(moduleOpts);
+    expect(moduleWorker.options).toEqual(moduleOpts);
     expectDirectUnpatched(new (PageWorker())("/worker.js"), "/worker.js");
     const untracked = "blob:http://localhost:3000/not-tracked";
     expectDirectUnpatched(new (PageWorker())(untracked), untracked);
@@ -492,7 +494,24 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const opts = { name: "x" };
     const w = new (PageWorker())(url, opts);
     expectDirectUnpatched(w, url);
-    expect(w.options).toBe(opts);
+    expect(w.options).toEqual(opts);
+  });
+  test("10. options read once: a getter that throws once makes the constructor throw", async () => {
+    await load();
+    const url = trackedBlobUrl();
+    for (const member of ["credentials", "name", "type"]) {
+      let reads = 0;
+      const options = Object.defineProperty({}, member, {
+        get: () => {
+          if (reads++ === 0) throw new Error("once");
+          return undefined;
+        },
+      }) as WorkerOptions;
+      const created = workerInstances.length;
+      expect(() => new (PageWorker())(url, options), member).toThrow("once");
+      expect(workerInstances.length, member).toBe(created);
+      expect(reads, member).toBe(1);
+    }
   });
 
   test("10. options the native rejects surface the native error", async () => {

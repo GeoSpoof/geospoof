@@ -90,7 +90,9 @@ import {
   NativeWeakRef,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
+  ObjectCreate,
   ObjectGetPrototypeOf,
+  ObjectSetPrototypeOf,
   mapDelete,
   mapGet,
   mapSet,
@@ -211,6 +213,91 @@ function rejectLikeNative(
   return newTarget
     ? reflectConstruct(native as NativeConstructible<unknown>, [], newTarget)
     : reflectApply(native as (...args: unknown[]) => unknown, thisArg, []);
+}
+
+/** `WorkerOptions`' members, in the order the native reads a dictionary. */
+const WORKER_OPTION_KEYS = ["credentials", "name", "type"] as const;
+
+/**
+ * The page's worker options, read once into an object the page can't reach:
+ * each member read and converted to a string once, in the native's order, and
+ * kept only when it isn't `undefined`. The native then reads only the copy, so
+ * the wrapper and the browser can't see two different answers. Anything that
+ * isn't an object (`undefined`, `null`, a `SharedWorker` name) is the native's
+ * to convert or refuse, and runs no page code.
+ */
+function copyWorkerOptions(options: unknown): unknown {
+  if ((typeof options !== "object" || options === null) && typeof options !== "function") {
+    return options;
+  }
+  const copy = ObjectCreate(null) as Record<string, string>;
+  for (let i = 0; i < WORKER_OPTION_KEYS.length; i++) {
+    const key = WORKER_OPTION_KEYS[i];
+    const value: unknown = (options as Record<string, unknown>)[key];
+    // A template literal converts like the native (a symbol throws).
+    if (value !== undefined) copy[key] = `${value as string}`;
+  }
+  return copy;
+}
+
+/** The `type` a copied options value asks for. */
+function copiedWorkerType(copy: unknown): string | undefined {
+  return typeof copy === "object" && copy !== null
+    ? (copy as Record<string, string | undefined>).type
+    : undefined;
+}
+
+/**
+ * Construct with the native constructor as `new.target`, then give the result
+ * the prototype of `created`, the object the engine made for this call: the
+ * engine read `new.target.prototype` for it once, before the wrapper ran, as
+ * the native does. So `class X extends Worker` keeps its class (#311), and the
+ * page's `new.target` is read once in all, as natively, never again during a
+ * construction. Where `new.target.prototype` wasn't an object, the engine gave
+ * `created` its realm's `Object.prototype` (the only prototype here whose own
+ * prototype is null), and the native's own prototype is kept, as natively.
+ */
+function constructorFor<T extends object>(
+  native: NativeConstructible<T>,
+  wrapper: unknown,
+  newTarget: unknown,
+  created: unknown,
+  options: unknown
+): (url: unknown) => T {
+  let proto: object | null = null;
+  if (newTarget !== wrapper && typeof created === "object" && created !== null) {
+    const engineProto = ObjectGetPrototypeOf(created) as object | null;
+    if (engineProto !== null && ObjectGetPrototypeOf(engineProto) !== null) proto = engineProto;
+  }
+  return (url) => {
+    const instance = reflectConstruct(native, [url, options], native);
+    if (proto !== null) ObjectSetPrototypeOf(instance, proto);
+    return instance;
+  };
+}
+
+/**
+ * Construct from a URL GeoSpoof composed. The options are a copy and the
+ * prototype was read before, so no page code runs in this construction except
+ * a Trusted Types default policy, and a page that enforces Trusted Types
+ * refuses our string: the page's own URL is then constructed instead, as
+ * `docs/API.md` records. This is the only retry with the page's URL.
+ */
+function constructComposed<T extends object>(
+  construct: (url: unknown) => T,
+  composed: string,
+  pageUrl: unknown,
+  keep?: (instance: T, url: string) => T
+): T {
+  let instance: T;
+  try {
+    instance = construct(composed);
+  } catch (err) {
+    logger.debug("[worker-patching] composed worker URL refused, using the page's:", err);
+    if (stringStartsWith(composed, "blob:")) nativeRevokeObjectURL(composed);
+    return construct(pageUrl);
+  }
+  return keep ? keep(instance, composed) : instance;
 }
 
 // ── Blob-URL tracking ────────────────────────────────────────────────
@@ -563,21 +650,59 @@ function lookupNestedBlob(url) {
     return "(function(){" + nestedCore + wrapper + "})();";
   }
 
+  // WorkerOptions' members, in the order the native reads a dictionary.
+  var optionKeys = ["credentials", "name", "type"];
+
+  // The page's options, read once into an object it can't reach, as in the
+  // page's wrapper: each member read once, an object converted once, and only
+  // members that aren't undefined kept. A primitive is the native's to convert
+  // (a symbol still throws); a non-object options value runs no page code.
+  function copyOptions(opts) {
+    if ((typeof opts !== "object" || opts === null) && typeof opts !== "function") return opts;
+    var copy = __i_create(null);
+    for (var i = 0; i < 3; i++) {
+      var value = opts[optionKeys[i]];
+      if (value === undefined) continue;
+      copy[optionKeys[i]] = value !== null && (typeof value === "object" || typeof value === "function")
+        ? __i_globalString(value)
+        : value;
+    }
+    return copy;
+  }
+
   var spoofedNestedWorker = function Worker(url, opts) {
     // As in the page's wrapper: the native throws for misuse, and everything
-    // else is constructed through new.target so subclasses work (#311).
+    // else keeps new.target's prototype so subclasses work (#311).
     var newTarget = new.target;
     if (newTarget === undefined) return reflectApply(OrigW, this, []);
     if (arguments.length === 0) return reflectConstruct(OrigW, [], newTarget);
-    // Converted once, or an object whose toString changes could show us one URL
-    // and load another. A TrustedScriptURL is kept.
+    // Each argument is read once, in the native's order: the URL, then the
+    // options. Every construction below uses only these. The URL is converted
+    // once, or an object whose toString changes could show us one URL and
+    // load another. A TrustedScriptURL is kept.
     if (url !== null && (typeof url === "object" || typeof url === "function") && !(isScriptURL && reflectApply(isScriptURL, trustedTypesFactory, [url]))) {
       url = __i_globalString(url);
     }
-    function construct(u) { return reflectConstruct(OrigW, [u, opts], newTarget); }
-    if (opts && opts.type === "module") {
+    var copied = copyOptions(opts);
+    // new.target.prototype as the engine read it, once, to make this: never
+    // read again. An Object.prototype (its own prototype is null) means it
+    // wasn't an object, and the native's prototype is kept, as natively.
+    var proto = null;
+    if (newTarget !== spoofedNestedWorker) {
+      proto = __i_objectGetPrototypeOf(this);
+      if (proto !== null && __i_objectGetPrototypeOf(proto) === null) proto = null;
+    }
+    function construct(u) {
+      var worker = reflectConstruct(OrigW, [u, copied], OrigW);
+      if (proto !== null) __i_objectSetPrototypeOf(worker, proto);
+      return worker;
+    }
+    if (copied !== null && typeof copied === "object" && copied.type === "module") {
       return construct(url);
     }
+    // Only our own composition falls back to the page's URL here; the
+    // construction is outside this try.
+    var composedUrl = null;
     try {
       var urlStr = __i_globalString(url);
       if (__i_stringIndexOf(urlStr, "blob:") === 0) {
@@ -586,34 +711,42 @@ function lookupNestedBlob(url) {
         // No fetch, no XHR, no importScripts — strictly in-memory
         // concatenation, which no CSP directive gates.
         var origBlob = lookupNestedBlob(urlStr);
-        if (!origBlob) return construct(url);
-        var payload = buildNestedPayload(urlStr);
-        var blob = new __i_globalBlob([payload + "\\n", origBlob], { type: "application/javascript" });
-        return construct(__i_createObjectURL(blob));
-      }
-      if (__i_stringIndexOf(urlStr, "data:") === 0) {
+        if (origBlob) {
+          var payload = buildNestedPayload(urlStr);
+          var blob = new __i_globalBlob([payload + "\\n", origBlob], { type: "application/javascript" });
+          composedUrl = __i_createObjectURL(blob);
+        }
+      } else if (__i_stringIndexOf(urlStr, "data:") === 0) {
         if (__gsSelfIsData) {
           // Inside a held data: worker the page's CSP may allow data: workers
           // and not blob: ones, so the nested worker stays on data:. Its base
           // is the page URL: self.location.href here is the whole composed
           // URL. If composing fails, it starts unpatched from its own URL.
-          var composed = __gsComposeData(urlStr, buildNestedPayload(__gsScriptBase));
-          return construct(composed !== null ? composed : url);
+          composedUrl = __gsComposeData(urlStr, buildNestedPayload(__gsScriptBase));
+        } else {
+          var commaIdx = __i_stringIndexOf(urlStr, ",");
+          var meta = __i_stringSubstring(urlStr, 5, commaIdx);
+          var encoded = __i_stringSubstring(urlStr, commaIdx + 1);
+          var decoded = __i_stringIndexOf(meta, ";base64") !== -1
+            ? __i_globalAtob(encoded)
+            : __i_globalDecodeURIComponent(encoded);
+          var payload2 = buildNestedPayload(self.location.href);
+          var newBlob = new __i_globalBlob([payload2 + "\\n" + decoded], { type: "application/javascript" });
+          composedUrl = __i_createObjectURL(newBlob);
         }
-        var commaIdx = __i_stringIndexOf(urlStr, ",");
-        var meta = __i_stringSubstring(urlStr, 5, commaIdx);
-        var encoded = __i_stringSubstring(urlStr, commaIdx + 1);
-        var decoded = __i_stringIndexOf(meta, ";base64") !== -1
-          ? __i_globalAtob(encoded)
-          : __i_globalDecodeURIComponent(encoded);
-        var payload2 = buildNestedPayload(self.location.href);
-        var newBlob = new __i_globalBlob([payload2 + "\\n" + decoded], { type: "application/javascript" });
-        return construct(__i_createObjectURL(newBlob));
       }
-      // URL-based nested worker: pass through unpatched. We can't
-      // announce from worker context to the background.
-      return construct(url);
+      // Anything else (a URL-based nested worker) passes through unpatched:
+      // we can't announce from worker context to the background.
     } catch(e) {
+      composedUrl = null;
+    }
+    if (composedUrl === null) return construct(url);
+    try {
+      return construct(composedUrl);
+    } catch(e) {
+      // A worker that enforces Trusted Types refuses our string; its own
+      // TrustedScriptURL must still work. Nothing else the page passed is
+      // read again, so this is the only retry.
       return construct(url);
     }
   };
@@ -962,15 +1095,18 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       if (!newTarget || arguments.length === 0) {
         return rejectLikeNative(RealWorker, this, newTarget) as Worker;
       }
+      // Each argument is read once, in the native's order: the URL, then the
+      // options (`new.target.prototype` was read by the engine for `this`).
+      // Every construction below uses only these copies.
       scriptURL = convertOnce(scriptURL);
-      // Construct through `new.target`, or `class X extends Worker` gets a plain
-      // Worker back, without X's methods (#311).
-      const construct = (url: string | URL): Worker =>
-        reflectConstruct(
-          RealWorker as unknown as NativeConstructible<Worker>,
-          [url, options],
-          newTarget
-        );
+      const copiedOptions = copyWorkerOptions(options);
+      const construct = constructorFor(
+        RealWorker as unknown as NativeConstructible<Worker>,
+        SpoofedWorker,
+        newTarget,
+        this,
+        copiedOptions
+      );
       const urlStr = scriptUrlString(scriptURL);
       const isInline = stringStartsWith(urlStr, "blob:") || stringStartsWith(urlStr, "data:");
 
@@ -990,33 +1126,25 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       // resolve against a blob: or data: URL either way. Before that, they
       // pass through unpatched: a module worker can't be held in the relay.
       // Safari keeps its page-side behaviour (the pass-through) until measured.
-      if (options?.type === "module") {
+      if (copiedWorkerType(copiedOptions) === "module") {
         const patched = __SAFARI__ ? null : patchedModuleWorkerUrl(urlStr, blobFor, decodeDataUrl);
         if (patched === null) return construct(scriptURL);
-        try {
-          return keepComposedUrl(construct(patched), patched);
-        } catch (err) {
-          // A page that enforces Trusted Types refuses our string; its own
-          // TrustedScriptURL must still work.
-          logger.debug("[worker-patching] module worker compose refused, falling back:", err);
-          return construct(scriptURL);
-        }
+        return constructComposed(construct, patched, scriptURL, keepComposedUrl);
       }
 
       // Inline classic workers created before settings are known: hold them
       // in a relay (worker-relay.ts) that starts the page's code with the
-      // payload once settings arrive. Any null or throw falls through to
-      // today's path below.
+      // payload once settings arrive. A null, or a throw in our own setup,
+      // falls through to today's path below.
       if (realm.useRelay && relayApplies()) {
+        let relayed: Worker | null = null;
         try {
           const source = resolveRelaySource(urlStr);
-          if (source) {
-            const relayed = createRelayedWorker(RealWorker, newTarget, scriptURL, source, options);
-            if (relayed) return relayed;
-          }
+          if (source) relayed = createRelayedWorker(construct, scriptURL, source);
         } catch (err) {
           logger.debug("[worker-relay] relay path failed, falling back:", err);
         }
+        if (relayed) return relayed;
       }
 
       // Inline classic workers: wrap. A blob: worker's replacement is also
@@ -1026,28 +1154,25 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (!payload) return construct(scriptURL);
 
+      // Only our own composition falls back to the page's URL: the
+      // construction itself is outside this try.
+      let composed: string | null = null;
       try {
         if (stringStartsWith(urlStr, "blob:")) {
-          const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
-          if (blobUrl) return keepComposedUrl(construct(blobUrl), blobUrl);
-          // Couldn't read the source (revoked, cross-origin, etc.) —
-          // fall through to unpatched rather than re-injecting an
-          // `importScripts(blob:)` bootstrap that would be blocked
-          // under strict `script-src` CSPs.
-          return construct(scriptURL);
+          // Null when the source can't be read (revoked, cross-origin, etc.):
+          // unpatched rather than an `importScripts(blob:)` bootstrap that a
+          // strict `script-src` CSP would block.
+          composed = createInlinedBlobWorkerUrl(urlStr, payload);
+        } else {
+          // data: URL — decode inline, prepend payload, create fresh blob.
+          const source = decodeDataUrl(urlStr);
+          if (source !== null) composed = createPatchedBlobUrl(source, payload);
         }
-        // data: URL — decode inline, prepend payload, create fresh blob.
-        const source = decodeDataUrl(urlStr);
-        if (source !== null) {
-          const patchedUrl = createPatchedBlobUrl(source, payload);
-          return keepComposedUrl(construct(patchedUrl), patchedUrl);
-        }
-        // Couldn't decode — fall through to unpatched.
-        return construct(scriptURL);
       } catch (err) {
         logger.debug("[worker-patching] inline Worker wrap failed, falling back:", err);
-        return construct(scriptURL);
       }
+      if (composed === null) return construct(scriptURL);
+      return constructComposed(construct, composed, scriptURL, keepComposedUrl);
     } catch (err) {
       stripExtensionFramesFromStack(err);
       throw err;
@@ -1077,17 +1202,17 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
       if (!newTarget || arguments.length === 0) {
         return rejectLikeNative(RealSharedWorker, this, newTarget) as SharedWorker;
       }
+      // Read once, in the native's order, as for Worker above. A string
+      // `options` is the worker's name and needs no copy.
       scriptURL = convertOnce(scriptURL);
-      // Construct through `new.target`, or `class X extends SharedWorker` gets a plain
-      // SharedWorker back, without X's methods (#311).
-      const construct = (url: string | URL): SharedWorker =>
-        reflectConstruct(
-          RealSharedWorker as unknown as NativeConstructible<SharedWorker>,
-          [url, options],
-          newTarget
-        );
-      const opts: WorkerOptions | undefined =
-        typeof options === "string" ? { name: options } : options;
+      const copiedOptions = copyWorkerOptions(options);
+      const construct = constructorFor(
+        RealSharedWorker as unknown as NativeConstructible<SharedWorker>,
+        SpoofedSharedWorker,
+        newTarget,
+        this,
+        copiedOptions
+      );
       const urlStr = scriptUrlString(scriptURL);
       const isInline = stringStartsWith(urlStr, "blob:") || stringStartsWith(urlStr, "data:");
 
@@ -1098,29 +1223,27 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         return construct(scriptURL);
       }
 
-      if (opts?.type === "module") {
+      if (copiedWorkerType(copiedOptions) === "module") {
         return construct(scriptURL);
       }
 
       const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (!payload) return construct(scriptURL);
 
+      // As for Worker: only our own composition falls back here.
+      let composed: string | null = null;
       try {
         if (stringStartsWith(urlStr, "blob:")) {
-          const blobUrl = createInlinedBlobWorkerUrl(urlStr, payload);
-          if (blobUrl) return construct(blobUrl);
-          return construct(scriptURL);
+          composed = createInlinedBlobWorkerUrl(urlStr, payload);
+        } else {
+          const source = decodeDataUrl(urlStr);
+          if (source !== null) composed = createPatchedBlobUrl(source, payload);
         }
-        const source = decodeDataUrl(urlStr);
-        if (source !== null) {
-          const patchedUrl = createPatchedBlobUrl(source, payload);
-          return construct(patchedUrl);
-        }
-        return construct(scriptURL);
       } catch (err) {
         logger.debug("[worker-patching] inline SharedWorker wrap failed, falling back:", err);
-        return construct(scriptURL);
       }
+      if (composed === null) return construct(scriptURL);
+      return constructComposed(construct, composed, scriptURL);
     } catch (err) {
       stripExtensionFramesFromStack(err);
       throw err;

@@ -92,8 +92,6 @@ const nativeWorkerTerminate: TerminateFn | null =
   workerProto && typeof workerProto.terminate === "function"
     ? (workerProto.terminate as TerminateFn)
     : null;
-const reflectConstruct: typeof Reflect.construct | null =
-  typeof Reflect === "object" && typeof Reflect.construct === "function" ? Reflect.construct : null;
 const reflectApply: typeof Reflect.apply | null =
   typeof Reflect === "object" && typeof Reflect.apply === "function" ? Reflect.apply : null;
 const objectCreate: ((proto: null) => object) | null =
@@ -348,7 +346,9 @@ ${COMPOSE_DATA_SOURCE}
     if (started) return;
     started = true;
     clearTimeout(timer);
-    if (!src || (!launch(payload) && !(payload && launch("")))) {
+    // One launch: a failed patched start is reported as a load failure,
+    // never retried without the payload.
+    if (!src || !launch(payload)) {
       surface();
       queue = null;
       src = null;
@@ -490,25 +490,23 @@ export function relayApplies(): boolean {
 }
 
 /**
- * Construct a held worker: a native `Worker` running the relay, built through
- * the page's `newTarget` so a subclass keeps its class, with the init
- * message posted and the worker recorded for the flush. Returns null (the
- * caller takes today's path) when the relay can't be used here or anything
- * fails; a relay that was already constructed is terminated first, so the
- * page never ends up with two workers.
+ * Construct a held worker: a native `Worker` running the relay, built by the
+ * caller's `construct` (the page's options and `new.target.prototype`, each
+ * read once, so a subclass keeps its class), with the init message posted and
+ * the worker recorded for the flush. Returns null (the caller takes today's
+ * path) when the relay can't be used here or anything fails; a relay that was
+ * already constructed is terminated first, so the page never ends up with two
+ * workers.
  */
 export function createRelayedWorker(
-  RealWorker: typeof Worker,
-  newTarget: new (...args: unknown[]) => Worker,
+  construct: (url: string) => Worker,
   scriptURL: unknown,
-  source: RelaySource,
-  options: WorkerOptions | undefined
+  source: RelaySource
 ): Worker | null {
   if (
     !nativeWorkerPostMessage ||
     !nativeWorkerTerminate ||
     !reflectApply ||
-    !reflectConstruct ||
     !nativeSetTimeout ||
     !nativeClearTimeout ||
     !objectCreate ||
@@ -523,11 +521,7 @@ export function createRelayedWorker(
 
   let r: Worker;
   try {
-    r = reflectConstruct(
-      RealWorker as unknown as new (...args: unknown[]) => Worker,
-      [relayUrl, options],
-      newTarget
-    );
+    r = construct(relayUrl);
   } catch (err) {
     logger.debug("[worker-relay] relay construction failed, falling back:", err);
     return null;

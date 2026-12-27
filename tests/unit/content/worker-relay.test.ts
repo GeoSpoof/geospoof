@@ -295,21 +295,20 @@ describe("relay worker: control protocol", () => {
     expect(relay.children[0].posts).toEqual([]);
   });
 
-  test("6. a child constructor that throws with the payload is retried without it", async () => {
+  test("6. a child constructor that throws with the payload isn't retried without it", () => {
     const relay = makeRelay();
     initBlob(relay);
     relay.workerBehavior.throwsRemaining = 1;
     relay.go(PAYLOAD);
-    expect(relay.children).toHaveLength(1);
-    expect(await blobText(relay.children[0].url)).toBe(SOURCE);
-    expect(relay.surfaced()).toHaveLength(0);
+    expect(relay.children).toHaveLength(0);
+    expect(relay.surfaced()).toHaveLength(1);
   });
 
-  test("6. a child constructor that throws both times surfaces one error; later messages drop", () => {
+  test("6. a child constructor that throws surfaces one error; later messages drop", () => {
     const relay = makeRelay();
     initBlob(relay);
     relay.deliver("queued");
-    relay.workerBehavior.throwsRemaining = 2;
+    relay.workerBehavior.throwsRemaining = 1;
     relay.go(PAYLOAD);
     expect(relay.children).toHaveLength(0);
     expect(relay.surfaced()).toHaveLength(1);

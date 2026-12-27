@@ -3,7 +3,7 @@
  * converts it itself, so an object whose second answer differs would start a
  * worker GeoSpoof never saw.
  */
-import { test, expect, SPOOF } from "./fixtures";
+import { test, expect, REAL_TZ, SPOOF } from "./fixtures";
 
 test.beforeEach(async ({ extension }) => {
   await extension.setUpSpoof();
@@ -122,3 +122,213 @@ test("terminating an inline worker releases the URL composed for it", async ({
   });
   expect(readable).toEqual({ classic: false, module: false });
 });
+
+/**
+ * How each worker construction ends, in the realm it runs in: "threw <error>",
+ * "ran <zone>" (the zone the worker read, with `import.meta`'s type for the
+ * type flip), or "error". A worker that started even though the constructor
+ * threw is reported too ("started <zone>"). The options and `new.target` read
+ * differently the second time, so a constructor that reads them twice, or
+ * retries after the first failure, ends differently from the native one.
+ * Self-contained: it is serialised into frames and workers.
+ */
+async function constructOnceProbe(): Promise<Record<string, string>> {
+  const channelName = `gs-once-${Math.random()}`;
+  const started: Record<string, string> = {};
+  const channel = new BroadcastChannel(channelName);
+  channel.onmessage = (e: MessageEvent<[string, string]>) => (started[e.data[0]] = e.data[1]);
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const source = (label: string, type: string, shared: boolean) => {
+    const report =
+      `try { new BroadcastChannel(${JSON.stringify(channelName)})` +
+      `.postMessage([${JSON.stringify(label)}, ${zone}]); } catch (e) {}`;
+    const answer = type === "module" ? `[typeof import.meta, ${zone}].join(" ")` : zone;
+    return shared
+      ? `${report} onconnect = (e) => e.ports[0].postMessage(${answer});`
+      : `${report} postMessage(${answer});`;
+  };
+  const urlFor = (scheme: string, code: string) =>
+    scheme === "blob"
+      ? URL.createObjectURL(new Blob([code], { type: "text/javascript" }))
+      : "data:text/javascript," + encodeURIComponent(code);
+  const throwsOnce = (member: string, type: string) => {
+    let reads = 0;
+    const options = { type } as Record<string, unknown>;
+    Object.defineProperty(options, member, {
+      get: () => {
+        if (reads++ === 0) throw new Error("once");
+        return member === "type" ? type : undefined;
+      },
+    });
+    return options;
+  };
+  // The engine reads new.target.prototype once to construct; a second read throws.
+  const prototypeReadTwiceThrows = () => {
+    let reads = 0;
+    return new Proxy(function () {}, {
+      get(target, key, receiver) {
+        if (key === "prototype" && reads++ === 1) throw new Error("second read");
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    }) as unknown as new () => object;
+  };
+  const typeFlips = () => {
+    let reads = 0;
+    return {
+      get type() {
+        return reads++ === 0 ? "module" : "classic";
+      },
+    };
+  };
+  type Case = [
+    label: string,
+    scheme: string,
+    type: string,
+    shared: boolean,
+    make: (u: string) => unknown,
+  ];
+  const cases: Case[] = [];
+  for (const scheme of ["blob", "data"]) {
+    for (const type of ["classic", "module"]) {
+      cases.push([
+        `${scheme} ${type} control`,
+        scheme,
+        type,
+        false,
+        (u: string) => new Worker(u, { type: type as WorkerType }),
+      ]);
+      for (const member of ["credentials", "name", "type"]) {
+        cases.push([
+          `${scheme} ${type} ${member} throws once`,
+          scheme,
+          type,
+          false,
+          (u: string) => new Worker(u, throwsOnce(member, type)),
+        ]);
+      }
+      cases.push([
+        `${scheme} ${type} prototype read twice`,
+        scheme,
+        type,
+        false,
+        (u: string) =>
+          Reflect.construct(Worker, [u, { type: type as WorkerType }], prototypeReadTwiceThrows()),
+      ]);
+    }
+    cases.push([
+      `${scheme} type flips`,
+      scheme,
+      "module",
+      false,
+      (u: string) => new Worker(u, typeFlips()),
+    ]);
+    if (typeof SharedWorker === "function") {
+      cases.push([
+        `${scheme} SharedWorker name throws once`,
+        scheme,
+        "classic",
+        true,
+        (u: string) => new SharedWorker(u, throwsOnce("name", "classic")),
+      ]);
+      cases.push([
+        `${scheme} SharedWorker prototype read twice`,
+        scheme,
+        "classic",
+        true,
+        (u: string) => Reflect.construct(SharedWorker, [u, {}], prototypeReadTwiceThrows()),
+      ]);
+    }
+  }
+  const out: Record<string, string> = {};
+  for (const [label, scheme, type, shared, make] of cases) {
+    const url = urlFor(scheme, source(label, type, shared));
+    let worker: Worker | SharedWorker;
+    try {
+      worker = make(url) as Worker | SharedWorker;
+    } catch (e) {
+      out[label] = `threw ${(e as Error).name}: ${(e as Error).message}`;
+      continue;
+    }
+    // Through the natives: with another new.target the instance has neither
+    // Worker's methods nor its event handler properties.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the instance
+    const listen = EventTarget.prototype.addEventListener;
+    out[label] = await new Promise<string>((resolve) => {
+      const port = shared
+        ? (Object.getOwnPropertyDescriptor(SharedWorker.prototype, "port")!.get!.call(
+            worker
+          ) as MessagePort)
+        : worker;
+      listen.call(port, "message", (e) => resolve(`ran ${(e as MessageEvent<string>).data}`));
+      if (shared) (port as MessagePort).start();
+      listen.call(worker, "error", (e) => {
+        // Kept here: inside a worker it would also reach the outer worker's page.
+        e.preventDefault();
+        resolve("error");
+      });
+      setTimeout(() => resolve("no answer"), 5000);
+    });
+    if (!shared) Worker.prototype.terminate.call(worker);
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  channel.close();
+  for (const label of Object.keys(out)) {
+    if (out[label].startsWith("threw") && started[label])
+      out[label] += `, but started ${started[label]}`;
+  }
+  return out;
+}
+
+const ONCE_REALMS = ["top", "same-origin frame", "worker"] as const;
+
+for (const realm of ONCE_REALMS) {
+  test(`worker options and new.target are read once (${realm})`, async ({
+    context,
+    reference,
+    server,
+  }) => {
+    test.setTimeout(120_000);
+    const run = (page: import("@playwright/test").Page) =>
+      page.evaluate(
+        async ([realm, source]) => {
+          if (realm === "top")
+            return ((0, eval)(`(${source})`) as () => Promise<Record<string, string>>)();
+          if (realm === "same-origin frame") {
+            const frame = document.createElement("iframe");
+            document.body.appendChild(frame);
+            const win = frame.contentWindow as unknown as typeof globalThis;
+            return (win.eval(`(${source})`) as () => Promise<Record<string, string>>)();
+          }
+          const code = `(${source})().then(postMessage)`;
+          const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+          return new Promise<Record<string, string>>((resolve) => {
+            w.onmessage = (e: MessageEvent<Record<string, string>>) => resolve(e.data);
+            w.onerror = (e) => resolve({ outer: `error ${e.message}` });
+          });
+        },
+        [realm, constructOnceProbe.toString()] as const
+      );
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(SPOOF.timezone.identifier);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await run(native);
+    const actual = await run(page);
+    await native.close();
+    // What the native constructor does, with the spoofed zone wherever a worker
+    // ran. Module workers started inside a worker aren't patched yet.
+    const spoofed = Object.fromEntries(
+      Object.entries(expected).map(([label, outcome]) => [
+        label,
+        realm === "worker" && outcome.startsWith("ran object")
+          ? outcome
+          : outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    );
+    expect(Object.keys(expected).length).toBeGreaterThan(10);
+    expect(actual).toEqual(spoofed);
+  });
+}
