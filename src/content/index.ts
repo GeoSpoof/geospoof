@@ -16,6 +16,7 @@ import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { isParentPatchedFrame } from "./frame-guard";
 import { channelNames, type ChannelNames } from "@/shared/channel";
 import { afterDocumentOpen } from "@/shared/document-open";
+import { SEED_NAME_KEY } from "@/shared/seed/event";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
@@ -118,6 +119,10 @@ if (names) {
   window.addEventListener(announce, onAnnounce);
   // `document.open` erases it; add it back (`shared/document-open.ts`).
   if (!__SAFARI__) afterDocumentOpen(() => window.addEventListener(announce, onAnnounce));
+  // The seed files run in this world right after both manifest scripts and
+  // dispatch on this name (`shared/seed/event.ts`). This global is the
+  // extension's, never the page's.
+  if (!__SAFARI__) (globalThis as Record<string, unknown>)[SEED_NAME_KEY] = names.seed;
 }
 
 /** Data dispatched to the injected script via CustomEvent. */

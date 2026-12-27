@@ -9,10 +9,11 @@
  * user's real values if a page reads them in its very first `<script>`, and in
  * every script of a `data:` or sandboxed frame (issue #295).
  *
- * To close it the background registers packaged MAIN-world files
- * (`shared/seed/catalog.ts`) with `scripting.registerContentScripts`. They run
- * at document_start, right after the manifest's `injected.js` and before any
- * page script, and hand the saved values to it over the document's private
+ * To close it the background registers packaged files
+ * (`shared/seed/catalog.ts`) with `scripting.registerContentScripts`, in the
+ * content script's isolated world. They run at document_start, right after the
+ * manifest's `content.js` and `injected.js` and before any page script, and
+ * hand the saved values to the injected script over the document's private
  * channel (`content/injected/seed.ts`). Which files are registered for which
  * pages is what carries the settings; there is no generated code, so it needs
  * no permission beyond `scripting` and `<all_urls>`, which the extension
@@ -998,7 +999,8 @@ function seedScript(r: SeedRegistration, withFallback: boolean): Record<string, 
     js: r.js,
     allFrames: true,
     runAt: "document_start",
-    world: "MAIN",
+    // The content script's world, where it keeps the seed name (`shared/seed/event.ts`).
+    world: "ISOLATED",
     persistAcrossSessions: true,
   };
   if (r.excludeMatches.length > 0) script.excludeMatches = r.excludeMatches;

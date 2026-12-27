@@ -560,7 +560,7 @@ describe("registerNow", () => {
       ]);
       for (const r of batch) {
         expect(r.runAt).toBe("document_start");
-        expect(r.world).toBe("MAIN");
+        expect(r.world).toBe("ISOLATED");
         // Every frame; the scope file decides in the page.
         expect(r.allFrames).toBe(true);
         expect(r.js[0]).toBe("seed/scope-top.js");

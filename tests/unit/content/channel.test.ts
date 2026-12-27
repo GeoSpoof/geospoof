@@ -1,8 +1,10 @@
 /**
- * The names the content script, the injected script and the seed files agree
- * on per document (`shared/channel.ts`; issue #295 verification, P1 and P2).
- * Whichever script runs first leaves them in a comment on the root element; the
- * second takes them, and the comment is removed before the page's first script.
+ * The names the content script and the injected script agree on per document
+ * (`shared/channel.ts`; issue #295 verification, P1 and P2). Whichever script
+ * runs first leaves them in a comment on the root element; the second takes
+ * them and removes it. If no second script comes, the comment is still removed
+ * before the page's first script. The seed files take their name from the
+ * content script, not the comment (`shared/seed/event.ts`).
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { presetChannel, SETTINGS_EVENT } from "../../helpers/channel";
@@ -32,21 +34,22 @@ afterEach(() => {
 });
 
 describe("channel names", () => {
-  test("both scripts and the seed files get the same names at document_start", async () => {
+  test("both scripts get the same names at document_start, and the second removes the comment", async () => {
     parsing();
     const first = await load();
     expect(comments()).toHaveLength(1);
+    expect(comments()[0].data).toBe(`${MARK}${first.settings} ${first.announce} ${first.seed}`);
     const second = await load();
     expect(second).toEqual(first);
-    // Left for the seed files, which run after both scripts.
-    expect(comments()).toHaveLength(1);
-    expect(comments()[0].data).toBe(`${MARK}${first.settings} ${first.announce} ${first.seed}`);
+    // At once: in an initial about:blank the page script that made the frame
+    // runs on as soon as both scripts return (issue #295 follow-up).
+    expect(comments()).toHaveLength(0);
   });
 
-  test("the comment is gone before the page's first script", async () => {
+  test("without a second script, the comment is still gone before the page's first script", async () => {
     parsing();
     await load();
-    await load();
+    expect(comments()).toHaveLength(1);
     // jsdom's document already has its <head>, so the parser's next node ends the wait.
     document.body.appendChild(document.createElement("script"));
     await Promise.resolve();
