@@ -181,6 +181,13 @@ function handler(otherOrigin: () => string) {
         return send("text/html", FORGE);
       case "/early-worklet":
         return send("text/html", EARLY_WORKLET);
+      case "/trusted-types":
+        res.writeHead(200, {
+          "content-type": "text/html",
+          "cache-control": "no-store",
+          "content-security-policy": "require-trusted-types-for 'script'",
+        });
+        return res.end(BLANK);
       case "/csp-blob":
         // Allows blob: scripts and nothing else beyond the page itself.
         res.writeHead(200, {
