@@ -61,6 +61,9 @@ export const ArrayIsArray = Array.isArray;
 export const DateNow = Date.now;
 export const DateUTC = Date.UTC;
 export const JSONStringify = JSON.stringify;
+export const IntlGetCanonicalLocales = (
+  typeof Intl === "object" ? Intl.getCanonicalLocales : undefined
+) as typeof Intl.getCanonicalLocales | undefined;
 export const MathAbs = Math.abs;
 export const MathFloor = Math.floor;
 export const MathImul = Math.imul;
@@ -431,6 +434,16 @@ function getter<T>(proto: object | undefined, key: string): (self: unknown) => T
   return (get ? bound(functionCall, get as AnyFn) : undefined) as (self: unknown) => T;
 }
 
+/**
+ * `Intl.Locale.prototype.baseName`'s getter, or `undefined` without
+ * `Intl.Locale`. It throws for anything without the internal slot, so it
+ * brand-checks a value as an `Intl.Locale` the way ECMA-402 does, across
+ * realms, where `Symbol.toStringTag` is only a property any object can carry.
+ */
+export const intlLocaleBaseName = getter<string>(
+  typeof Intl === "object" && typeof Intl.Locale === "function" ? Intl.Locale.prototype : undefined,
+  "baseName"
+) as ((self: unknown) => string) | undefined;
 export const customEventDetail = getter<any>(
   typeof CustomEvent === "function" ? CustomEvent.prototype : undefined,
   "detail"

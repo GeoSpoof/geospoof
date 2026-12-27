@@ -120,20 +120,26 @@ function __bare(object) {
   __i_setProto(object, null);
   return object;
 }
-// Object.assign writes through setters, which a page can put on Object.prototype
-// to swallow the spoofed timeZone. This defines own properties instead.
-var __i_keys = Object.keys;
-function __assign(target) {
-  for (var i = 1; i < arguments.length; i++) {
-    var source = arguments[i];
-    var keys = __i_keys(source);
-    for (var k = 0; k < keys.length; k++) {
-      __define(target, keys[k], {
-        value: source[keys[k]], writable: true, enumerable: true, configurable: true
-      });
-    }
-  }
-  return target;
+// The page's date-formatting options, read once. Twin of zonedOptions in
+// content/injected/intl-arguments.ts: the timeZone is read once, and the native
+// gets a copy that inherits every other option from the page's object (Object()
+// of it, as the native's ToObject, so a string, number or function counts too)
+// and carries the zone read, or \`zone\` when the page gave none (absent or
+// undefined; null becomes "null", as natively, and the native throws for it).
+// undefined options give a copy with no prototype; null options must not reach
+// this, the native throws for them. A symbol zone is kept so the native throws
+// its own TypeError. The native reads the other options with the copy as this,
+// so the copy's timeZone is non-writable and non-configurable: a page getter
+// for an option read earlier can't change it.
+var __i_globalObject = Object;
+function __zoned(opts, zone) {
+  var target = opts === undefined ? null : __i_globalObject(opts);
+  var value = target === null ? undefined : target.timeZone;
+  var explicit = value !== undefined;
+  if (explicit && typeof value !== "string" && typeof value !== "symbol") value = __i_globalString(value);
+  var copy = __i_create(target);
+  __define(copy, "timeZone", { value: explicit ? value : zone, writable: false, enumerable: true, configurable: false });
+  return { options: copy, explicit: explicit };
 }
 var __i_weakRefDeref = typeof WeakRef === "function" ? WeakRef.prototype.deref : null;
 var __i_reflectApply = Reflect.apply;
@@ -250,27 +256,79 @@ function __nativeMethod(fn, name, length) {
 // without caring whether the locale body was included or in what order.
 // Stays null unless the locale body sets it.
 var __spoofLocaleTag = null;
-// "Use the default locale" is NOT only \`undefined\`. ECMA-402
-// CanonicalizeLocaleList builds a LIST, and an empty list is what selects the
-// default — so \`[]\`, \`{length:0}\` and a Set (no \`length\`) all mean the same as
-// \`undefined\`. Checking only \`undefined\` left those reporting the real locale.
-// Strings are always one requested tag; Intl.Locale instances are one explicit tag
-// despite having no \`length\`. Mirrors isDefaultLocaleRequest in
-// content/injected/locale-overrides.ts.
-function __isDefaultLocales(locales) {
-  if (locales === undefined) return true;
-  if (typeof locales === "string" || locales === null) return false;
-  if (typeof locales !== "object") return false;
+// The page's locale list, read once. Twin of snapshotLocales in
+// content/injected/intl-arguments.ts, following ECMA-402 CanonicalizeLocaleList:
+// undefined is the default request; a string, null (the native throws) or an
+// Intl.Locale (by its internal slot, not Symbol.toStringTag) goes to the native
+// as it is; anything else goes through Object(), its length is read once
+// (ToLength), each present index once, objects converted to a string once, and
+// the elements go into a fresh array, stopping where the native would throw.
+// An empty list ([], {length:0}, a Set, a number) is the default request.
+var __i_localeBaseName = (function() {
   try {
-    if (__i_objectToString(locales) === "[object Intl.Locale]") return false;
-    var len = __i_globalNumber(locales.length);
-    return !(len > 0);
+    var d = __i_objectGetOwnPropertyDescriptor(Intl.Locale.prototype, "baseName");
+    return d && d.get;
+  } catch (e) {
+    return undefined;
+  }
+})();
+var __i_getCanonicalLocales = typeof Intl === "object" ? Intl.getCanonicalLocales : undefined;
+var __i_isArray = Array.isArray;
+function __isIntlLocale(value) {
+  if (!__i_localeBaseName) return false;
+  // Inside the try: Array.isArray throws for a revoked Proxy, and the native's
+  // own error for one comes from reading it, after this check.
+  try {
+    if (__i_isArray(value)) return false;
+    __i_call(__i_localeBaseName, value);
+    return true;
   } catch (e) {
     return false;
   }
 }
+function __wellFormedTag(tag) {
+  if (!__i_getCanonicalLocales) return true;
+  try {
+    __i_getCanonicalLocales(tag);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function __snapshotLocales(locales) {
+  if (locales === undefined) return { locales: locales, isDefault: true };
+  if (typeof locales === "string" || locales === null ||
+      (typeof locales === "object" && __isIntlLocale(locales))) {
+    return { locales: locales, isDefault: false };
+  }
+  var list = __i_globalObject(locales);
+  var length = +list.length;
+  length = length > 0 ? (length > 9007199254740991 ? 9007199254740991 : __i_mathFloor(length)) : 0;
+  var copy = [];
+  for (var k = 0; k < length; k++) {
+    if (!(k in list)) continue;
+    var value = list[k];
+    var isObject = (typeof value === "object" && value !== null) || typeof value === "function";
+    var element = isObject && !__isIntlLocale(value) ? __i_globalString(value) : value;
+    __define(copy, copy.length, { value: element, writable: true, enumerable: true, configurable: true });
+    // The native throws at a value that is neither a string nor an object, or
+    // at a tag it rejects, and reads no further element.
+    if (!isObject && typeof value !== "string") break;
+    if (k + 1 < length && typeof element === "string" && !__wellFormedTag(element)) break;
+  }
+  return { locales: copy, isDefault: copy.length === 0 };
+}
+// The locales to hand the native, and whether they are the spoofed tag. With
+// locale spoofing off the page's value goes untouched and unread.
+function __locales(locales) {
+  if (!__spoofLocaleTag) return { locales: locales, injected: false };
+  var snapshot = __snapshotLocales(locales);
+  return snapshot.isDefault
+    ? { locales: __spoofLocaleTag, injected: true }
+    : { locales: snapshot.locales, injected: false };
+}
 function __localeOr(locales) {
-  return __isDefaultLocales(locales) && __spoofLocaleTag ? __spoofLocaleTag : locales;
+  return __locales(locales).locales;
 }
 // --- Reported locale of default-constructed Intl instances ---
 // Instances whose locale WE supplied, mapped to the tag supplied. Injecting a tag
@@ -283,8 +341,8 @@ function __localeOr(locales) {
 // Mirrors injectedLocaleTags in content/injected/locale-overrides.ts, which
 // carries the full rationale.
 var __injectedLocaleTags = new __i_globalWeakMap();
-function __noteLocale(instance, callerLocales) {
-  if (__isDefaultLocales(callerLocales) && __spoofLocaleTag) {
+function __noteLocale(instance, injected) {
+  if (injected && __spoofLocaleTag) {
     try { __i_weakMapSet(__injectedLocaleTags, instance, __spoofLocaleTag) } catch (e) {}
   }
   return instance;
@@ -345,14 +403,12 @@ function SpoofedDTF() {
   // explicit caller locale always wins.
   // The native throws for null options; merging them would hide that.
   if (opts === null) return __i_construct(OrigDTF, [args[0], opts], nt);
-  var loc = __localeOr(args[0]);
-  if (opts && typeof opts === "object" && "timeZone" in opts) {
-    var instance = __i_construct(OrigDTF, [loc, opts], nt);
-    __i_weakSetAdd(explicitTzInstances, instance);
-    return __noteLocale(instance, args[0]);
-  }
-  var newOpts = __assign({}, opts || {}, { timeZone: __tz_id });
-  return __noteLocale(__i_construct(OrigDTF, [loc, newOpts], nt), args[0]);
+  // Locales first, then options: the order the native reads them in.
+  var loc = __locales(args[0]);
+  var zoned = __zoned(opts, __tz_id);
+  var instance = __i_construct(OrigDTF, [loc.locales, zoned.options], nt);
+  if (zoned.explicit) __i_weakSetAdd(explicitTzInstances, instance);
+  return __noteLocale(instance, loc.injected);
 }
 // Native prototype and supportedLocalesOf descriptors (a plain assignment made
 // the static enumerable), and prototype.constructor === Intl.DateTimeFormat.
@@ -429,32 +485,41 @@ Date.prototype.getTimezoneOffset = spoofedGTZO;
 var origTLS = Date.prototype.toLocaleString;
 var origTLDS = Date.prototype.toLocaleDateString;
 var origTLTS = Date.prototype.toLocaleTimeString;
+// The native checks its receiver first and returns "Invalid Date" for a NaN
+// time without reading locales or options; for those the page's arguments go
+// to the native untouched, so none of the page's getters runs.
+function __dateReadsNoArguments(d) {
+  try { return __i_globalIsNaN(__i_dateGetTime(d)); } catch (e) { return true; }
+}
 var spoofedTLS = __nativeMethod(function toLocaleString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLS, this, args[0], null);
-  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
-  if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  // No locale asked for means the Reported Language, as on the page.
-  return __i_call(origTLS, this, __localeOr(args[0]), opts);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLS, this, args[0], args[1]);
+  // No locale asked for means the Reported Language, as on the page. Locales
+  // first, then options (read once): the order the native reads them in.
+  var loc = __localeOr(args[0]);
+  return __i_call(origTLS, this, loc, __zoned(args[1], __tz_id).options);
 }, "toLocaleString", 0);
 var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLDS, this, args[0], null);
-  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
-  if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  // No locale asked for means the Reported Language, as on the page.
-  return __i_call(origTLDS, this, __localeOr(args[0]), opts);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLDS, this, args[0], args[1]);
+  // No locale asked for means the Reported Language, as on the page. Locales
+  // first, then options (read once): the order the native reads them in.
+  var loc = __localeOr(args[0]);
+  return __i_call(origTLDS, this, loc, __zoned(args[1], __tz_id).options);
 }, "toLocaleDateString", 0);
 var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
   if (args[1] === null) return __i_call(origTLTS, this, args[0], null);
-  var opts = args[1] && typeof args[1] === "object" ? __assign({}, args[1]) : {};
-  if (!("timeZone" in opts)) opts.timeZone = __tz_id;
-  // No locale asked for means the Reported Language, as on the page.
-  return __i_call(origTLTS, this, __localeOr(args[0]), opts);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLTS, this, args[0], args[1]);
+  // No locale asked for means the Reported Language, as on the page. Locales
+  // first, then options (read once): the order the native reads them in.
+  var loc = __localeOr(args[0]);
+  return __i_call(origTLTS, this, loc, __zoned(args[1], __tz_id).options);
 }, "toLocaleTimeString", 0);
 Date.prototype.toLocaleString = spoofedTLS;
 Date.prototype.toLocaleDateString = spoofedTLDS;
@@ -1083,16 +1148,23 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
       var d = proto && __i_objectGetOwnPropertyDescriptor(proto, "toLocaleString");
       if (!d || typeof d.value !== "function") return;
       var native = d.value;
+      // The native checks its receiver before it reads locales or options;
+      // toJSON makes the same check and reads nothing of the page's.
+      var brandDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "toJSON");
+      var brand = brandDescriptor && typeof brandDescriptor.value === "function" ? brandDescriptor.value : null;
       __define(proto, "toLocaleString", {
         value: __nativeMethod(function toLocaleString() {
           var args = __i_slice(arguments);
+          if (brand) {
+            try { __i_call(brand, this); }
+            catch (e) { return __i_call(native, this, args[0], args[1]); }
+          }
           var options = args[1];
           if (options === null) return __i_call(native, this, args[0], null);
-          if (name === "Instant" && (options === undefined || (typeof options === "object" && options.timeZone == null))) {
-            options = __assign({}, options || {});
-            options.timeZone = __tz_id;
-          }
-          return __i_call(native, this, __localeOr(args[0]), options);
+          // Locales first, then options (read once): the native's order.
+          var loc = __localeOr(args[0]);
+          if (name === "Instant") options = __zoned(options, __tz_id).options;
+          return __i_call(native, this, loc, options);
         }, "toLocaleString", 0),
         writable: d.writable,
         configurable: d.configurable,
@@ -1203,25 +1275,15 @@ if (__locale && __locale.tag) {
           function SpoofedIntlCtor() {
             // The others throw without new: let the native do it.
             if (!new.target && !callableWithoutNew) return __i_apply(Native, this, []);
-            var args = __i_slice(arguments);
             var nt = new.target || Native;
-            // Inject only when the caller requested no locale; an explicit
-            // request must be honored verbatim. Note \`[]\` and other empty
-            // array-likes count as "no request" — see __isDefaultLocales.
-            var injected = __i_slice(args);
-            if (injected.length === 0) __i_push(injected, undefined);
-            if (__isDefaultLocales(injected[0])) injected[0] = __locale.tag;
-            try {
-              // Note the injected tag so resolvedOptions() reports it verbatim
-              // instead of the engine's per-service truncation. Not done on the
-              // fallback path, which uses the caller's own arguments.
-              return __noteLocale(__i_construct(Native, injected, nt), args[0]);
-            } catch (inner) {
-              // Never let the injected tag break a construction the page would
-              // otherwise have completed: retry with the caller's own arguments
-              // so the native error (or success) is reproduced exactly.
-              return __i_construct(Native, args, nt);
-            }
+            // Inject only when the caller requested no locale (an empty list,
+            // read once; see __snapshotLocales); an explicit request goes to the
+            // native as the copy that was read. Nothing is retried: an error
+            // from the page's arguments reaches the page as natively.
+            var loc = __locales(arguments[0]);
+            // Note the injected tag so resolvedOptions() reports it verbatim
+            // instead of the engine's per-service truncation.
+            return __noteLocale(__i_construct(Native, [loc.locales, arguments[1]], nt), loc.injected);
           }
           __register(SpoofedIntlCtor, name);
           try {
@@ -1288,21 +1350,46 @@ if (__locale && __locale.tag) {
 
   // --- toLocale* / localeCompare on the primitive prototypes ---
   try {
-    var __patchWorkerLocaleMethod = function(ctor, name, localesIndex) {
+    var __patchWorkerLocaleMethod = function(ctor, name, localesIndex, kind) {
       try {
         if (!ctor || !ctor.prototype) return;
         var d = __i_objectGetOwnPropertyDescriptor(ctor.prototype, name);
         if (!d || typeof d.value !== "function") return;
         var native = d.value;
+        // Number and BigInt's toLocaleString check their receiver before they
+        // read locales; valueOf makes the same check and reads nothing else.
+        var brandDescriptor = kind === "number" ? __i_objectGetOwnPropertyDescriptor(ctor.prototype, "valueOf") : null;
+        var brand = brandDescriptor && typeof brandDescriptor.value === "function" ? brandDescriptor.value : null;
         var wrapped = __nativeMethod(function() {
-          var args = __i_slice(arguments);
-          while (args.length <= localesIndex) __i_push(args, undefined);
-          if (args[localesIndex] === undefined) args[localesIndex] = __locale.tag;
-          try {
-            return __i_apply(native, this, args);
-          } catch (inner) {
-            return __i_apply(native, this, __i_slice(arguments));
+          if (brand) {
+            try { __i_call(brand, this); }
+            catch (e) { return __i_apply(native, this, __i_slice(arguments)); }
           }
+          var args = __i_slice(arguments);
+          var locales = args[localesIndex];
+          // Array.prototype.toLocaleString hands a given list to each element's
+          // own toLocaleString, which reads it itself.
+          if (kind === "array" && locales !== undefined) return __i_apply(native, this, args);
+          while (args.length <= localesIndex) {
+            __define(args, args.length, { value: undefined, writable: true, enumerable: true, configurable: true });
+          }
+          var receiver = this;
+          if (kind === "string") {
+            // The native converts this (and localeCompare its first argument)
+            // to a string before it reads locales, and throws here first.
+            if (this === undefined || this === null || typeof this === "symbol") {
+              return __i_apply(native, this, __i_slice(arguments));
+            }
+            receiver = __i_globalString(this);
+            if (localesIndex === 1) {
+              if (typeof args[0] === "symbol") return __i_apply(native, receiver, __i_slice(arguments));
+              args[0] = __i_globalString(args[0]);
+            }
+          }
+          // Read once; an empty list is the Reported Language. Nothing is
+          // retried: an error from the page's arguments reaches the page.
+          args[localesIndex] = __localeOr(locales);
+          return __i_apply(native, receiver, args);
         }, name, native.length);
         __define(ctor.prototype, name, {
           value: wrapped,
@@ -1316,15 +1403,15 @@ if (__locale && __locale.tag) {
     };
     // \`locales\` is argument 0 everywhere except localeCompare, which takes the
     // string to compare against first.
-    if (typeof Number !== "undefined") __patchWorkerLocaleMethod(Number, "toLocaleString", 0);
-    if (typeof BigInt !== "undefined") __patchWorkerLocaleMethod(BigInt, "toLocaleString", 0);
-    if (typeof Array !== "undefined") __patchWorkerLocaleMethod(Array, "toLocaleString", 0);
+    if (typeof Number !== "undefined") __patchWorkerLocaleMethod(Number, "toLocaleString", 0, "number");
+    if (typeof BigInt !== "undefined") __patchWorkerLocaleMethod(BigInt, "toLocaleString", 0, "number");
+    if (typeof Array !== "undefined") __patchWorkerLocaleMethod(Array, "toLocaleString", 0, "array");
     if (typeof String !== "undefined") {
-      __patchWorkerLocaleMethod(String, "localeCompare", 1);
+      __patchWorkerLocaleMethod(String, "localeCompare", 1, "string");
       // Locale-sensitive case mapping genuinely differs by locale (Turkish
       // dotless i), so leaving these native would contradict the reported tag.
-      __patchWorkerLocaleMethod(String, "toLocaleUpperCase", 0);
-      __patchWorkerLocaleMethod(String, "toLocaleLowerCase", 0);
+      __patchWorkerLocaleMethod(String, "toLocaleUpperCase", 0, "string");
+      __patchWorkerLocaleMethod(String, "toLocaleLowerCase", 0, "string");
     }
   } catch (e) {
     // Leave the primitives native.

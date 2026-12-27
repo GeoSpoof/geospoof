@@ -36,6 +36,7 @@ import {
   originalGetTimezoneOffset,
   nativeFractionalOffset,
 } from "./state";
+import { zonedOptions } from "./intl-arguments";
 import {
   registerOverride,
   installOverride,
@@ -176,9 +177,9 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
     const DateTimeFormatOverride = {
       [dtfKey]: function (this: Intl.DateTimeFormat | void): Intl.DateTimeFormat {
         // eslint-disable-next-line prefer-rest-params
-        const locales = arguments[0] as string | string[] | undefined;
+        const locales: unknown = arguments[0];
         // eslint-disable-next-line prefer-rest-params
-        const options = arguments[1] as Intl.DateTimeFormatOptions | undefined;
+        const options = arguments[1] as unknown;
         // Honor new.target so `class X extends Intl.DateTimeFormat {}` and
         // `Reflect.construct` preserve the subclass prototype (native fidelity).
         // For the ordinary `new Intl.DateTimeFormat()` case new.target is this
@@ -188,94 +189,64 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
         const newTarget = (new.target ?? NativeDateTimeFormat) as unknown as new (
           ...a: unknown[]
         ) => object;
-        // Locale injection rides in this SAME wrapper rather than in a second one
-        // layered by locale-overrides.ts. DateTimeFormat is the one surface where
-        // both spoofed axes meet, and resolving them together is what guarantees
-        // `resolvedOptions()` reports a coherent {locale, timeZone} pair — and that
-        // everything ICU derives from the locale (hourCycle, calendar,
-        // numberingSystem, month names) matches the tag we claim. Explicit caller
-        // locales always win, exactly like an explicit timeZone.
-        const effectiveLocales = resolveEffectiveLocales(locales);
-        const build = (opts: Intl.DateTimeFormatOptions | undefined): Intl.DateTimeFormat => {
-          const instance = nativeConstruct(
-            NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
-            [effectiveLocales, opts],
-            newTarget
-          ) as Intl.DateTimeFormat;
-          // Track the injected tag so `resolvedOptions().locale` reports it
-          // verbatim, matching how the other eight Intl constructors now answer.
-          // DateTimeFormat truncates for far fewer tags than Collator/PluralRules
-          // do, but it does truncate for some (e.g. `ak-GH` -> `ak`), and the whole
-          // point is that all nine agree. `buildUnspoofed` deliberately skips this.
-          noteInjectedLocale(instance, locales);
-          return instance;
-        };
-        // Error-path twin of `build` that uses the caller's ORIGINAL locales. If a
-        // construction fails we must reproduce exactly what the page would have
-        // got with no extension present, and that means backing out the injected
-        // locale as well as the injected timeZone — otherwise a bad injected tag
-        // would make the recovery attempt fail too.
-        const buildUnspoofed = (
-          opts: Intl.DateTimeFormatOptions | undefined
-        ): Intl.DateTimeFormat =>
+        const construct = (ctorLocales: unknown, opts: unknown): Intl.DateTimeFormat =>
           nativeConstruct(
             NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
-            [locales, opts],
+            [ctorLocales, opts],
             newTarget
           ) as Intl.DateTimeFormat;
-
-        // The native throws for null options; merging them would hide that.
-        if (options === null) {
-          try {
-            return buildUnspoofed(options);
-          } catch (err) {
-            stripExtensionFramesFromStack(err);
-            throw err;
-          }
-        }
+        // Every error leaves with our frames scrubbed, and nothing is retried:
+        // what the native throws for the page's arguments is what the page
+        // would have got with no extension.
         try {
-          const hasExplicitTimezone = options?.timeZone != null;
-          // Treat explicit timezone matching the spoofed timezone as non-explicit
-          // so that resolvedOptions() returns the spoofed identifier consistently
-          // for both the no-timezone and explicit-spoofed-timezone paths.
-          const matchesSpoofedTz =
-            hasExplicitTimezone &&
-            spoofingEnabled &&
-            timezoneData &&
-            stringToLowerCase(options.timeZone!) === stringToLowerCase(timezoneData.identifier);
-
-          if (spoofingEnabled && timezoneData && (!hasExplicitTimezone || matchesSpoofedTz)) {
-            // Inject spoofed timezone when caller did NOT provide an explicit one,
-            // or when the explicit timezone matches the spoofed timezone
-            logger.debug(
-              "Intl.DateTimeFormat: injecting timezone, original",
-              options?.timeZone ?? "(none)",
-              "injected",
-              timezoneData.identifier
-            );
-            // Do NOT add to explicitTimezoneInstances — treat as default-timezone instance
-            return build({ ...options, timeZone: timezoneData.identifier });
+          // The native throws for null options; merging them would hide that.
+          if (options === null) return construct(locales, options);
+          // Locale injection rides in this SAME wrapper rather than in a second one
+          // layered by locale-overrides.ts. DateTimeFormat is the one surface where
+          // both spoofed axes meet, and resolving them together is what guarantees
+          // `resolvedOptions()` reports a coherent {locale, timeZone} pair — and that
+          // everything ICU derives from the locale (hourCycle, calendar,
+          // numberingSystem, month names) matches the tag we claim. Explicit caller
+          // locales always win, exactly like an explicit timeZone. Locales are
+          // resolved before options are read: the order the native reads them in.
+          const effective = resolveEffectiveLocales(locales);
+          const effectiveLocales = effective.locales;
+          if (!spoofingEnabled || !timezoneData) {
+            const instance = construct(effectiveLocales, options);
+            noteInjectedLocale(instance, effective.injected);
+            return instance;
           }
-
-          const instance = build(options);
-          if (hasExplicitTimezone) {
-            weakSetAdd(explicitTimezoneInstances, instance);
+          // The page's options are read once; the native gets the copy (see
+          // intl-arguments.ts), so it formats with the zone decided on here.
+          const zoned = zonedOptions(options, timezoneData.identifier);
+          const explicit = zoned.explicit;
+          // Treat an explicit timezone matching the spoofed one as non-explicit so
+          // that resolvedOptions() returns the spoofed identifier consistently for
+          // both the no-timezone and explicit-spoofed-timezone paths.
+          if (
+            explicit === undefined ||
+            (typeof explicit === "string" &&
+              stringToLowerCase(explicit) === stringToLowerCase(timezoneData.identifier))
+          ) {
+            // Do NOT add to explicitTimezoneInstances — treat as default-timezone
+            // instance. A matching zone differs from ours in case only, and the
+            // native resolves both spellings to the same identifier.
+            const instance = construct(effectiveLocales, zoned.options);
+            // Track the injected tag so `resolvedOptions().locale` reports it
+            // verbatim, matching how the other eight Intl constructors now answer.
+            // DateTimeFormat truncates for far fewer tags than Collator/PluralRules
+            // do, but it does truncate for some (e.g. `ak-GH` -> `ak`), and the whole
+            // point is that all nine agree.
+            noteInjectedLocale(instance, effective.injected);
+            return instance;
           }
+          const instance = construct(effectiveLocales, zoned.options);
+          noteInjectedLocale(instance, effective.injected);
+          weakSetAdd(explicitTimezoneInstances, instance);
           return instance;
-        } catch (error) {
-          logger.error("Error in DateTimeFormat constructor override:", error);
-          // Fall back to the caller's original arguments — both options AND
-          // locales, so nothing we injected can affect the recovery. If those are
-          // themselves invalid (e.g. a bad `timeZone`/locale from the page), the
-          // native constructor throws a RangeError — correct behaviour, but the
-          // error's stack would carry our injected frame. Scrub it so the genuine
-          // native error can't be used to read the extension id, then rethrow.
-          try {
-            return buildUnspoofed(options);
-          } catch (err) {
-            stripExtensionFramesFromStack(err);
-            throw err;
-          }
+        } catch (err) {
+          stripExtensionFramesFromStack(err);
+          throw err;
         }
       },
     }[dtfKey] as unknown as typeof Intl.DateTimeFormat;
@@ -300,22 +271,19 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
       intl.DateTimeFormat.prototype,
       "resolvedOptions",
       function (this: Intl.DateTimeFormat): Intl.ResolvedDateTimeFormatOptions {
-        try {
-          const options = nativeCall(nativeResolvedOptions, this);
-          // For non-explicit instances the constructor already injected the
-          // spoofed timezone, so the native resolvedOptions already returns
-          // the engine-normalized identifier (e.g. "Asia/Calcutta" for
-          // "Asia/Kolkata"). No need to overwrite — just return as-is.
-          //
-          // `locale` is the exception and DOES need replaying: an explicitly
-          // requested tag goes through BestAvailableLocale, which truncates
-          // subtags the default-locale path would have kept. See
-          // `injectedLocaleTags` in locale-overrides.ts.
-          return applyReportedLocale(this, options);
-        } catch (error) {
-          logger.error("Error in resolvedOptions override:", error);
-          return nativeCall(nativeResolvedOptions, this);
-        }
+        // A foreign `this` makes the native throw, and that error reaches the
+        // page (installOverride scrubs our frames); nothing is retried.
+        const options = nativeCall(nativeResolvedOptions, this);
+        // For non-explicit instances the constructor already injected the
+        // spoofed timezone, so the native resolvedOptions already returns
+        // the engine-normalized identifier (e.g. "Asia/Calcutta" for
+        // "Asia/Kolkata"). No need to overwrite — just return as-is.
+        //
+        // `locale` is the exception and DOES need replaying: an explicitly
+        // requested tag goes through BestAvailableLocale, which truncates
+        // subtags the default-locale path would have kept. See
+        // `injectedLocaleTags` in locale-overrides.ts.
+        return applyReportedLocale(this, options);
       }
     );
   } catch (error) {

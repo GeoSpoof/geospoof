@@ -369,3 +369,91 @@ describe("worker locale payload — Date formatting", () => {
     expect(r.evalInRealm<string>(`${date}.toLocaleDateString("de-DE")`)).toBe("15.1.2024");
   });
 });
+describe("worker locale payload — the page's locales, read once", () => {
+  const calls = [
+    "new Intl.NumberFormat(L).format(1234.5)",
+    "Intl.NumberFormat(L).format(1234.5)",
+    "(1234.5).toLocaleString(L)",
+    "[1234.5].toLocaleString(L)",
+    "new Date(0).toLocaleString(L)",
+    "new Intl.DateTimeFormat(L).format(new Date(0))",
+    "new Intl.ListFormat(L).format(['a', 'b', 'c'])",
+  ];
+  const run = (r: Realm, call: string, locales: string): string =>
+    r.evalInRealm<string>(`(function () { var L = ${locales}; return ${call}; })()`);
+  const shrinking =
+    "(function () { var n = 0; return { 0: 'de-DE', get length() { return n++ ? 0 : 1; } }; })()";
+  const tagged =
+    "(function () { var o = { length: 0 }; o[Symbol.toStringTag] = 'Intl.Locale'; return o; })()";
+
+  it.each(calls)("%s: a list read twice keeps the first answer", (call) => {
+    const r = realmWith(TZ, LOCALE);
+    expect(run(r, call, shrinking)).toBe(run(r, call, "'de-DE'"));
+  });
+  it.each(calls)("%s: an empty list, a number or a tagged object is the default", (call) => {
+    const r = realmWith(TZ, LOCALE);
+    const spoofed = run(r, call, "undefined");
+    expect(run(r, call, "'fr-FR'")).toBe(spoofed);
+    expect(run(r, call, "[]")).toBe(spoofed);
+    expect(run(r, call, "5")).toBe(spoofed);
+    expect(run(r, call, tagged)).toBe(spoofed);
+  });
+  it.each(calls)("%s: an Intl.Locale and a converted element are explicit", (call) => {
+    const r = realmWith(TZ, LOCALE);
+    const german = run(r, call, "'de-DE'");
+    expect(run(r, call, "new Intl.Locale('de-DE')")).toBe(german);
+    expect(run(r, call, "[{ toString: function () { return 'de-DE'; } }]")).toBe(german);
+  });
+  it("reads each element and converts it once", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(
+      r.evalInRealm<number>(
+        "(function () { var reads = 0, list = { length: 1 }; Object.defineProperty(list, 0, { get: function () { reads++; return { toString: function () { reads++; return 'de-DE'; } }; } }); new Intl.NumberFormat(list); return reads; })()"
+      )
+    ).toBe(2);
+  });
+  it("reports the spoofed tag for an empty list", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(r.evalInRealm<string>("new Intl.Collator([]).resolvedOptions().locale")).toBe("fr-FR");
+    expect(
+      r.evalInRealm<string>(`new Intl.DateTimeFormat(${tagged}).resolvedOptions().locale`)
+    ).toBe("fr-FR");
+  });
+  it("an option that throws once makes the call throw, with no second attempt", () => {
+    const r = realmWith(TZ, LOCALE);
+    const throwsOnce =
+      "(function () { var n = 0; return { get style() { if (!n++) throw new Error('once'); return 'decimal'; } }; })()";
+    for (const call of [
+      `new Intl.NumberFormat(undefined, ${throwsOnce})`,
+      `(1234.5).toLocaleString(undefined, ${throwsOnce})`,
+      `(1234.5).toLocaleString([], ${throwsOnce})`,
+    ]) {
+      expect(() => r.evalInRealm(call)).toThrow("once");
+    }
+  });
+  it("reads no locales for a receiver Number or BigInt refuses", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(
+      r.evalInRealm<string>(
+        "(function () { var reads = 0; var list = function () { return { get length() { reads++; return 0; } }; }; var out = []; [[Number, 'x'], [BigInt, 1]].forEach(function (c) { try { c[0].prototype.toLocaleString.call(c[1], list()); out.push('returned'); } catch (e) { out.push(e.name); } }); out.push(reads); return out.join(); })()"
+      )
+    ).toBe("TypeError,TypeError,0");
+  });
+  it("a revoked Proxy fails where the native first reads it", () => {
+    const r = realmWith(TZ, LOCALE);
+    const message = (expr: string): string =>
+      r.evalInRealm<string>(
+        `(function () { var p = Proxy.revocable({}, {}); p.revoke(); var proxy = p.proxy; try { ${expr}; return "returned"; } catch (e) { return e.message; } })()`
+      );
+    expect(message("new Intl.NumberFormat(proxy)")).toBe(message("proxy.length"));
+    expect(message("new Intl.NumberFormat([proxy])")).toBe(message("String(proxy)"));
+  });
+  it("converts a string method's receiver before its locales, as natively", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(
+      r.evalInRealm<string>(
+        "(function () { var order = []; var self = { toString: function () { order.push('this'); return 'a'; } }; var that = { toString: function () { order.push('that'); return 'b'; } }; var list = { get length() { order.push('locales'); return 0; } }; String.prototype.localeCompare.call(self, that, list); return order.join(); })()"
+      )
+    ).toBe("this,that,locales");
+  });
+});
