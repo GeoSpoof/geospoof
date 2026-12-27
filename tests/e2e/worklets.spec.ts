@@ -236,3 +236,42 @@ test.describe("a page that enforces Trusted Types", () => {
     });
   }
 });
+
+test.describe("an AudioWorklet URL passed as an object", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof();
+  });
+
+  // The native method converts it, so a skipped object would load unpatched.
+  for (const shape of ["String object", "toString", "changing toString", "URL"] as const) {
+    test(`reads the spoofed zone (${shape})`, async ({ context, server }) => {
+      const page = await context.newPage();
+      await page.goto(`${server.origin}/blank`);
+      await expect
+        .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+        .toBe(TOKYO);
+      const zone = await page.evaluate(async (shape) => {
+        const source =
+          `registerProcessor("p", class extends AudioWorkletProcessor {` +
+          `constructor(){super();this.port.postMessage(` +
+          `Intl.DateTimeFormat().resolvedOptions().timeZone)}process(){return false}});`;
+        const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+        let reads = 0;
+        const argument = {
+          "String object": new String(url),
+          toString: { toString: () => url },
+          // A second read names a module that doesn't exist.
+          "changing toString": { toString: () => (reads++ ? "/missing.js" : url) },
+          URL: new URL(url),
+        }[shape];
+        const ctx = new OfflineAudioContext(1, 128, 44100);
+        await ctx.audioWorklet.addModule(argument as string);
+        const node = new AudioWorkletNode(ctx, "p");
+        return new Promise<string>((resolve) => {
+          node.port.onmessage = (e) => resolve(e.data as string);
+        });
+      }, shape);
+      expect(zone).toBe(TOKYO);
+    });
+  }
+});
