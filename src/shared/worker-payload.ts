@@ -318,6 +318,17 @@ var __fractionalOffset = __NATIVE_FRACTIONAL_OFFSET__;
 
 // --- Intl.DateTimeFormat override ---
 var OrigDTF = Intl.DateTimeFormat;
+// One formatter per use: building one costs tens of times more than using it,
+// and date-heavy code asks thousands of times.
+var __formatters = new __i_globalMap();
+function __formatter(key, options) {
+  var f = __i_mapGet(__formatters, key);
+  if (!f) {
+    f = new OrigDTF("en-US", __bare(options));
+    __i_mapSet(__formatters, key, f);
+  }
+  return f;
+}
 var origResolvedOptions = OrigDTF.prototype.resolvedOptions;
 var explicitTzInstances = new __i_globalWeakSet();
 
@@ -383,7 +394,7 @@ OrigDTF.prototype.resolvedOptions = spoofedRO;
 var origGTZO = Date.prototype.getTimezoneOffset;
 var spoofedGTZO = __nativeMethod(function getTimezoneOffset() {
   try {
-    var fmt = new OrigDTF("en-US", __bare({ timeZone: __tz_id, timeZoneName: "shortOffset" }));
+    var fmt = __formatter("offset", { timeZone: __tz_id, timeZoneName: "shortOffset" });
     var parts = __i_formatToParts(fmt, this);
     var tzPart = "";
     for (var i = 0; i < parts.length; i++) {
@@ -468,7 +479,7 @@ function spoofedGetter(name) {
         case "getMonth": opts.month = "numeric"; break;
         case "getFullYear": opts.year = "numeric"; break;
       }
-      var fmt = new OrigDTF("en-US", opts);
+      var fmt = __formatter(name, opts);
       var parts = __i_formatToParts(fmt, this);
       if (name === "getDay") {
         var dayMap = {Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
@@ -517,7 +528,7 @@ Date.prototype.getMilliseconds = __spoofedGetMs;
 // --- Date.prototype.toString / toTimeString / toDateString ---
 function getLongTzName(d) {
   try {
-    var f = new OrigDTF("en-US", __bare({ timeZone: __tz_id, timeZoneName: "long" }));
+    var f = __formatter("long", { timeZone: __tz_id, timeZoneName: "long" });
     var p = __i_formatToParts(f, d);
     for (var i = 0; i < p.length; i++) {
       if (p[i].type === "timeZoneName") return p[i].value;
@@ -540,11 +551,11 @@ function getGmtOffset(d) {
 
 Date.prototype.toString = __nativeMethod(function toString() {
   if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
-  var f = new OrigDTF("en-US", __bare({
+  var f = __formatter("toString", {
     timeZone: __tz_id, weekday: "short", month: "short",
     day: "2-digit", year: "numeric", hour: "2-digit",
     minute: "2-digit", second: "2-digit", hour12: false
-  }));
+  });
   var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
   var hr = get("hour"); if (hr === "24") hr = "00";
@@ -556,10 +567,10 @@ Date.prototype.toString = __nativeMethod(function toString() {
 
 Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
   if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
-  var f = new OrigDTF("en-US", __bare({
+  var f = __formatter("toTimeString", {
     timeZone: __tz_id, hour: "2-digit", minute: "2-digit",
     second: "2-digit", hour12: false
-  }));
+  });
   var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
   var hr = get("hour"); if (hr === "24") hr = "00";
@@ -570,10 +581,10 @@ Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
 
 Date.prototype.toDateString = __nativeMethod(function toDateString() {
   if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
-  var f = new OrigDTF("en-US", __bare({
+  var f = __formatter("toDateString", {
     timeZone: __tz_id, weekday: "short", month: "short",
     day: "2-digit", year: "numeric"
-  }));
+  });
   var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
   return get("weekday") + " " + get("month") + " " + get("day") + " " + get("year");
@@ -608,10 +619,10 @@ function __parseOffsetEast(tzPart) {
 // Spoofed-zone offset (minutes east of UTC) at a given instant.
 function __spoofedOffsetEast(date, fallback) {
   try {
-    var f = new OrigDTF("en-US", __bare({
+    var f = __formatter("offset", {
       timeZone: __tz_id,
       timeZoneName: "shortOffset",
-    }));
+    });
     var parts = __i_formatToParts(f, date);
     var tzPart = "GMT";
     for (var i = 0; i < parts.length; i++) {
