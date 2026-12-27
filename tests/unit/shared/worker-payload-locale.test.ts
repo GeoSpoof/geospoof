@@ -431,6 +431,23 @@ describe("worker locale payload — the page's locales, read once", () => {
       expect(() => r.evalInRealm(call)).toThrow("once");
     }
   });
+  it("reads no locales for a receiver Number or BigInt refuses", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(
+      r.evalInRealm<string>(
+        "(function () { var reads = 0; var list = function () { return { get length() { reads++; return 0; } }; }; var out = []; [[Number, 'x'], [BigInt, 1]].forEach(function (c) { try { c[0].prototype.toLocaleString.call(c[1], list()); out.push('returned'); } catch (e) { out.push(e.name); } }); out.push(reads); return out.join(); })()"
+      )
+    ).toBe("TypeError,TypeError,0");
+  });
+  it("a revoked Proxy fails where the native first reads it", () => {
+    const r = realmWith(TZ, LOCALE);
+    const message = (expr: string): string =>
+      r.evalInRealm<string>(
+        `(function () { var p = Proxy.revocable({}, {}); p.revoke(); var proxy = p.proxy; try { ${expr}; return "returned"; } catch (e) { return e.message; } })()`
+      );
+    expect(message("new Intl.NumberFormat(proxy)")).toBe(message("proxy.length"));
+    expect(message("new Intl.NumberFormat([proxy])")).toBe(message("String(proxy)"));
+  });
   it("converts a string method's receiver before its locales, as natively", () => {
     const r = realmWith(TZ, LOCALE);
     expect(

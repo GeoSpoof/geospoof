@@ -8,9 +8,9 @@
  *   converted, an option that throws and a receiver that isn't a valid Date
  *   all behave as natively, with the spoofed zone as the default;
  * - locales: a list whose `length` answers differently on a second read, a
- *   plain object tagged as an `Intl.Locale`, an empty list and a list element
- *   that converts to a tag all behave as natively, with the Reported Language
- *   as the default.
+ *   plain object tagged as an `Intl.Locale`, an empty list, a list element
+ *   that converts to a tag, a receiver the method refuses and a revoked Proxy
+ *   all behave as natively, with the Reported Language as the default.
  */
 import { test, expect, SPOOF, REAL_TZ } from "./fixtures";
 
@@ -249,6 +249,24 @@ const READ_LOCALES = `() => {
   } catch (e) {
     out["toLocaleString throws"] = e.message;
   }
+  // A receiver the native refuses: it throws before reading any argument.
+  const errorName = (f) => { try { f(); return "returned"; } catch (e) { return e.name; } };
+  let receiverReads = 0;
+  const list = () => ({ get length() { receiverReads++; return 0; } });
+  const opts = () => ({ get timeZone() { receiverReads++; return undefined; } });
+  out["Number bad receiver"] = errorName(() => Number.prototype.toLocaleString.call("x", list()));
+  out["BigInt bad receiver"] = errorName(() => BigInt.prototype.toLocaleString.call(1, list()));
+  const temporalTypes = ["Instant", "ZonedDateTime", "PlainDateTime", "PlainDate", "PlainTime", "PlainYearMonth", "PlainMonthDay", "Duration"];
+  out["Temporal bad receiver"] = typeof Temporal === "undefined" ? "TypeError" : temporalTypes
+    .map((t) => errorName(() => Temporal[t].prototype.toLocaleString.call({}, list(), opts())))
+    .filter((name) => name !== "TypeError").join() || "TypeError";
+  out["bad receiver reads"] = receiverReads;
+  // A revoked Proxy fails where the native first reads it.
+  const message = (f) => { try { f(); return "returned"; } catch (e) { return e.message; } };
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  out["revoked proxy"] = message(() => new Intl.NumberFormat(proxy)) === message(() => proxy.length);
+  out["revoked proxy element"] = message(() => new Intl.NumberFormat([proxy])) === message(() => String(proxy));
   return out;
 }`;
 
@@ -286,6 +304,12 @@ function expectedLocales(language: string): Record<string, string | number | boo
   out["index reads"] = 1;
   out["NumberFormat throws"] = "once";
   out["toLocaleString throws"] = "once";
+  out["Number bad receiver"] = "TypeError";
+  out["BigInt bad receiver"] = "TypeError";
+  out["Temporal bad receiver"] = "TypeError";
+  out["bad receiver reads"] = 0;
+  out["revoked proxy"] = true;
+  out["revoked proxy element"] = true;
   return out;
 }
 

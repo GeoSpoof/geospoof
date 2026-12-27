@@ -125,8 +125,11 @@ export interface LocalesSnapshot {
  * for anything else, Proxies included, as the native's check fails for them.
  */
 export function isIntlLocale(value: object): boolean {
-  if (intlLocaleBaseName === undefined || ArrayIsArray(value)) return false;
+  if (intlLocaleBaseName === undefined) return false;
+  // Inside the try: Array.isArray throws for a revoked Proxy, and the native's
+  // own error for one comes from reading it, after this check.
   try {
+    if (ArrayIsArray(value)) return false;
     intlLocaleBaseName(value);
     return true;
   } catch {

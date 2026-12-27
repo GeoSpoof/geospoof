@@ -476,11 +476,27 @@ function patchLocaleMethod(
     const descriptor = ObjectGetOwnPropertyDescriptor(proto, method);
     const native = descriptor?.value as ((...args: unknown[]) => unknown) | undefined;
     if (typeof native !== "function") return; // not on this engine
+    // Number and BigInt's toLocaleString check their receiver before they read
+    // locales; their valueOf makes the same check and reads nothing else, so a
+    // receiver it refuses goes to the native with the page's arguments
+    // untouched, and none of the page's getters runs.
+    const brand =
+      kind === "number"
+        ? (ObjectGetOwnPropertyDescriptor(proto, "valueOf")?.value as
+            ((this: unknown) => unknown) | undefined)
+        : undefined;
 
     installOverride(
       proto,
       method,
       function (this: unknown, ...args: unknown[]): unknown {
+        if (typeof brand === "function") {
+          try {
+            nativeApply(brand, this, []);
+          } catch {
+            return nativeApply(native, this, args);
+          }
+        }
         const locales = args[localesArgIndex];
         if (activeTag() === null || (kind === "array" && locales !== undefined)) {
           // Each element's own toLocaleString reads a given list itself.

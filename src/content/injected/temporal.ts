@@ -47,7 +47,20 @@ function installToLocaleStringOverrides(temporalNs: object): void {
     const native = proto?.toLocaleString;
     if (!proto || typeof native !== "function") continue;
     const usesZone = name === "Instant";
+    // The native checks its receiver before it reads locales or options;
+    // toJSON makes the same check and reads nothing of the page's, so a
+    // receiver it refuses goes to the native with the page's arguments
+    // untouched, and none of the page's getters runs.
+    const brand = ObjectGetOwnPropertyDescriptor(proto, "toJSON")?.value as
+      ((this: unknown) => string) | undefined;
     installOverride(proto, "toLocaleString", function (this: unknown, ...args: unknown[]): string {
+      if (typeof brand === "function") {
+        try {
+          nativeCall(brand, this);
+        } catch {
+          return nativeCall(native, this, args[0], args[1]);
+        }
+      }
       const locales = args[0] as string | string[] | undefined;
       const options = args[1];
       // The native throws for null options; merging them would hide that.

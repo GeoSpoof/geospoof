@@ -275,8 +275,11 @@ var __i_localeBaseName = (function() {
 var __i_getCanonicalLocales = typeof Intl === "object" ? Intl.getCanonicalLocales : undefined;
 var __i_isArray = Array.isArray;
 function __isIntlLocale(value) {
-  if (!__i_localeBaseName || __i_isArray(value)) return false;
+  if (!__i_localeBaseName) return false;
+  // Inside the try: Array.isArray throws for a revoked Proxy, and the native's
+  // own error for one comes from reading it, after this check.
   try {
+    if (__i_isArray(value)) return false;
     __i_call(__i_localeBaseName, value);
     return true;
   } catch (e) {
@@ -1145,9 +1148,17 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
       var d = proto && __i_objectGetOwnPropertyDescriptor(proto, "toLocaleString");
       if (!d || typeof d.value !== "function") return;
       var native = d.value;
+      // The native checks its receiver before it reads locales or options;
+      // toJSON makes the same check and reads nothing of the page's.
+      var brandDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "toJSON");
+      var brand = brandDescriptor && typeof brandDescriptor.value === "function" ? brandDescriptor.value : null;
       __define(proto, "toLocaleString", {
         value: __nativeMethod(function toLocaleString() {
           var args = __i_slice(arguments);
+          if (brand) {
+            try { __i_call(brand, this); }
+            catch (e) { return __i_call(native, this, args[0], args[1]); }
+          }
           var options = args[1];
           if (options === null) return __i_call(native, this, args[0], null);
           // Locales first, then options (read once): the native's order.
@@ -1345,7 +1356,15 @@ if (__locale && __locale.tag) {
         var d = __i_objectGetOwnPropertyDescriptor(ctor.prototype, name);
         if (!d || typeof d.value !== "function") return;
         var native = d.value;
+        // Number and BigInt's toLocaleString check their receiver before they
+        // read locales; valueOf makes the same check and reads nothing else.
+        var brandDescriptor = kind === "number" ? __i_objectGetOwnPropertyDescriptor(ctor.prototype, "valueOf") : null;
+        var brand = brandDescriptor && typeof brandDescriptor.value === "function" ? brandDescriptor.value : null;
         var wrapped = __nativeMethod(function() {
+          if (brand) {
+            try { __i_call(brand, this); }
+            catch (e) { return __i_apply(native, this, __i_slice(arguments)); }
+          }
           var args = __i_slice(arguments);
           var locales = args[localesIndex];
           // Array.prototype.toLocaleString hands a given list to each element's
