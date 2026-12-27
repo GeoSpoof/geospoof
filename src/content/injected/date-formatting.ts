@@ -45,6 +45,7 @@ import {
 } from "./state";
 import { installOverride } from "./function-masking";
 import { resolveEffectiveLocales } from "./locale-overrides";
+import { zonedOptions } from "./intl-arguments";
 import { createLogger } from "@/shared/utils/debug-logger";
 import {
   resolvePartsForDate,
@@ -265,39 +266,30 @@ export function installDateFormattingOverridesOn(
     installOverride(
       proto,
       "toLocaleString",
-      function (
-        this: Date,
-        locales?: string | string[],
-        options?: Intl.DateTimeFormatOptions
-      ): string {
+      function (this: Date, locales?: string | string[], options?: unknown): string {
         // The native throws for null options; merging them would hide that.
         if (options === null)
-          return nativeCall(originals.toLocaleString, this, locales as string, options);
+          return nativeCall(
+            originals.toLocaleString,
+            this,
+            locales as string,
+            options as unknown as Intl.DateTimeFormatOptions
+          );
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
         // together and cannot disagree. Note this must apply on the
         // no-timezone path too: locale spoofing is independent of timezone
         // spoofing, so a user with a locale but no spoofed zone still needs it.
+        // Locales first, then options: the order the native reads them in.
         const effectiveLocales = resolveEffectiveLocales(locales);
-        try {
-          if (spoofingEnabled && timezoneData) {
-            const hasExplicitTimezone = options?.timeZone != null;
-            if (!hasExplicitTimezone) {
-              const opts: Intl.DateTimeFormatOptions = {
-                ...options,
-                timeZone: timezoneData.identifier,
-              };
-              return nativeCall(originals.toLocaleString, this, effectiveLocales as string, opts);
-            }
-            return nativeCall(originals.toLocaleString, this, effectiveLocales, options);
-          }
-          logger.debug("toLocaleString: fallback", "spoofing disabled");
-          return nativeCall(originals.toLocaleString, this, effectiveLocales as string, options);
-        } catch (error) {
-          logger.error("Error in toLocaleString override:", error);
-          logger.debug("toLocaleString: fallback", "error");
-          return nativeCall(originals.toLocaleString, this, locales as string, options);
-        }
+        // The page's options are read once and the native gets the copy (see
+        // intl-arguments.ts). Whatever the native throws reaches the page, as
+        // it would with no extension: installOverride scrubs our frames.
+        const opts =
+          spoofingEnabled && timezoneData
+            ? zonedOptions(options, timezoneData.identifier).options
+            : options;
+        return nativeCall(originals.toLocaleString, this, effectiveLocales as string, opts);
       }
     );
   } catch (error) {
@@ -309,49 +301,30 @@ export function installDateFormattingOverridesOn(
     installOverride(
       proto,
       "toLocaleDateString",
-      function (
-        this: Date,
-        locales?: string | string[],
-        options?: Intl.DateTimeFormatOptions
-      ): string {
+      function (this: Date, locales?: string | string[], options?: unknown): string {
         // The native throws for null options; merging them would hide that.
         if (options === null)
-          return nativeCall(originals.toLocaleDateString, this, locales as string, options);
+          return nativeCall(
+            originals.toLocaleDateString,
+            this,
+            locales as string,
+            options as unknown as Intl.DateTimeFormatOptions
+          );
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
         // together and cannot disagree. Note this must apply on the
         // no-timezone path too: locale spoofing is independent of timezone
         // spoofing, so a user with a locale but no spoofed zone still needs it.
+        // Locales first, then options: the order the native reads them in.
         const effectiveLocales = resolveEffectiveLocales(locales);
-        try {
-          if (spoofingEnabled && timezoneData) {
-            const hasExplicitTimezone = options?.timeZone != null;
-            if (!hasExplicitTimezone) {
-              const opts: Intl.DateTimeFormatOptions = {
-                ...options,
-                timeZone: timezoneData.identifier,
-              };
-              return nativeCall(
-                originals.toLocaleDateString,
-                this,
-                effectiveLocales as string,
-                opts
-              );
-            }
-            return nativeCall(originals.toLocaleDateString, this, effectiveLocales, options);
-          }
-          logger.debug("toLocaleDateString: fallback", "spoofing disabled");
-          return nativeCall(
-            originals.toLocaleDateString,
-            this,
-            effectiveLocales as string,
-            options
-          );
-        } catch (error) {
-          logger.error("Error in toLocaleDateString override:", error);
-          logger.debug("toLocaleDateString: fallback", "error");
-          return nativeCall(originals.toLocaleDateString, this, locales as string, options);
-        }
+        // The page's options are read once and the native gets the copy (see
+        // intl-arguments.ts). Whatever the native throws reaches the page, as
+        // it would with no extension: installOverride scrubs our frames.
+        const opts =
+          spoofingEnabled && timezoneData
+            ? zonedOptions(options, timezoneData.identifier).options
+            : options;
+        return nativeCall(originals.toLocaleDateString, this, effectiveLocales as string, opts);
       }
     );
   } catch (error) {
@@ -363,49 +336,30 @@ export function installDateFormattingOverridesOn(
     installOverride(
       proto,
       "toLocaleTimeString",
-      function (
-        this: Date,
-        locales?: string | string[],
-        options?: Intl.DateTimeFormatOptions
-      ): string {
+      function (this: Date, locales?: string | string[], options?: unknown): string {
         // The native throws for null options; merging them would hide that.
         if (options === null)
-          return nativeCall(originals.toLocaleTimeString, this, locales as string, options);
+          return nativeCall(
+            originals.toLocaleTimeString,
+            this,
+            locales as string,
+            options as unknown as Intl.DateTimeFormatOptions
+          );
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
         // together and cannot disagree. Note this must apply on the
         // no-timezone path too: locale spoofing is independent of timezone
         // spoofing, so a user with a locale but no spoofed zone still needs it.
+        // Locales first, then options: the order the native reads them in.
         const effectiveLocales = resolveEffectiveLocales(locales);
-        try {
-          if (spoofingEnabled && timezoneData) {
-            const hasExplicitTimezone = options?.timeZone != null;
-            if (!hasExplicitTimezone) {
-              const opts: Intl.DateTimeFormatOptions = {
-                ...options,
-                timeZone: timezoneData.identifier,
-              };
-              return nativeCall(
-                originals.toLocaleTimeString,
-                this,
-                effectiveLocales as string,
-                opts
-              );
-            }
-            return nativeCall(originals.toLocaleTimeString, this, effectiveLocales, options);
-          }
-          logger.debug("toLocaleTimeString: fallback", "spoofing disabled");
-          return nativeCall(
-            originals.toLocaleTimeString,
-            this,
-            effectiveLocales as string,
-            options
-          );
-        } catch (error) {
-          logger.error("Error in toLocaleTimeString override:", error);
-          logger.debug("toLocaleTimeString: fallback", "error");
-          return nativeCall(originals.toLocaleTimeString, this, locales as string, options);
-        }
+        // The page's options are read once and the native gets the copy (see
+        // intl-arguments.ts). Whatever the native throws reaches the page, as
+        // it would with no extension: installOverride scrubs our frames.
+        const opts =
+          spoofingEnabled && timezoneData
+            ? zonedOptions(options, timezoneData.identifier).options
+            : options;
+        return nativeCall(originals.toLocaleTimeString, this, effectiveLocales as string, opts);
       }
     );
   } catch (error) {

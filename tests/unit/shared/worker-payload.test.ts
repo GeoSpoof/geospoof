@@ -478,6 +478,81 @@ describe("worker payload SPOOF_CORE — Intl.DateTimeFormat", () => {
   });
 });
 
+describe("worker payload SPOOF_CORE — the page's options, read once", () => {
+  const BASE = Date.UTC(2020, 5, 1, 0, 0, 0);
+  const formatters = [
+    "new Date(BASE).toLocaleString('en-US', OPTS)",
+    "new Date(BASE).toLocaleDateString('en-US', OPTS)",
+    "new Date(BASE).toLocaleTimeString('en-US', OPTS)",
+    "new Intl.DateTimeFormat('en-US', OPTS).format(new Date(BASE))",
+  ];
+  const run = (realm: PayloadRealm, formatter: string, opts: string): string =>
+    realm.evalInRealm<string>(
+      `(function () { var BASE = ${BASE}; var OPTS = ${opts}; return ${formatter}; })()`
+    );
+  const spoofed = (formatter: string, opts: string): string =>
+    run(spoofedDateInRealm("Asia/Kolkata"), formatter, opts);
+  const explicit = (formatter: string, opts: string): string => run(plainRealm(), formatter, opts);
+  /** A realm with no payload, to format with explicit options. */
+  function plainRealm(): PayloadRealm {
+    const sandbox: Record<string, unknown> = {};
+    vm.createContext(sandbox);
+    return {
+      Date: vm.runInContext("Date", sandbox) as DateConstructor,
+      evalInRealm: <T>(expr: string): T => vm.runInContext(expr, sandbox) as T,
+    };
+  }
+  const KOLKATA_LONG = "{ timeZoneName: 'long', timeZone: 'Asia/Kolkata' }";
+
+  it.each(formatters)("%s: timeZone undefined is the spoofed zone", (formatter) => {
+    expect(spoofed(formatter, "{ timeZoneName: 'long', timeZone: undefined }")).toBe(
+      explicit(formatter, KOLKATA_LONG)
+    );
+  });
+  it.each(formatters)("%s: a timeZone read twice keeps the first answer", (formatter) => {
+    const flipping =
+      "(function () { var n = 0; return { timeZoneName: 'long', get timeZone() { return n++ ? undefined : 'UTC'; } }; })()";
+    expect(spoofed(formatter, flipping)).toBe(
+      explicit(formatter, "{ timeZoneName: 'long', timeZone: 'UTC' }")
+    );
+  });
+  it.each(formatters)("%s: inherited options and function options are options", (formatter) => {
+    expect(spoofed(formatter, "Object.create({ timeZoneName: 'long' })")).toBe(
+      explicit(formatter, KOLKATA_LONG)
+    );
+    expect(spoofed(formatter, "Object.assign(function () {}, { timeZoneName: 'long' })")).toBe(
+      explicit(formatter, KOLKATA_LONG)
+    );
+  });
+  it.each(formatters)("%s: an option that throws once makes the call throw", (formatter) => {
+    const throwsOnce =
+      "(function () { var n = 0; return { get hour() { if (!n++) throw new Error('once'); return 'numeric'; } }; })()";
+    expect(() => spoofed(formatter, throwsOnce)).toThrow("once");
+  });
+  it("reports an explicit zone from resolvedOptions, read once", () => {
+    const realm = spoofedDateInRealm("Asia/Kolkata");
+    expect(
+      realm.evalInRealm<string>(
+        "(function () { var n = 0; return new Intl.DateTimeFormat('en-US', { get timeZone() { return n++ ? undefined : 'UTC'; } }).resolvedOptions().timeZone; })()"
+      )
+    ).toBe("UTC");
+    expect(
+      realm.evalInRealm<string>(
+        "new Intl.DateTimeFormat('en-US', { timeZone: undefined }).resolvedOptions().timeZone"
+      )
+    ).toBe("Asia/Kolkata");
+  });
+  it("still throws for null options", () => {
+    const realm = spoofedDateInRealm("Asia/Kolkata");
+    // The realm's own TypeError, so compared by name.
+    const thrown = (expr: string): string =>
+      realm.evalInRealm<string>(
+        `(function () { try { ${expr}; return "returned"; } catch (e) { return e.name; } })()`
+      );
+    expect(thrown("new Date(0).toLocaleString('en-US', null)")).toBe("TypeError");
+    expect(thrown("new Intl.DateTimeFormat('en-US', null)")).toBe("TypeError");
+  });
+});
 describe("worker payload SPOOF_CORE — Temporal.Now", () => {
   it("spoofs Temporal.Now.timeZoneId + zonedDateTimeISO when Temporal is present", () => {
     const realm = spoofedDateInRealm("Asia/Kolkata");
