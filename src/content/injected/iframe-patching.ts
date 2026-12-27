@@ -1214,8 +1214,10 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
     const origCDGet = cdDesc.get;
     installScrubbedAccessor(proto, "contentDocument", {
       get: function (this: HTMLIFrameElement): Document | null {
-        // Patch first, with the native getter: the `contentWindow` property
-        // may be one the page put there.
+        // The native getter first, so a bad receiver fails with its own
+        // message. Then patch, before the page has the document, through the
+        // native `contentWindow` getter: the property may be the page's.
+        const doc = nativeCall(origCDGet, this) as Document | null;
         const win = contentWindowOf(this);
         if (win) {
           try {
@@ -1224,7 +1226,7 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
             // Ignore cross-origin errors
           }
         }
-        return nativeCall(origCDGet, this) as Document | null;
+        return doc;
       },
     });
   }

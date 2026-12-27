@@ -98,3 +98,22 @@ describe("DOM insertion overrides", () => {
     });
   }
 });
+
+describe("iframe accessors", () => {
+  const get = (key: string) =>
+    Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, key)?.get as () => unknown;
+  const expected: Record<string, string> = {};
+  beforeAll(async () => {
+    for (const key of ["contentWindow", "contentDocument"])
+      expected[key] = outcome(() => Reflect.apply(get(key), Object.create(null), []));
+    vi.resetModules();
+    const { installIframePatching } = await import("@/content/injected/iframe-patching");
+    installIframePatching();
+  });
+  for (const key of ["contentWindow", "contentDocument"]) {
+    test(`${key} on a non-iframe receiver fails as the native does`, () => {
+      expect(expected[key]).not.toBe("ok");
+      expect(outcome(() => Reflect.apply(get(key), Object.create(null), []))).toBe(expected[key]);
+    });
+  }
+});
