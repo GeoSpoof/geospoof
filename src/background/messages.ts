@@ -93,6 +93,7 @@ import {
   isUndeterminedPrerenderedFrame,
   topLevelUrlForSender,
 } from "./sender-page-url";
+import { tabPageUrl } from "./tab-page-url";
 import { syncVpnLocation, clearIpGeoCache, clearEndpointCooldowns } from "./vpn-sync";
 import { adoptPendingSettingsFromApp } from "./app-bridge";
 import { allowlistWorkerUrl, isSameOriginWorker, tabPageUrlCache } from "./worker-request-filter";
@@ -179,7 +180,15 @@ export async function handleMessage(
         // `tab.url` shows yet), the tab's for a subframe. See sender-page-url.
         const claimsTopFrame =
           (message.payload as GetSettingsPayload | undefined)?.topFrame === true;
-        const pageUrl = topLevelUrlForSender(_sender, claimsTopFrame);
+        // A subframe follows its tab's page, whose URL may be hidden from us.
+        const tabUrl =
+          _sender.frameId === 0
+            ? _sender.tab.url
+            : _sender.tab.url || (await tabPageUrl(_sender.tab));
+        const pageUrl = topLevelUrlForSender(
+          { ..._sender, tab: { ..._sender.tab, url: tabUrl } },
+          claimsTopFrame
+        );
 
         // Chromium Engine-level, as for a push (sendSettingsToTab). Not for a
         // prerendering document: the tab's session doesn't reach it.
@@ -216,7 +225,7 @@ export async function handleMessage(
         // it for a page that isn't showing. The content script asks again when
         // a prerendered page is shown, and that request repaints the badge.
         if (senderTabId != null) {
-          applyTabIndicator(senderTabId, settings, _sender.tab.url);
+          applyTabIndicator(senderTabId, settings, _sender.tab.url ?? pageUrl);
         }
 
         // Stamped with the revision of the snapshot the payload was built

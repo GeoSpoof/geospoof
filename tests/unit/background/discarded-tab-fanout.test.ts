@@ -135,8 +135,12 @@ describe("Tab fan-out is bounded and skips discarded tabs (issue #75)", () => {
 
       await broadcastSettingsToTabs(makeSettings());
 
-      expect(browser.tabs.sendMessage).toHaveBeenCalledTimes(3);
-      for (const call of browser.tabs.sendMessage.mock.calls) {
+      // The tab with no URL is also asked for it (`tabPageUrl`); look at pushes.
+      const pushes = browser.tabs.sendMessage.mock.calls.filter(
+        (call) => (call[1] as { type: string }).type === "UPDATE_SETTINGS"
+      );
+      expect(pushes).toHaveLength(3);
+      for (const call of pushes) {
         const payload = (call[1] as { payload: { enabled: boolean } }).payload;
         expect(payload.enabled).toBe(false);
       }

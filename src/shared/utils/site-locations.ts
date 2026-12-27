@@ -36,6 +36,7 @@ import {
   decomposePattern,
   isValidIpv4,
   matchesPattern,
+  pageUrlForScope,
   parsePattern,
 } from "./scope";
 import { isValidIANATimezone } from "./type-guards";
@@ -300,7 +301,7 @@ export function resolveSiteSettings(
     settings.siteLocations,
     settings.proFeaturesBlocked
   );
-  const match = matchSiteLocation(topLevelUrl, entries, siteGroups);
+  const match = matchSiteLocation(pageUrlForScope(topLevelUrl), entries, siteGroups);
   if (match === null) {
     return { enabled, siteLocation: null, matchedPattern: null, settings };
   }

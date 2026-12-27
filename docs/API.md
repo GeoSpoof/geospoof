@@ -543,6 +543,10 @@ Anti-fingerprinting infrastructure. Key exports:
 - `stripConstruct(fn)` — Wrap in method shorthand to remove `[[Construct]]` and `prototype`
 - `installOverride(target, prop, overrideFn)` — Full install: register, disguise, define property. Auto-wraps function expressions via `stripConstruct`.
 
+### `blob:` pages
+
+A top-level `blob:` page made by an http(s) site runs with that site's origin, so it is judged as that site's root URL (`pageUrlForScope`) for protection, Filters and per-site locations. Path-scoped entries don't match it. A page can send itself to a `blob:` URL with no click, so treating these as restricted gave any page the real location and time zone. The tab's URL is hidden from the background there (`blob:` matches no host permission), so it asks the top frame's content script (`tabPageUrl`). `blob:` URLs from opaque or extension origins stay restricted.
+
 ### Windows the page opens
 
 `window.open()` and `document.open(url, name, features)` return a window before any content script of its own has run, on an `about:blank` document the opener can read. The injected script wraps both (`src/content/injected/window-open.ts`) and gives a window still on `about:blank` the same overrides a same-origin iframe gets, before the page gets it. As with an iframe, a same-origin page the window then loads keeps them underneath its own content script's. A window that has already moved on is left to its own content scripts, and a cross-origin window can't be read, so it isn't touched. `tests/e2e/window-open.spec.ts` covers it, including a sign-in style popup.

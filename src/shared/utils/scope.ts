@@ -554,6 +554,22 @@ function matchesFilterList(
 }
 
 /**
+ * The URL a page is judged by. A `blob:` page is one a site made, and runs with
+ * that site's origin, so it follows the site's settings. Without this a page
+ * could send itself to a `blob:` URL and read the real location. A `blob:` URL
+ * from an opaque or extension origin is left alone.
+ */
+export function pageUrlForScope(url: string): string {
+  if (!url.startsWith("blob:")) return url;
+  try {
+    const origin = new URL(url).origin;
+    return origin.startsWith("http:") || origin.startsWith("https:") ? `${origin}/` : url;
+  } catch {
+    return url;
+  }
+}
+
+/**
  * Effective_Enabled resolver (Req 6). The single source of truth for the
  * per-tab spoofing decision. Pure: it matches the tab's top-level URL against
  * the active list via `matchesFilterList` and combines the master switch, scope
@@ -589,7 +605,9 @@ export function computeEffectiveEnabled(args: {
    */
   siteGroups?: SiteGroupLookup;
 }): boolean {
-  const { masterEnabled, scopeMode, allowlist, denylist, topLevelUrl, isRestricted } = args;
+  const { masterEnabled, scopeMode, allowlist, denylist, isRestricted } = args;
+  const topLevelUrl =
+    args.topLevelUrl === undefined ? undefined : pageUrlForScope(args.topLevelUrl);
   const siteGroups = args.siteGroups ?? NO_SITE_GROUPS;
 
   // Req 6.2: master switch off ⇒ never spoof, regardless of mode or lists.

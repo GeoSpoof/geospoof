@@ -6,6 +6,8 @@
  * importers (and the `@/background` re-export) are unchanged.
  */
 
+import { pageUrlForScope } from "@/shared/utils/scope";
+
 /** URL prefixes of pages where extensions cannot run. */
 export const RESTRICTED_URL_PREFIXES = [
   "about:",
@@ -39,8 +41,9 @@ export const RESTRICTED_DOMAINS = [
 /**
  * Check if a URL is a restricted page where extensions cannot run.
  */
-export function isRestrictedUrl(url: string): boolean {
-  if (!url) return true;
+export function isRestrictedUrl(pageUrl: string): boolean {
+  if (!pageUrl) return true;
+  const url = pageUrlForScope(pageUrl);
 
   for (const prefix of RESTRICTED_URL_PREFIXES) {
     if (url.startsWith(prefix)) {

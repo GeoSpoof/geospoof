@@ -159,6 +159,8 @@ async function runBroadcast(
   const messagesByTab = new Map<number, Message<Settings>>();
   const callsByTab = new Map<number, number>();
   browser.tabs.sendMessage.mockImplementation((tabId: number, message: Message<Settings>) => {
+    // A tab with no URL is also asked for it (`tabPageUrl`); count the pushes.
+    if (message.type !== "UPDATE_SETTINGS") return Promise.resolve();
     messagesByTab.set(tabId, message);
     callsByTab.set(tabId, (callsByTab.get(tabId) ?? 0) + 1);
     return Promise.resolve();

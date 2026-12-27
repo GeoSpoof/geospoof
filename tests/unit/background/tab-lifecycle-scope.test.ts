@@ -272,6 +272,8 @@ describe("Tab-lifecycle per-tab scope resolution (task 5.3)", () => {
 
       onAlarm({ name: `injection-check:${tabId}:0`, scheduledTime: Date.now() });
       await flushMicrotasks();
+      // A tab with no URL is asked for it first (`tabPageUrl`).
+      await new Promise((r) => setTimeout(r, 0));
 
       const payload = byTab.get(tabId)!.payload as unknown as Record<string, unknown>;
       expect(payload.enabled).toBe(false);

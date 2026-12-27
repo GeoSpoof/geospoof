@@ -3,6 +3,7 @@
  * Broadcasting settings to tabs, content script injection, and URL checks.
  */
 
+import { tabPageUrl } from "./tab-page-url";
 import type { Settings } from "@/shared/types/settings";
 import type { InjectionStatus, UpdateSettingsMessage } from "@/shared/types/messages";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -52,13 +53,14 @@ export async function sendSettingsToTab(
     return false;
   }
 
+  const pageUrl = tab.url || (await tabPageUrl(tab));
   // Chromium Engine-level: from here an older settings sync can't change this
   // tab's engine zone under the page. Waits for its commands in flight; if one
   // can still land, no frame keeps native Date/Intl on this delivery.
   const engineTimezoneSettled =
-    !__CHROMIUM__ || (await beforePageDelivery(tab.id, settings, tab.url));
+    !__CHROMIUM__ || (await beforePageDelivery(tab.id, settings, pageUrl));
 
-  const payload = await buildPagePayload(settings, tab.url, { engineTimezoneSettled });
+  const payload = await buildPagePayload(settings, pageUrl, { engineTimezoneSettled });
   const message: UpdateSettingsMessage = {
     type: "UPDATE_SETTINGS",
     payload,
