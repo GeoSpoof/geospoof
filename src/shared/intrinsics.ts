@@ -260,6 +260,10 @@ export const weakMapGet = uncurry(WeakMap.prototype, "get") as unknown as <K ext
   self: WeakMap<K, V>,
   key: K
 ) => V | undefined;
+export const weakMapHas = uncurry(WeakMap.prototype, "has") as unknown as <K extends object>(
+  map: WeakMap<K, unknown>,
+  key: K
+) => boolean;
 export const weakMapSet = uncurry(WeakMap.prototype, "set") as unknown as <K extends object, V>(
   self: WeakMap<K, V>,
   key: K,
@@ -344,22 +348,23 @@ const SavedProxy = Proxy;
 const nativeThen = Promise.prototype.then;
 const nativeGetProto = Object.getPrototypeOf;
 
-interface RealmPromise {
-  proto: object;
-  species: object;
-}
-
-function realmPromise(ctor: PromiseConstructor): RealmPromise {
-  const species = nativeCreate(null) as Record<PropertyKey, unknown>;
-  species[Symbol.species] = ctor;
-  return { proto: ctor.prototype as object, species };
-}
-
-const realms: RealmPromise[] = [realmPromise(Promise)];
+/** Weak, so remembering a removed frame's `Promise` doesn't keep the frame. */
+const realms: Array<WeakRef<PromiseConstructor>> = [];
+const topPromise = Promise;
 
 /** Remember a same-origin frame's `Promise`, before the page can replace it. */
 export function rememberPromiseRealm(ctor: PromiseConstructor | undefined): void {
-  if (typeof ctor === "function") arrayPush(realms, realmPromise(ctor));
+  if (typeof ctor === "function" && NativeWeakRef) arrayPush(realms, new NativeWeakRef(ctor));
+}
+
+/** The saved `Promise` whose prototype `proto` is, if any. */
+function promiseRealmOf(proto: object | null): PromiseConstructor | undefined {
+  if (proto === topPromise.prototype) return topPromise;
+  for (let i = 0; i < realms.length; i++) {
+    const ctor = weakRefDeref(realms[i]);
+    if (ctor && ctor.prototype === proto) return ctor;
+  }
+  return undefined;
 }
 
 /**
@@ -368,11 +373,7 @@ export function rememberPromiseRealm(ctor: PromiseConstructor | undefined): void
  */
 export function isNativePromise(value: unknown): value is Promise<unknown> {
   if (typeof value !== "object" || value === null) return false;
-  const proto = nativeGetProto(value) as object | null;
-  for (let i = 0; i < realms.length; i++) {
-    if (realms[i].proto === proto) return true;
-  }
-  return false;
+  return promiseRealmOf(nativeGetProto(value) as object | null) !== undefined;
 }
 
 export function promiseThen<T, R = T>(
@@ -380,10 +381,11 @@ export function promiseThen<T, R = T>(
   onFulfilled?: ((value: T) => R | PromiseLike<R>) | null,
   onRejected?: ((reason: any) => R | PromiseLike<R>) | null
 ): Promise<R> {
-  const proto = nativeGetProto(promise) as object | null;
+  const ctor = promiseRealmOf(nativeGetProto(promise) as object | null);
   let species: object | undefined;
-  for (let i = 0; i < realms.length; i++) {
-    if (realms[i].proto === proto) species = realms[i].species;
+  if (ctor) {
+    species = nativeCreate(null) as Record<PropertyKey, unknown>;
+    (species as Record<PropertyKey, unknown>)[Symbol.species] = ctor;
   }
   const pin = nativeCreate(null) as PropertyDescriptor;
   pin.value = species;

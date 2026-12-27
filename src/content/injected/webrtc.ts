@@ -73,7 +73,7 @@ import {
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   arraySlice,
-  mapHas,
+  weakMapHas,
   nativeApply,
   nativeConstruct,
   promiseThen,
@@ -372,7 +372,10 @@ export function installWebRTCOverride(): void {
   // looking text. The wrapped class is already registered in
   // `buildRTCPeerConnectionWrapper`.
   if (
-    !mapHas(overrideRegistry, OriginalRTCPeerConnection as unknown as (...a: unknown[]) => unknown)
+    !weakMapHas(
+      overrideRegistry,
+      OriginalRTCPeerConnection as unknown as (...a: unknown[]) => unknown
+    )
   ) {
     registerOverride(
       OriginalRTCPeerConnection as unknown as (...args: unknown[]) => unknown,

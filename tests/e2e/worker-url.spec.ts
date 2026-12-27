@@ -92,3 +92,33 @@ test("a blob: URL made inside a worker starts a spoofed worker", async ({ contex
     module: SPOOF.timezone.identifier,
   });
 });
+
+test("terminating an inline worker releases the URL composed for it", async ({
+  context,
+  server,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const readable = await page.evaluate(async () => {
+    const source = `postMessage(self.location.href)`;
+    const results: Record<string, boolean> = {};
+    for (const type of ["classic", "module"] as const) {
+      const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+      const worker = new Worker(url, { type });
+      const href = await new Promise<string>(
+        (r) => (worker.onmessage = (e) => r(e.data as string))
+      );
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      results[type] = await fetch(href).then(
+        () => true,
+        () => false
+      );
+    }
+    return results;
+  });
+  expect(readable).toEqual({ classic: false, module: false });
+});

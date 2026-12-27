@@ -21,8 +21,6 @@ import {
   arrayPush,
   arraySlice,
   createProxy,
-  mapGet,
-  mapSet,
   nativeApply,
   nativeCall,
   nativeConstruct,
@@ -31,6 +29,8 @@ import {
   stringIncludes,
   stringMatch,
   stringSplit,
+  weakMapGet,
+  weakMapSet,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, originalFunctionToString } from "./state";
@@ -106,7 +106,7 @@ let overrideCollector: AnyFunction[] | null = null;
 
 /** Register a function in the override registry for toString masking. */
 export function registerOverride(fn: AnyFunction, nativeName: string): void {
-  mapSet(overrideRegistry, fn, nativeName);
+  weakMapSet(overrideRegistry, fn, nativeName);
   if (overrideCollector) arrayPush(overrideCollector, fn);
 }
 
@@ -645,7 +645,7 @@ export function initFunctionMasking(): void {
   const toStringMethod = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     toString(this: any): string {
-      const nativeName = mapGet(overrideRegistry, this);
+      const nativeName = weakMapGet(overrideRegistry, this);
       if (nativeName !== undefined) {
         return nativeP1 + nativeName + nativeP2;
       }

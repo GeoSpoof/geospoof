@@ -51,7 +51,6 @@ import {
   contentWindowOf,
   eventTargetAddEventListener,
   eventTargetOf,
-  mapGet,
   mutationObserverObserve,
   nativeBind,
   nativeCall,
@@ -62,6 +61,7 @@ import {
   tagNameOf,
   weakSetAdd,
   weakSetHas,
+  weakMapGet,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
@@ -207,7 +207,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     const iframeToString = {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       toString(this: any): string {
-        const nativeName = mapGet(overrideRegistry, this as AnyFunction);
+        const nativeName = weakMapGet(overrideRegistry, this as AnyFunction);
         if (nativeName !== undefined) {
           return iframeNativeP1 + nativeName + iframeNativeP2;
         }
