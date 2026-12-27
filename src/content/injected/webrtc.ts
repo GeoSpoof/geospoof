@@ -114,10 +114,22 @@ const logger = createLogger("INJ");
 function buildBlockingConfig(original: unknown): RTCConfiguration {
   const prototype: object | null =
     original === undefined || original === null ? null : (NativeObject(original) as object);
-  return ObjectCreate(prototype, {
-    iceServers: { value: undefined, writable: true, enumerable: true, configurable: true },
-    iceTransportPolicy: { value: "relay", writable: true, enumerable: true, configurable: true },
-  }) as RTCConfiguration;
+  const blocked = ObjectCreate(prototype) as RTCConfiguration;
+  // The captured ObjectDefineProperty reads only the descriptor's own fields,
+  // so a `get` or `set` the page puts on Object.prototype isn't part of it.
+  ObjectDefineProperty(blocked, "iceServers", {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  ObjectDefineProperty(blocked, "iceTransportPolicy", {
+    value: "relay",
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  return blocked;
 }
 
 /**

@@ -110,6 +110,22 @@ test("protection holds for every form of configuration dictionary", async ({ con
           delete objectProto.iceServers;
         }
       }
+      // A `get` on Object.prototype changes no dictionary natively.
+      Object.defineProperty(Object.prototype, "get", {
+        configurable: true,
+        value: () => "all",
+      });
+      try {
+        pc = new realm.RTCPeerConnection({});
+        out[`${name} construct with Object.prototype.get`] = read(pc);
+        pc.setConfiguration({});
+        out[`${name} set with Object.prototype.get`] = read(pc);
+        pc.close();
+      } catch (e) {
+        out[`${name} construct with Object.prototype.get`] = String(e);
+      } finally {
+        delete (Object.prototype as Record<string, unknown>).get;
+      }
       // Other members still reach the browser.
       pc = new realm.RTCPeerConnection(
         Object.create({ bundlePolicy: "max-bundle" }) as RTCConfiguration
@@ -130,6 +146,8 @@ test("protection holds for every form of configuration dictionary", async ({ con
       "construct planted empty",
       "set planted",
       "set planted no argument",
+      "construct with Object.prototype.get",
+      "set with Object.prototype.get",
     ]) {
       expected[`${name} ${key}`] = "relay 0";
     }
