@@ -8,14 +8,14 @@
  * read) used to see the real zone. The background registers content scripts
  * (`scripting.registerContentScripts`) whose files carry one value each: a
  * time zone, a Reported Language tag, or WebRTC Protection. They run in the
- * content script's isolated world, synchronously at document_start after the
- * manifest's `content.js` and `injected.js`, without a network request, so
- * page CSP, Permissions-Policy and resource timing never see them. Each file
- * dispatches one event on `window`, named by the document's private seed name,
- * which the content script keeps on its isolated-world global (`event.ts`);
- * the injected script applies it synchronously and nothing stays behind on the
- * page (`content/injected/seed.ts`). Where the content script kept no name
- * (Safari, a frame GeoSpoof leaves alone), a file does nothing.
+ * content script's isolated world, synchronously at document_start, without a
+ * network request, so page CSP, Permissions-Policy and resource timing never
+ * see them. Each file hands one message to the injected script on `window`,
+ * through the document's private seed name, which the content script keeps on
+ * its isolated-world global (`event.ts`); the injected script applies it
+ * synchronously and nothing stays behind on the page
+ * (`content/injected/seed.ts`). In a frame GeoSpoof leaves alone, a file does
+ * nothing a page can see.
  *
  * Files are static, one per value, because registered content scripts can only
  * name files (Firefox's inline `code` is limited to `userScripts`, an optional
@@ -32,7 +32,7 @@
  * to write the files.
  */
 import { SEED_LOCALES, SEED_ZONES } from "./catalog-data";
-import { SEED_NAME_KEY } from "./event";
+import { SEED_NAME_KEY, SEED_QUEUE_KEY } from "./event";
 
 /**
  * Where a registration's seeds may apply, always the first file it names:
@@ -96,14 +96,17 @@ export const seedMessage = {
 };
 
 /**
- * A file's source, run in the content script's isolated world: dispatch
- * `message` on `window` on the seed name the content script kept there
- * (`event.ts`). Nothing of it is in the page's world.
+ * A file's source, run in the content script's isolated world: keep `message`
+ * on the isolated global, and dispatch it on `window` on the seed name if the
+ * content script has kept one there (`event.ts`). Nothing of it is in the
+ * page's world.
  */
 export function seedFileSource(message: string): string {
   return (
-    `try{const s=globalThis[${JSON.stringify(SEED_NAME_KEY)}];` +
-    `if(typeof s==="string"&&s)window.dispatchEvent(new CustomEvent(s,{detail:${JSON.stringify(message)}}))}catch(e){}\n`
+    `try{const g=globalThis,m=${JSON.stringify(message)};` +
+    `(g[${JSON.stringify(SEED_QUEUE_KEY)}]||(g[${JSON.stringify(SEED_QUEUE_KEY)}]=[])).push(m);` +
+    `const s=g[${JSON.stringify(SEED_NAME_KEY)}];` +
+    `if(typeof s==="string"&&s)window.dispatchEvent(new CustomEvent(s,{detail:m}))}catch(e){}\n`
   );
 }
 

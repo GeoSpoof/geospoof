@@ -264,6 +264,12 @@ if (active) installWebRTCOverride();
 import { installXsltOverrides } from "./xslt-overrides";
 if (active) installXsltOverrides();
 
+// 19. Early seeds that ran before the listener was installed, as on WebKit
+//     (`shared/seed/event.ts`). After every override, so they apply as the
+//     ones that arrive later do.
+import { requestQueuedSeeds } from "./channel";
+if (active) requestQueuedSeeds();
+
 import { createLogger } from "@/shared/utils/debug-logger";
 import { installActivationResponder } from "@/content/activation-responder";
 import { settingsReceived, spoofedLocation, spoofingEnabled } from "./state";

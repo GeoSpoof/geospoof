@@ -1,10 +1,9 @@
 /**
- * Static early seeds, page side (Firefox, Chromium; issue #295).
+ * Static early seeds, page side (issue #295).
  *
  * The background registers content scripts, in the content script's isolated
- * world, that run at document_start right after this script, before any page
- * script. Each names static files that dispatch one message on the document's
- * private seed event (`shared/seed/catalog.ts`, `shared/seed/event.ts`): first the scope, then the
+ * world, that run at document_start, before any page script. Each names static
+ * files that dispatch one message on the document's private seed event (`shared/seed/catalog.ts`, `shared/seed/event.ts`): first the scope, then the
  * time zone, then the Reported Language and WebRTC Protection when they apply.
  * This listener applies them synchronously, so a frame's first script already
  * sees the spoofed zone, including in `data:` and sandboxed frames.
