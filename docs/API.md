@@ -549,7 +549,7 @@ Anti-fingerprinting infrastructure. Key exports:
 
 ### `blob:` pages
 
-A top-level `blob:` page made by an http(s) site runs with that site's origin, so it is judged as that site's root URL (`pageUrlForScope`) for protection, Filters and per-site locations. Path-scoped entries don't match it. A page can send itself to a `blob:` URL with no click, so treating these as restricted gave any page the real location and time zone. The tab's URL is hidden from the background there (`blob:` matches no host permission), so it asks the top frame's content script (`tabPageUrl`). `blob:` URLs from opaque or extension origins stay restricted.
+A top-level `blob:` page made by an http(s) site runs with that site's origin, so it is judged as that site's root URL (`pageUrlForScope`) for protection, Filters and per-site locations. Path-scoped entries don't match it. A page can send itself to a `blob:` URL with no click, so treating these as restricted gave any page the real location and time zone. The tab's URL is hidden from the background there (`blob:` matches no host permission), so it asks the top frame's content script (`tabPageUrl`). A `blob:null/` page (one with an opaque origin, such as a sandboxed frame's pop-up) names no site, so it's protected with the main location unless Filters is in Allowlist mode. `blob:` URLs from extension origins stay restricted.
 
 ### Windows the page opens
 

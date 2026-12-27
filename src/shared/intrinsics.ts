@@ -95,6 +95,35 @@ export const NativeSet = (typeof Set === "undefined" ? undefined : Set) as typeo
 export const NativeSetTimeout = setTimeout;
 export const NativeString = (typeof String === "undefined" ? undefined : String) as typeof String;
 export const NativeURL = (typeof URL === "undefined" ? undefined : URL) as typeof URL;
+const NativeXHR = typeof XMLHttpRequest === "undefined" ? undefined : XMLHttpRequest;
+const xhrOpen = uncurry(NativeXHR?.prototype, "open");
+const xhrSend = uncurry(NativeXHR?.prototype, "send");
+const xhrOverrideMimeType = uncurry(NativeXHR?.prototype, "overrideMimeType");
+const xhrGetResponseHeader = uncurry(NativeXHR?.prototype, "getResponseHeader");
+const xhrResponseText =
+  NativeXHR &&
+  (Object.getOwnPropertyDescriptor(NativeXHR.prototype, "responseText")?.get as
+    ((this: XMLHttpRequest) => string) | undefined);
+/**
+ * The text and type behind a `blob:` URL, read synchronously, or null when it
+ * can't be read (revoked, another origin, or refused by `connect-src`).
+ */
+export function readBlobUrl(url: string): { text: string; type: string } | null {
+  if (!NativeXHR || !xhrResponseText) return null;
+  try {
+    const request = new NativeXHR();
+    xhrOpen(request, "GET", url, false);
+    // Scripts are decoded as UTF-8 whatever the blob's type says.
+    xhrOverrideMimeType(request, "text/plain;charset=utf-8");
+    xhrSend(request);
+    return {
+      text: reflectApply(xhrResponseText as AnyFn, request, []) as string,
+      type: xhrGetResponseHeader(request, "content-type") ?? "",
+    };
+  } catch {
+    return null;
+  }
+}
 export const NativeUint32Array = (
   typeof Uint32Array === "undefined" ? undefined : Uint32Array
 ) as typeof Uint32Array;
@@ -419,6 +448,10 @@ export const childNodesOf = getter<NodeList>(
 export const tagNameOf = getter<string>(
   typeof Element === "function" ? Element.prototype : undefined,
   "tagName"
+);
+export const eventTargetOf = getter<EventTarget | null>(
+  typeof Event === "function" ? Event.prototype : undefined,
+  "target"
 );
 export const addedNodesOf = getter<NodeList>(
   typeof MutationRecord === "function" ? MutationRecord.prototype : undefined,

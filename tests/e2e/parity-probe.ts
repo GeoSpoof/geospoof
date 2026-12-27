@@ -85,6 +85,22 @@ export const ODD_CALLS = `async () => {
   add("insertAdjacentHTML()", () => el().insertAdjacentHTML());
   add("insertAdjacentHTML('beforeend')", () => el().insertAdjacentHTML("beforeend"));
   add("appendChild wrong this", () => Node.prototype.appendChild.call({}, el()));
+  for (const [proto, m] of [[Element.prototype, "after"], [Element.prototype, "before"],
+    [Element.prototype, "replaceChildren"], [Element.prototype, "moveBefore"], [CharacterData.prototype, "after"],
+    [Document.prototype, "append"], [DocumentFragment.prototype, "replaceChildren"], [Range.prototype, "insertNode"],
+    [Range.prototype, "surroundContents"], [Element.prototype, "setHTMLUnsafe"], [ShadowRoot.prototype, "setHTMLUnsafe"],
+    [Document.prototype, "write"], [Document.prototype, "execCommand"]]) {
+    const fn = proto[m];
+    if (!fn) continue;
+    const key = proto[Symbol.toStringTag] + "." + m;
+    add(key + " shape", () => [fn.name, fn.length, "prototype" in fn, String(fn)].join());
+    add(key + " wrong this", () => fn.call({}, el()));
+    add(key + " symbol", () => fn.call(proto === Range.prototype ? document.createRange() : el(), Symbol()));
+  }
+  add("append(fragment)", () => { const f = new DocumentFragment(); f.append(el()); el().append(f); return f.childNodes.length; });
+  add("outerHTML without parent", () => { el().outerHTML = "<i></i>"; });
+  add("outerHTML wrong this", () => Object.getOwnPropertyDescriptor(Element.prototype, "outerHTML").set.call({}, ""));
+  add("shadow innerHTML wrong this", () => Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "innerHTML").set.call({}, ""));
   add("innerHTML wrong this", () => Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML").set.call({}, ""));
   add("contentWindow wrong this", () => Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow").get.call({}));
   add("terminate shape", () => [Worker.prototype.terminate.name, Worker.prototype.terminate.length, String(Worker.prototype.terminate)].join());
@@ -111,6 +127,15 @@ export const ODD_CALLS = `async () => {
   add("number.toLocaleString wrong this", () => Number.prototype.toLocaleString.call("x"));
   add("localeCompare()", () => "a".localeCompare());
   add("language wrong this", () => Object.getOwnPropertyDescriptor(Navigator.prototype, "language").get.call({}));
+  if (globalThis.Temporal) for (const T of ["Instant", "ZonedDateTime", "PlainDate", "Duration"]) {
+    const fn = Temporal[T].prototype.toLocaleString;
+    add(T + ".toLocaleString shape", () => [fn.name, fn.length, "prototype" in fn, String(fn)].join());
+    add(T + ".toLocaleString wrong this", () => fn.call({}));
+    add(T + ".toLocaleString(,null)", () => fn.call(T === "Duration" ? Temporal.Duration.from({ hours: 1 })
+      : T === "Instant" ? Temporal.Instant.fromEpochMilliseconds(0)
+      : T === "PlainDate" ? Temporal.PlainDate.from("2024-01-15")
+      : Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO("UTC"), "en", null));
+  }
   if (globalThis.Temporal) for (const m of ["timeZoneId","zonedDateTimeISO","plainDateTimeISO","plainDateISO","plainTimeISO"]) {
     add("Temporal." + m + "(bad)", () => Temporal.Now[m]("No/Where"));
     add("Temporal." + m + "(1)", () => Temporal.Now[m](1));
