@@ -196,6 +196,47 @@ test.describe("default settings", () => {
   });
 });
 
+test.describe("a page that enforces Trusted Types", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof();
+  });
+
+  // Its own TrustedScriptURL must still start the worker when our rewrite of it
+  // is refused. The zone there stays the real one (docs/API.md, Known Limitations).
+  for (const scheme of ["blob", "data"] as const) {
+    test(`still starts its ${scheme}: module workers`, async ({ context, server }) => {
+      const page = await context.newPage();
+      await page.goto(`${server.origin}/trusted-types`);
+      await expect
+        .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+        .toBe(TOKYO);
+      const started = await page.evaluate(async (scheme) => {
+        const policy = (
+          window as unknown as {
+            trustedTypes: {
+              createPolicy: (
+                name: string,
+                rules: { createScriptURL: (u: string) => string }
+              ) => { createScriptURL: (u: string) => string };
+            };
+          }
+        ).trustedTypes.createPolicy("page", { createScriptURL: (u) => u });
+        const source = `postMessage("started")`;
+        const url =
+          scheme === "blob"
+            ? URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
+            : "data:text/javascript," + encodeURIComponent(source);
+        const w = new Worker(policy.createScriptURL(url), { type: "module" });
+        return new Promise<string>((resolve) => {
+          w.onmessage = (e) => resolve(e.data as string);
+          w.onerror = () => resolve("error");
+        });
+      }, scheme);
+      expect(started).toBe("started");
+    });
+  }
+});
+
 test.describe("an AudioWorklet URL passed as an object", () => {
   test.beforeEach(async ({ extension }) => {
     await extension.setUpSpoof();

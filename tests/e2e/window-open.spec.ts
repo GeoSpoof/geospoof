@@ -38,6 +38,13 @@ test("every way of opening a window returns a spoofed one", async ({ context, se
     out.savedConstructor = new Saved(2024, 0, 15, 12).getTime() - ${TOKYO_NOON};
     w.close();
     w = document.open("/blank", "by-document", ""); out.documentOpen = read(w); w.close();
+    // about:blank with a fragment or query is the same empty document.
+    w = window.open("about:blank#x"); out.fragment = read(w);
+    await wait(1000);
+    out.fragmentLater = read(w); w.close();
+    w = window.open("about:blank?x"); out.query = read(w);
+    await wait(1000);
+    out.queryLater = read(w); w.close();
     w = window.open(); const inner = w.open(); out.fromOpenedWindow = read(inner); inner.close(); w.close();
     const frame = document.createElement("iframe"); document.body.appendChild(frame);
     w = frame.contentWindow.open(); out.fromFrame = read(w); w.close();
@@ -53,6 +60,10 @@ test("every way of opening a window returns a spoofed one", async ({ context, se
     urlLoaded: SPOOFED,
     savedConstructor: 0,
     documentOpen: SPOOFED,
+    fragment: SPOOFED,
+    fragmentLater: SPOOFED,
+    query: SPOOFED,
+    queryLater: SPOOFED,
     fromOpenedWindow: SPOOFED,
     fromFrame: SPOOFED,
     detached: SPOOFED,

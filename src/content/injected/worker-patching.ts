@@ -96,6 +96,7 @@ import {
   stringReplace,
   stringStartsWith,
   stringSubstring,
+  nativeCall,
   urlHref,
   weakRefDeref,
 } from "@/shared/intrinsics";
@@ -524,6 +525,8 @@ function lookupNestedBlob(url) {
   var OrigW = self.Worker;
   var reflectConstruct = Reflect.construct;
   var reflectApply = Reflect.apply;
+  var trustedTypesFactory = self.trustedTypes;
+  var isScriptURL = trustedTypesFactory && trustedTypesFactory.isScriptURL;
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
 
@@ -543,12 +546,17 @@ function lookupNestedBlob(url) {
     var newTarget = new.target;
     if (newTarget === undefined) return reflectApply(OrigW, this, []);
     if (arguments.length === 0) return reflectConstruct(OrigW, [], newTarget);
+    // Converted once, or an object whose toString changes could show us one URL
+    // and load another. A TrustedScriptURL is kept.
+    if (url !== null && (typeof url === "object" || typeof url === "function") && !(isScriptURL && reflectApply(isScriptURL, trustedTypesFactory, [url]))) {
+      url = __i_globalString(url);
+    }
     function construct(u) { return reflectConstruct(OrigW, [u, opts], newTarget); }
     if (opts && opts.type === "module") {
       return construct(url);
     }
     try {
-      var urlStr = url instanceof URL ? url.href : __i_globalString(url);
+      var urlStr = __i_globalString(url);
       if (__i_stringIndexOf(urlStr, "blob:") === 0) {
         // Compose a new Blob from [payload, originalBlob] using the
         // worker-realm URL.createObjectURL tracker installed above.
@@ -854,6 +862,40 @@ function installWorkerConstructor(
   });
 }
 
+// The page's Trusted Types factory and the native TrustedScriptURL conversion,
+// taken before any page script can replace them.
+const trustedTypesFactory = (globalThis as { trustedTypes?: { isScriptURL?: unknown } })
+  .trustedTypes;
+const isScriptURL = trustedTypesFactory?.isScriptURL as ((value: unknown) => boolean) | undefined;
+const scriptUrlToString = (
+  globalThis as { TrustedScriptURL?: { prototype: { toString: () => string } } }
+).TrustedScriptURL?.prototype.toString;
+
+function isTrustedScriptURL(value: unknown): boolean {
+  return (
+    isScriptURL !== undefined &&
+    nativeCall(isScriptURL, trustedTypesFactory, value as never) === true
+  );
+}
+
+/**
+ * The worker URL argument, converted once. The native constructor converts an
+ * object itself, so one whose `toString` changes could show us one URL and load
+ * another. A primitive is left to the native (a symbol must still throw), and
+ * so is a TrustedScriptURL, which a string can't replace.
+ */
+function convertOnce<T>(url: T): T | string {
+  const isObject = (typeof url === "object" && url !== null) || typeof url === "function";
+  return isObject && !isTrustedScriptURL(url) ? NativeString(url) : url;
+}
+
+/** The URL a converted argument names. */
+function scriptUrlString(url: unknown): string {
+  return scriptUrlToString !== undefined && isTrustedScriptURL(url)
+    ? nativeCall(scriptUrlToString, url as never)
+    : NativeString(url);
+}
+
 function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   const RealWorker = realm.Worker;
   if (!RealWorker) return;
@@ -871,6 +913,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       if (!newTarget || arguments.length === 0) {
         return rejectLikeNative(RealWorker, this, newTarget) as Worker;
       }
+      scriptURL = convertOnce(scriptURL);
       // Construct through `new.target`, or `class X extends Worker` gets a plain
       // Worker back, without X's methods (#311).
       const construct = (url: string | URL): Worker =>
@@ -879,7 +922,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
           [url, options],
           newTarget
         );
-      const urlStr = scriptURL instanceof NativeURL ? urlHref(scriptURL) : NativeString(scriptURL);
+      const urlStr = scriptUrlString(scriptURL);
       const isInline = stringStartsWith(urlStr, "blob:") || stringStartsWith(urlStr, "data:");
 
       // URL-based workers (http/https/relative): announce so Firefox's
@@ -902,7 +945,15 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         const patched = __SAFARI__
           ? null
           : patchedModuleWorkerUrl(urlStr, lookupTrackedBlob, decodeDataUrl);
-        return construct(patched ?? scriptURL);
+        if (patched === null) return construct(scriptURL);
+        try {
+          return construct(patched);
+        } catch (err) {
+          // A page that enforces Trusted Types refuses our string; its own
+          // TrustedScriptURL must still work.
+          logger.debug("[worker-patching] module worker compose refused, falling back:", err);
+          return construct(scriptURL);
+        }
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -979,6 +1030,7 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
       if (!newTarget || arguments.length === 0) {
         return rejectLikeNative(RealSharedWorker, this, newTarget) as SharedWorker;
       }
+      scriptURL = convertOnce(scriptURL);
       // Construct through `new.target`, or `class X extends SharedWorker` gets a plain
       // SharedWorker back, without X's methods (#311).
       const construct = (url: string | URL): SharedWorker =>
@@ -989,7 +1041,7 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         );
       const opts: WorkerOptions | undefined =
         typeof options === "string" ? { name: options } : options;
-      const urlStr = scriptURL instanceof NativeURL ? urlHref(scriptURL) : NativeString(scriptURL);
+      const urlStr = scriptUrlString(scriptURL);
       const isInline = stringStartsWith(urlStr, "blob:") || stringStartsWith(urlStr, "data:");
 
       // URL-based: announce + pass through. Same rationale as Worker.
