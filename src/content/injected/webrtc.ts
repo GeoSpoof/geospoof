@@ -19,7 +19,7 @@
  *
  *   - The constructor builds a connection that can never gather
  *     any candidates. We do this by forcing `iceTransportPolicy:
- *     "relay"` AND stripping the `iceServers` list so there's no
+ *     "relay"` AND dropping the `iceServers` list so there's no
  *     TURN server — the browser's ICE agent has no way to produce
  *     any candidate type (host, srflx, or relay) and gathering
  *     settles immediately with an empty candidate set.
@@ -70,6 +70,8 @@
  */
 
 import {
+  NativeObject,
+  ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   arraySlice,
@@ -95,21 +97,57 @@ const logger = createLogger("INJ");
  * Sanitize an `RTCConfiguration` so the resulting connection cannot
  * gather any candidate type.
  *
- * - `iceServers: []` — no STUN means no srflx, no TURN means no
- *   relay.
+ * - `iceServers` absent (its default is an empty list) — no STUN means
+ *   no srflx, no TURN means no relay.
  * - `iceTransportPolicy: "relay"` — forces the browser to only
  *   consider relay candidates; combined with no TURN server, nothing
  *   to relay through → zero candidates emitted.
  *
- * We preserve every other field (bundlePolicy, rtcpMuxPolicy,
- * certificates, etc.) so the pc object still behaves like a normal
- * RTCPeerConnection for anything that doesn't involve the wire.
+ * Both are own data properties of a fresh object whose prototype is the
+ * page's dictionary (or null when there is none), so the browser reads
+ * every other member (bundlePolicy, rtcpMuxPolicy, certificates, …) from
+ * the page's object as it would natively, inherited members included,
+ * while the two protection members never reach the page's object or any
+ * prototype it can change. `iceServers: undefined` is an absent member,
+ * so no page iterator runs for it either.
+ *
+ * The browser reads the inherited members with the copy as `this`, so a
+ * page getter receives the copy. The two protection members are therefore
+ * non-writable and non-configurable: nothing the page runs during the
+ * conversion can assign or redefine them.
  */
-function buildBlockingConfig(original: RTCConfiguration | undefined): RTCConfiguration {
-  const cleaned: RTCConfiguration = { ...(original ?? {}) };
-  cleaned.iceServers = [];
-  cleaned.iceTransportPolicy = "relay";
-  return cleaned;
+function buildBlockingConfig(original: unknown): RTCConfiguration {
+  // `== null` on purpose: it also matches `document.all`, whose typeof is
+  // "undefined" but which isn't `=== undefined`. Treated as absent, it adds
+  // no page object to the copy's prototype chain.
+  const prototype: object | null = original == null ? null : (NativeObject(original) as object);
+  const blocked = ObjectCreate(prototype) as RTCConfiguration;
+  // The captured ObjectDefineProperty reads only the descriptor's own fields,
+  // so a `get` or `set` the page puts on Object.prototype isn't part of it.
+  ObjectDefineProperty(blocked, "iceServers", {
+    value: undefined,
+    writable: false,
+    enumerable: true,
+    configurable: false,
+  });
+  ObjectDefineProperty(blocked, "iceTransportPolicy", {
+    value: "relay",
+    writable: false,
+    enumerable: true,
+    configurable: false,
+  });
+  return blocked;
+}
+
+/**
+ * Whether WebIDL converts `value` to a dictionary: `undefined`, `null`,
+ * an object or a function. Anything else goes to the native unchanged,
+ * which throws its own TypeError for it.
+ */
+function isDictionary(value: unknown): boolean {
+  // `== null` covers `document.all` too (see buildBlockingConfig), so it is
+  // protected whatever minifies this file.
+  return value == null || typeof value === "object" || typeof value === "function";
 }
 
 /**
@@ -199,8 +237,8 @@ export function buildRTCPeerConnectionWrapper(
         );
       }
       let ctorArgs = args;
-      if (webrtcProtectionEnabled) {
-        const configuration = args[0] as RTCConfiguration | undefined;
+      if (webrtcProtectionEnabled && isDictionary(args[0])) {
+        const configuration = args[0];
         const blocked = buildBlockingConfig(configuration);
         logger.debug(
           "[webrtc] RTCPeerConnection constructed with protection active — ICE gathering will produce zero candidates",
@@ -255,13 +293,11 @@ function installRTCSetConfigurationOverride(proto: RTCPeerConnection): void {
       const configuration = args[0];
       // With no argument too: the default policy is "all". Anything else that
       // isn't a dictionary goes to the native, which throws for it.
-      const isDictionary =
-        configuration === undefined || configuration === null || typeof configuration === "object";
       return nativeApply(
         originalSetConfiguration,
         this,
-        webrtcProtectionEnabled && isDictionary
-          ? [buildBlockingConfig(configuration as RTCConfiguration | undefined)]
+        webrtcProtectionEnabled && isDictionary(configuration)
+          ? [buildBlockingConfig(configuration)]
           : (args as [])
       ) as unknown;
     }
