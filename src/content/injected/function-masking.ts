@@ -390,7 +390,13 @@ export function installOverride(
   // use `installConstructorOverride` so the call site reads clearly; this check is
   // what makes forgetting to non-fatal.
   let finalFn = overrideFn;
-  if ("prototype" in overrideFn && !isConstructible(originalDescriptor?.value)) {
+  // A built-in constructor has a `prototype`, a built-in method none. Asking
+  // that first spares `isConstructible`'s thrown error for every method, which
+  // was most of the cost of setting up a frame.
+  const original = originalDescriptor?.value as unknown;
+  const replacesConstructor =
+    typeof original === "function" && "prototype" in original && isConstructible(original);
+  if ("prototype" in overrideFn && !replacesConstructor) {
     const protoDesc = ObjectGetOwnPropertyDescriptor(overrideFn, "prototype");
     if (protoDesc && !protoDesc.configurable) {
       finalFn = stripConstruct(overrideFn);
