@@ -405,7 +405,7 @@ void installWorkerRequestFilter();
 // Accept-Language listener at top level so it survives an idle respawn of the
 // background script. Idempotent, and a no-op on non-Firefox engines (which use
 // the declarativeNetRequest path instead).
-installAcceptLanguageRewriter();
+installAcceptLanguageRewriter(loadSettings);
 
 // Safari 18+ injects the page engine only through the static manifest. Remove
 // the persisted dynamic registration left by the previous compatibility path
