@@ -38,7 +38,6 @@ import {
   DateUTC,
   MathTrunc,
   NativeIsNaN,
-  NativeNumber,
   NumberIsFinite,
   dateGetTime,
   dateSetUTCFullYear,
@@ -183,7 +182,8 @@ function composeUtcFromSpoofedLocal(
 
 /** Convert an argument to a number the same way the spec's ToNumber step does. */
 function toSetterNumber(value: unknown): number {
-  return NativeNumber(value);
+  // Unary plus, not `Number()`: the native setters throw for a BigInt.
+  return +(value as number);
 }
 
 /**

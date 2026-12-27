@@ -224,6 +224,15 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
             newTarget
           ) as Intl.DateTimeFormat;
 
+        // The native throws for null options; merging them would hide that.
+        if (options === null) {
+          try {
+            return buildUnspoofed(options);
+          } catch (err) {
+            stripExtensionFramesFromStack(err);
+            throw err;
+          }
+        }
         try {
           const hasExplicitTimezone = options?.timeZone != null;
           // Treat explicit timezone matching the spoofed timezone as non-explicit

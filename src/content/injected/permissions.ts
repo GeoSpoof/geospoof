@@ -142,7 +142,11 @@ export function buildPermissionsQueryOverride(
     // REJECTS (not throws). Delegate to the realm's unbound native query for a
     // genuine rejection, then scrub our injected frames from its stack (the
     // rejection may be a cross-realm Error, so the scrub is duck-typed).
-    if (realm.nativeQueryUnbound && realm.Permissions && !(this instanceof realm.Permissions)) {
+    if (
+      realm.nativeQueryUnbound &&
+      realm.Permissions &&
+      (arguments.length === 0 || !(this instanceof realm.Permissions))
+    ) {
       let result: Promise<PermissionStatus>;
       try {
         result = callNative<Promise<PermissionStatus>>(realm.nativeQueryUnbound, this, arguments);

@@ -412,6 +412,40 @@ export function reproduceNativeGeoError(
   }
 }
 
+/** ToNumber, which unlike `Number()` throws for a BigInt, as WebIDL does. */
+function toNumber(value: unknown): number {
+  return +(value as number);
+}
+
+/**
+ * The native methods convert `maximumAge` and `timeout` to numbers before doing
+ * anything, and throw when one can't be. Do the same. A Symbol or BigInt can
+ * never convert, so the native can be given it to throw its own message without
+ * starting a real request.
+ */
+function throwForBadOptions(
+  self: unknown,
+  nativeMethod: NativeGeoMethod,
+  options: PositionOptions | null | undefined
+): void {
+  if (options === null || options === undefined) return;
+  const members = options as Record<string, unknown>;
+  for (let i = 0; i < 2; i++) {
+    const name = i === 0 ? "maximumAge" : "timeout";
+    const value = members[name];
+    if (value === undefined) continue;
+    if (typeof value === "symbol" || typeof value === "bigint") {
+      try {
+        nativeApply(nativeMethod, self, [GEO_NOOP, GEO_NOOP, { [name]: value }]);
+      } catch (err) {
+        stripExtensionFramesFromStack(err);
+        throw err;
+      }
+    }
+    toNumber(value);
+  }
+}
+
 /**
  * The realm-specific dependencies a set of geolocation overrides needs. The
  * top-level realm and each same-origin iframe realm supply their own, so the
@@ -583,6 +617,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       reproduceNativeGeoError(this, realm.nativeGetCurrentPosition, arguments);
       return;
     }
+    throwForBadOptions(this, realm.nativeGetCurrentPosition, options);
     if (realm.policyDenies === true) {
       realm.origGetCurrentPosition(successCallback, errorCallback, options);
       return;
@@ -690,6 +725,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       // invalid input); this return only satisfies the number return type.
       return 0;
     }
+    throwForBadOptions(this, realm.nativeWatchPosition, options);
     if (realm.policyDenies === true) {
       return realm.origWatchPosition(successCallback, errorCallback, options);
     }
@@ -811,10 +847,9 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
 
   /** Override for `navigator.geolocation.clearWatch`. */
   function clearWatch(this: unknown, watchId: number): void {
-    // clearWatch takes only a `this` brand check natively (the numeric watchId
-    // coerces without throwing), so validate the receiver and delegate a foreign
-    // `this` to the native method for a faithful, non-leaking TypeError.
-    if (!(this instanceof realm.Geolocation)) {
+    // Natively clearWatch throws for a foreign `this` or no argument (any watchId
+    // coerces), so delegate those to the native for its own TypeError.
+    if (arguments.length === 0 || !(this instanceof realm.Geolocation)) {
       // eslint-disable-next-line prefer-rest-params
       reproduceNativeGeoError(this, realm.nativeClearWatch, arguments);
       return;

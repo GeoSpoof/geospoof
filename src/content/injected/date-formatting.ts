@@ -270,6 +270,9 @@ export function installDateFormattingOverridesOn(
         locales?: string | string[],
         options?: Intl.DateTimeFormatOptions
       ): string {
+        // The native throws for null options; merging them would hide that.
+        if (options === null)
+          return nativeCall(originals.toLocaleString, this, locales as string, options);
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
         // together and cannot disagree. Note this must apply on the
@@ -311,6 +314,9 @@ export function installDateFormattingOverridesOn(
         locales?: string | string[],
         options?: Intl.DateTimeFormatOptions
       ): string {
+        // The native throws for null options; merging them would hide that.
+        if (options === null)
+          return nativeCall(originals.toLocaleDateString, this, locales as string, options);
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
         // together and cannot disagree. Note this must apply on the
@@ -362,6 +368,9 @@ export function installDateFormattingOverridesOn(
         locales?: string | string[],
         options?: Intl.DateTimeFormatOptions
       ): string {
+        // The native throws for null options; merging them would hide that.
+        if (options === null)
+          return nativeCall(originals.toLocaleTimeString, this, locales as string, options);
         // Locale injection lives in this SAME wrapper (not a second one in
         // locale-overrides.ts) so the locale and timezone axes are resolved
         // together and cannot disagree. Note this must apply on the
