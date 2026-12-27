@@ -103,6 +103,7 @@ import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 import { installWindowOpenOn } from "./window-open";
+import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
 
 const logger = createLogger("INJ");
@@ -968,32 +969,33 @@ function patchFrameElement(frame: Node): void {
  * (`frame-guard.ts`), and patching them here too would shift local times twice.
  */
 export function installPluginFramePatching(win: Window): void {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
   const lengthGet = ObjectGetOwnPropertyDescriptor(win, "length")?.get;
   if (!lengthGet) return;
-  eventTargetAddEventListener(
-    win.document,
-    "load",
-    (event: Event) => {
-      try {
-        const target = eventTargetOf(event) as Node;
-        const tag = nodeTypeOf(target) === 1 ? tagNameOf(target as Element) : "";
-        if (tag !== "OBJECT" && tag !== "EMBED") return;
-        const count = nativeCall(lengthGet, win) as number;
-        for (let i = 0; i < count; i++) {
-          const frame = win[i];
-          try {
-            // Frames with a URL of their own run the scripts themselves.
-            if (frame.location.protocol === "about:") patchIframeWindow(frame);
-          } catch {
-            // cross-origin
-          }
+  const onLoad = (event: Event): void => {
+    try {
+      const target = eventTargetOf(event) as Node;
+      const tag = nodeTypeOf(target) === 1 ? tagNameOf(target) : "";
+      if (tag !== "OBJECT" && tag !== "EMBED") return;
+      const count = nativeCall(lengthGet, win) as number;
+      for (let i = 0; i < count; i++) {
+        const frame = win[i];
+        try {
+          // Frames with a URL of their own run the scripts themselves.
+          if (frame.location.protocol === "about:") patchIframeWindow(frame);
+        } catch {
+          // cross-origin
         }
-      } catch {
-        // Not an element's load.
       }
-    },
-    { capture: true }
-  );
+    } catch {
+      // Not an element's load.
+    }
+  };
+  const listen = (): void =>
+    eventTargetAddEventListener(win.document, "load", onLoad, { capture: true });
+  listen();
+  // `document.write` after load erases it; add it back (`shared/document-open.ts`).
+  if (win === window) afterDocumentOpen(listen);
 }
 
 /** Patch windows opened from the top window. Called by index.ts. */
