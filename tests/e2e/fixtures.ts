@@ -177,6 +177,17 @@ function handler(otherOrigin: () => string) {
             `f.src = ${child}; document.body.append(f);</script></body></html>`
         );
       }
+      case "/grandchildren":
+        // A frame page whose own script inserts three frames while it parses:
+        // one with its src set, a javascript: one, and an initial about:blank one.
+        return send(
+          "text/html",
+          `<!doctype html><html><body><script>window.__g = {};` +
+            `const g1 = document.createElement("iframe"); g1.src = "/blank"; document.body.append(g1); __g.src = g1;` +
+            `const g2 = document.createElement("iframe"); g2.src = "javascript:'<p>j</p>'"; document.body.append(g2); __g.javascript = g2;` +
+            `const g3 = document.createElement("iframe"); document.body.append(g3); __g.blank = g3;` +
+            `</script></body></html>`
+        );
       case "/forge":
         return send("text/html", FORGE);
       case "/early-worklet":

@@ -463,14 +463,18 @@ export function computeEpochAdjustment(
   //     both sides at the same precision so the fraction cancels correctly.
   const realEastFallback = -nativeCall(originalGetTimezoneOffset, parsedDate);
   let realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
-  // On Chromium the engine's zone can change after the realm cached it (a CDP
-  // override that lands after this realm installed the injected overrides, or
-  // one Chrome keeps after Engine-level Spoofing is turned off), whatever the
-  // payload says now. Native getTimezoneOffset always follows the engine, and
-  // it differs from the cached zone's offset by under a minute only through
-  // truncation, so a gap of a minute or more means the cache is stale.
+  // The zone this realm cached as its real one can stop being the zone its
+  // "native" getTimezoneOffset follows, in every engine. On Chromium the
+  // engine's zone can change after the realm cached it (a CDP override that
+  // lands after this realm installed the injected overrides, or one Chrome
+  // keeps after Engine-level Spoofing is turned off). And where another
+  // GeoSpoof layer patched this realm first, this layer's natives are that
+  // layer's overrides: the zone cached here is the lower layer's spoofed zone,
+  // which changes with the location. Native getTimezoneOffset differs from the
+  // cached zone's offset by under a minute only through truncation, so a gap
+  // of a minute or more means the cache is stale, whatever the payload says.
   // (`realOffset` is positive-west, `realEastFallback` positive-east.)
-  if (__CHROMIUM__ && MathAbs(realOffset + realEastFallback) >= 1) {
+  if (MathAbs(realOffset + realEastFallback) >= 1) {
     _realTimeZoneId = undefined;
     realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
   }
