@@ -122,6 +122,18 @@ export const originalSetDate = Date.prototype.setDate;
 export const originalSetMonth = Date.prototype.setMonth;
 export const originalSetFullYear = Date.prototype.setFullYear;
 export const originalSetTime = Date.prototype.setTime;
+// The UTC twins of the local setters, Date.UTC and Date.prototype[Symbol.toPrimitive]
+// convert the page's arguments for the overrides, once, with the native's errors.
+export const originalSetUTCHours = Date.prototype.setUTCHours;
+export const originalSetUTCMinutes = Date.prototype.setUTCMinutes;
+export const originalSetUTCSeconds = Date.prototype.setUTCSeconds;
+export const originalSetUTCDate = Date.prototype.setUTCDate;
+export const originalSetUTCMonth = Date.prototype.setUTCMonth;
+export const originalSetUTCFullYear = Date.prototype.setUTCFullYear;
+export const OriginalDateUTC = Date.UTC;
+export const originalDateToPrimitive = (
+  Date.prototype as unknown as Record<symbol, (this: object, hint: string) => unknown>
+)[Symbol.toPrimitive];
 /* eslint-enable @typescript-eslint/unbound-method */
 
 /**

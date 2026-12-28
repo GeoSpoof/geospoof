@@ -56,6 +56,35 @@ export const ODD_CALLS = `async () => {
     add(m + "(throwing)", () => date()[m](bad));
     add(m + "(extra)", () => date()[m](1, 1, 1, 1, sym));
   }
+  // Arguments whose conversion fails: the native's error, converted once.
+  class Foo {}
+  const nonCallable = (o) => { o[Symbol.toPrimitive] = 1; return o; };
+  const shapes = {
+    "non-callable toPrimitive": () => nonCallable({}),
+    "non-callable toPrimitive (class)": () => nonCallable(new Foo()),
+    "non-callable toPrimitive (array)": () => nonCallable([1]),
+    "toPrimitive returns object": () => ({ [Symbol.toPrimitive]: () => ({}) }),
+    "valueOf and toString return objects": () => ({ valueOf: () => ({}), toString: () => ({}) }),
+    "valueOf returns bigint": () => ({ valueOf: () => 1n }),
+    "valueOf returns symbol": () => ({ valueOf: () => Symbol() }),
+  };
+  for (const [k, mk] of Object.entries(shapes)) {
+    add("new Date(" + k + ")", () => new Date(mk()));
+    add("new Date(2024, " + k + ")", () => new Date(2024, mk()));
+    add("Date.parse(" + k + ")", () => Date.parse(mk()));
+    add("setHours(" + k + ")", () => date().setHours(mk()));
+    add("setMinutes(1, " + k + ")", () => date().setMinutes(1, mk()));
+    add("setFullYear(" + k + ")", () => date().setFullYear(mk()));
+  }
+  // A receiver that isn't a Date: the native's error, before any argument is read.
+  for (const m of ["setHours", "setFullYear", "getHours", "toString"]) {
+    add("Date." + m + " wrong this, counting", () => {
+      let c = 0;
+      const v = { valueOf() { c++; return 1; } };
+      try { Date.prototype[m].call({}, v); } catch (e) { throw new Error(e.name + ": " + e.message + " c" + c); }
+      throw new Error("returned c" + c);
+    });
+  }
   add("Date.parse()", () => Date.parse());
   add("Date.parse(symbol)", () => Date.parse(sym));
   add("new Date(symbol)", () => new Date(sym));

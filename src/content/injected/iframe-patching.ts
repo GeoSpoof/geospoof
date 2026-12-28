@@ -62,6 +62,7 @@ import {
   weakSetAdd,
   weakSetHas,
   weakMapGet,
+  SymbolToPrimitive,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
@@ -505,10 +506,20 @@ function installIframeOverrides(iframeWindow: Window): void {
     // epoch adjustment, the no-`new` `Date()` spoofed-zone consistency fix,
     // static-method copying, and toString registration all live in one place
     // and cannot drift between realms.
+    // The frame's own Date.UTC and Date.prototype[Symbol.toPrimitive],
+    // captured now, convert the page's arguments, so a conversion error is
+    // the frame's own. Neither knows a zone.
     installDateConstructorOn({
       target: iframeWindow,
       originalDate: IframeOriginalDate,
       functionProto: iframeFunctionProto,
+      dateUTC: IframeOriginalDate.UTC as (...args: unknown[]) => number,
+      dateToPrimitive: (
+        IframeOriginalDate.prototype as unknown as Record<
+          symbol,
+          (this: object, hint: string) => unknown
+        >
+      )[SymbolToPrimitive],
     });
 
     logger.debug("[patchIframeWindow] section 5 (Date) complete");
@@ -583,21 +594,31 @@ function installIframeOverrides(iframeWindow: Window): void {
     };
     const setterOriginals: DateSetterOriginals = {
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setHours: iframeDateProto.setHours,
+      setHours: iframeDateProto.setHours as DateSetterOriginals["setHours"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setMinutes: iframeDateProto.setMinutes,
+      setMinutes: iframeDateProto.setMinutes as DateSetterOriginals["setMinutes"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setSeconds: iframeDateProto.setSeconds,
+      setSeconds: iframeDateProto.setSeconds as DateSetterOriginals["setSeconds"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setDate: iframeDateProto.setDate,
+      setDate: iframeDateProto.setDate as DateSetterOriginals["setDate"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setMonth: iframeDateProto.setMonth,
+      setMonth: iframeDateProto.setMonth as DateSetterOriginals["setMonth"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setFullYear: iframeDateProto.setFullYear,
+      setFullYear: iframeDateProto.setFullYear as DateSetterOriginals["setFullYear"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
       setTime: iframeDateProto.setTime,
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      getMilliseconds: iframeDateProto.getMilliseconds,
+      setUTCHours: iframeDateProto.setUTCHours as DateSetterOriginals["setUTCHours"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCMinutes: iframeDateProto.setUTCMinutes as DateSetterOriginals["setUTCMinutes"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCSeconds: iframeDateProto.setUTCSeconds as DateSetterOriginals["setUTCSeconds"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCDate: iframeDateProto.setUTCDate as DateSetterOriginals["setUTCDate"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCMonth: iframeDateProto.setUTCMonth as DateSetterOriginals["setUTCMonth"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCFullYear: iframeDateProto.setUTCFullYear as DateSetterOriginals["setUTCFullYear"],
     };
     const formattingOriginals: DateFormattingOriginals = {
       // eslint-disable-next-line @typescript-eslint/unbound-method

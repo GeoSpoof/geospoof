@@ -80,6 +80,10 @@ export const NativeDecodeURIComponent = (
   typeof decodeURIComponent === "undefined" ? undefined : decodeURIComponent
 ) as typeof decodeURIComponent;
 export const NativeError = (typeof Error === "undefined" ? undefined : Error) as typeof Error;
+/** Recognises a TypeError by prototype identity, not `instanceof` (no page `Symbol.hasInstance`). */
+export const TypeErrorPrototype: object = TypeError.prototype;
+/** `Symbol.toPrimitive`, read before the page could replace the global `Symbol`. */
+export const SymbolToPrimitive: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const NativeIsNaN = (typeof isNaN === "undefined" ? undefined : isNaN) as typeof isNaN;
 export const NativeMap = (typeof Map === "undefined" ? undefined : Map) as typeof Map;
 export const NativeMutationObserver = (
