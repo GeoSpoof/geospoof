@@ -580,6 +580,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const origGetTzOffset = iframeDateProto.getTimezoneOffset;
     const getterOriginals: DateGetterOriginals = {
+      getYear: (iframeDateProto as unknown as { getYear?: DateGetterOriginals["getYear"] }).getYear,
       // eslint-disable-next-line @typescript-eslint/unbound-method
       getHours: iframeDateProto.getHours,
       // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -624,6 +625,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       setUTCMonth: iframeDateProto.setUTCMonth as DateSetterOriginals["setUTCMonth"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
       setUTCFullYear: iframeDateProto.setUTCFullYear as DateSetterOriginals["setUTCFullYear"],
+      setYear: (iframeDateProto as unknown as { setYear?: DateSetterOriginals["setYear"] }).setYear,
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      getUTCFullYear: iframeDateProto.getUTCFullYear,
     };
     const formattingOriginals: DateFormattingOriginals = {
       // eslint-disable-next-line @typescript-eslint/unbound-method
