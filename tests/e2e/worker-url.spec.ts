@@ -915,6 +915,33 @@ test("a URL whose conversion throws leaves the stack the native leaves", async (
         () => "resolved",
         (e: unknown) => lines(e)
       );
+      // An option getter that throws: one GeoSpoof reads, and (Chromium's
+      // SharedWorker) one the browser reads through GeoSpoof's copy.
+      const blob = URL.createObjectURL(new Blob([""], { type: "text/javascript" }));
+      const throwing = (key: string) =>
+        Object.defineProperty({}, key, {
+          get() {
+            throw new Error("x");
+          },
+        });
+      try {
+        new Worker(blob, throwing("name"));
+        out.workerOption = "no throw";
+      } catch (e) {
+        out.workerOption = lines(e);
+      }
+      try {
+        new SharedWorker(blob, throwing("extendedLifetime"));
+        out.sharedWorkerUnknownOption = "no throw";
+      } catch (e) {
+        out.sharedWorkerUnknownOption = lines(e);
+      }
+      out.addModuleOption = await ctx.audioWorklet
+        .addModule(blob, throwing("credentials") as WorkletOptions)
+        .then(
+          () => "resolved",
+          (e: unknown) => lines(e)
+        );
       // Inside a worker, GeoSpoof's own frame shows in the stack (docs/API.md); the
       // String built-in's must not.
       const code = `const frame = (e) => /\\bat String \\(/.test(String(e.stack)) ? "String frame" : "no String frame";
