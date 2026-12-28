@@ -15,6 +15,19 @@
  * native on a stand-in of the same shape. Nothing the page passed reaches a
  * native again after a failure.
  *
+ * Which realm each value comes from. Local time is always computed from this
+ * closure's own view: strings are parsed with the `Date` and `Date.parse`
+ * this closure captured at load (`state.ts`, the ones the top realm's
+ * override uses), and the adjustment comes from this closure's module state.
+ * A patched realm's own `Date` is used only to construct the result, from a
+ * number, through `new.target` (so the instance has that realm's
+ * prototype), and as the delegate when spoofing is off. Its `Date.UTC`,
+ * `Date.prototype[Symbol.toPrimitive]` and `Date.parse` only convert the
+ * page's values, so a failure throws that realm's error; none of them knows
+ * a zone. A frame's layer therefore reads nothing of the frame's to compute
+ * local time, and stays single over whatever the frame already holds: its
+ * own GeoSpoof layer, settled or not, or the page's changes.
+ *
  * Exposes two entry points:
  *   - `installDateConstructor()` — installs on the top-level realm
  *     (`globalThis`), closing the document_start race via the bootstrap
@@ -43,6 +56,7 @@ import {
 import type { AnyFunction } from "./types";
 import {
   OriginalDate as CapturedOriginalDate,
+  OriginalDateParse as CapturedOriginalDateParse,
   OriginalDateUTC,
   originalDateToPrimitive,
   spoofingEnabled,
@@ -120,7 +134,11 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   // `OriginalDate` locally so the shared body below reads identically for
   // every realm.
   const OriginalDate = realm.originalDate;
-  const OriginalDateParse = nativeBind(OriginalDate.parse, OriginalDate);
+  const RealmDateParse = nativeBind(OriginalDate.parse, OriginalDate);
+  // This closure's own Date and Date.parse: every parse of a local-time
+  // string uses them, whatever the realm's Date is (see the module comment).
+  const ClosureDate = CapturedOriginalDate;
+  const ClosureDateParse = nativeBind(CapturedOriginalDateParse, CapturedOriginalDate);
   const RealmDateUTC = realm.dateUTC;
   const realmToPrimitive = realm.dateToPrimitive;
 
@@ -150,10 +168,10 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   const parseString = (v: unknown): string => {
     if (typeof v === "string") return v;
     const prim = isObject(v)
-      ? toPrimitiveOnce(v, "string", (stand) => OriginalDateParse(stand as unknown as string))
+      ? toPrimitiveOnce(v, "string", (stand) => RealmDateParse(stand as unknown as string))
       : v;
     // A symbol can't become a string: the realm's native throws its own error.
-    if (typeof prim === "symbol") OriginalDateParse(prim as unknown as string);
+    if (typeof prim === "symbol") RealmDateParse(prim as unknown as string);
     return `${prim as string}`;
   };
 
@@ -258,12 +276,12 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
             arg = toPrimitiveOnce(arg, "default", (stand) => new OriginalDate(stand as never));
           }
 
-          // Single string argument
+          // Single string argument, parsed by this closure's Date
           if (typeof arg === "string") {
-            const parsed = new OriginalDate(arg);
+            const parsed = new ClosureDate(arg);
             // If unparseable (NaN), construct an invalid Date (with nt.prototype)
             if (NativeIsNaN(dateGetTime(parsed))) {
-              return construct([arg]);
+              return construct([NaN]);
             }
             // If ambiguous, apply epoch adjustment
             if (isAmbiguousDateString(arg)) {
@@ -280,8 +298,8 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
               });
               return construct([dateGetTime(parsed) + adjustment]);
             }
-            // Explicit timezone string — pass through
-            return construct([arg]);
+            // Explicit timezone string: the instant it names
+            return construct([dateGetTime(parsed)]);
           }
 
           // Any other primitive (null, undefined, boolean, bigint, symbol):
@@ -314,20 +332,20 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
    */
   const dateParseOverride = (input: string): number => {
     try {
-      // When spoofing is disabled, delegate entirely to OriginalDateParse
+      // When spoofing is disabled, delegate entirely to the realm's Date.parse
       if (!spoofingEnabled || !timezoneData) {
-        return OriginalDateParse(input);
+        return RealmDateParse(input);
       }
-      // One ToString: the native parse and the ambiguity check read that string.
+      // One ToString: this closure's parse and the ambiguity check read that string.
       const str = parseString(input);
-      const epoch = OriginalDateParse(str);
+      const epoch = ClosureDateParse(str);
       // If unparseable, return NaN
       if (NativeIsNaN(epoch)) {
         return NaN;
       }
       // If ambiguous, apply epoch adjustment
       if (isAmbiguousDateString(str)) {
-        const parsed = new OriginalDate(epoch);
+        const parsed = new ClosureDate(epoch);
         const adjustment = computeEpochAdjustment(
           parsed,
           timezoneData.identifier,

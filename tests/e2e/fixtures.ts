@@ -177,6 +177,13 @@ function handler(otherOrigin: () => string) {
             `f.src = ${child}; document.body.append(f);</script></body></html>`
         );
       }
+      case "/frameset":
+        // A frameset document whose one frame is a named about:blank window.
+        return send(
+          "text/html",
+          `<!doctype html><html><head><title>frameset</title></head>` +
+            `<frameset rows="*"><frame name="f1" src="about:blank"></frameset></html>`
+        );
       case "/grandchildren":
         // A frame page whose own script inserts three frames while it parses:
         // one with its src set, a javascript: one, and an initial about:blank one.
