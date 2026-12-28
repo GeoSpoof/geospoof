@@ -84,6 +84,35 @@ test.describe("default settings", () => {
     });
   }
 
+  test("an AudioWorklet from a blob: URL made inside a worker reads the spoofed zone", async ({
+    context,
+    server,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(TOKYO);
+    const zones = await page.evaluate(async () => {
+      const source =
+        `registerProcessor("p", class extends AudioWorkletProcessor {` +
+        `constructor(){super();this.port.postMessage([` +
+        `Intl.DateTimeFormat().resolvedOptions().timeZone,String(new Date().getTimezoneOffset())])}` +
+        `process(){return false}});`;
+      // The maker posts back a URL this page never saw created.
+      const maker = `postMessage(URL.createObjectURL(new Blob([${JSON.stringify(source)}], { type: "text/javascript" })))`;
+      const w = new Worker(URL.createObjectURL(new Blob([maker], { type: "text/javascript" })));
+      const url = await new Promise<string>((r) => (w.onmessage = (e) => r(e.data as string)));
+      const ctx = new OfflineAudioContext(1, 128, 44100);
+      await ctx.audioWorklet.addModule(url);
+      const node = new AudioWorkletNode(ctx, "p");
+      return new Promise<string[]>((resolve) => {
+        node.port.onmessage = (e) => resolve(e.data as string[]);
+      });
+    });
+    expect(zones).toEqual([TOKYO, String(SPOOF.getTimezoneOffset)]);
+  });
+
   test("an AudioWorklet from a data: URL reads the spoofed zone however the URL is written", async ({
     context,
     reference,
