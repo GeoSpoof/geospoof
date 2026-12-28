@@ -1024,10 +1024,11 @@ function patchWindowOf(win: Window): void {
 }
 
 /**
- * Safari: WebKit runs no content script in an `about:blank` `<object>` or
- * `<embed>`, and gives it a window only when it loads, so it's patched then.
- * Chromium and Firefox run the extension's own scripts in these frames from
- * their creation.
+ * Safari: WebKit gives an `about:blank` `<object>` or `<embed>` a window only
+ * when it loads, so it's patched then. Before 18.4 no content script of its
+ * own runs there; from 18.4 its own scripts install too, and this patch is
+ * single over them. Chromium and Firefox run the extension's own scripts in
+ * these frames from their creation.
  */
 export function installPluginFramePatching(win: Window): void {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
