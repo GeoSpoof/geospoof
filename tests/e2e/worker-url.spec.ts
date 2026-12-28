@@ -679,6 +679,99 @@ for (const realm of ["top", "same-origin frame"] as const) {
 }
 
 /**
+ * The zone each inline module SharedWorker reads ("ran <module?> <zone>",
+ * "error", "no answer", or "threw <error>"), with a classic one beside them.
+ * The module source uses `import.meta`, which only a module parses. Also
+ * whether a second construction from the same URL and name reaches the first
+ * worker ("connection <n>"). Self-contained: serialised into frames.
+ */
+async function moduleSharedWorkerProbe(): Promise<Record<string, string>> {
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const moduleSrc = `onconnect = (e) => e.ports[0].postMessage([typeof import.meta, ${zone}].join(" "))`;
+  const classicSrc = `onconnect = (e) => e.ports[0].postMessage(${zone})`;
+  const countingSrc = `let n = 0; onconnect = (e) => e.ports[0].postMessage("connection " + ++n)`;
+  const blob = (code: string, type = "text/javascript") =>
+    URL.createObjectURL(new Blob([code], { type }));
+  const data = (code: string) => "data:text/javascript," + encodeURIComponent(code);
+  const start = (url: string, options: WorkerOptions) =>
+    new Promise<string>((resolve) => {
+      const w = new SharedWorker(url, options);
+      w.port.onmessage = (e: MessageEvent<string>) => resolve(`ran ${e.data}`);
+      w.onerror = (e) => {
+        e.preventDefault();
+        resolve("error");
+      };
+      w.port.start();
+      setTimeout(() => resolve("no answer"), 5000);
+    });
+  const out: Record<string, string> = {};
+  const run = async (label: string, url: string, options: WorkerOptions) => {
+    try {
+      out[label] = await start(url, { name: `${label} ${Math.random()}`, ...options });
+    } catch (e) {
+      out[label] = `threw ${(e as Error).name}`;
+    }
+  };
+  const module = { type: "module" } as const;
+  await run("classic blob:", blob(classicSrc), {});
+  await run("module blob:", blob(moduleSrc), module);
+  await run(
+    "module blob:, upper-case scheme and a fragment",
+    `BLOB${blob(moduleSrc).slice(4)}#x`,
+    module
+  );
+  await run("module blob:, text/plain", blob(moduleSrc, "text/plain"), module);
+  await run("module data:", data(moduleSrc), module);
+  await run("module data:, base64", "data:text/javascript;base64," + btoa(moduleSrc), module);
+  await run("module data:, text/plain", "data:text/plain," + encodeURIComponent(moduleSrc), module);
+  // A data: module reached twice: the same URL and name connect to one worker.
+  const twice = data(countingSrc + "//" + Math.random());
+  const name = `twice ${Math.random()}`;
+  out["module data:, first construction"] = await start(twice, { type: "module", name });
+  out["module data:, second construction"] = await start(twice, { type: "module", name });
+  return out;
+}
+
+for (const realm of ["top", "same-origin frame"] as const) {
+  test(`inline module SharedWorkers are spoofed (${realm})`, async ({
+    context,
+    reference,
+    server,
+  }) => {
+    test.setTimeout(120_000);
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(SPOOF.timezone.identifier);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await runInRealm(native, realm, moduleSharedWorkerProbe);
+    const actual = await runInRealm(page, realm, moduleSharedWorkerProbe);
+    await native.close();
+    // A module the browser refuses fires `error`, or, in a frame, sometimes
+    // nothing within the wait: either way it didn't run.
+    const ranOrNot = (outcomes: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(outcomes).map(([label, outcome]) => [
+          label,
+          outcome.startsWith("ran ") ? outcome : "didn't run",
+        ])
+      );
+    expect(expected["module blob:"]).toBe(`ran object ${REAL_TZ}`);
+    expect(ranOrNot(expected)["module data:, text/plain"]).toBe("didn't run");
+    expect(expected["module data:, second construction"]).toBe("ran connection 2");
+    const spoofed = Object.fromEntries(
+      Object.entries(ranOrNot(expected)).map(([label, outcome]) => [
+        label,
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    );
+    expect(ranOrNot(actual)).toEqual(spoofed);
+  });
+}
+
+/**
  * What the browser reads from a worker's options and new.target: the members
  * of the options object it reads, in order, for `blob:` and URL-based Worker
  * and SharedWorker; and the prototype of an instance made with a `new.target`

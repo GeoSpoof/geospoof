@@ -1403,11 +1403,18 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         return construct(asIs);
       }
 
+      // Inline module SharedWorkers: composed as dedicated module workers are
+      // (see Worker above), every engine. A composed `blob:` URL is new on each
+      // construction, as for a classic SharedWorker; a composed `data:` URL is
+      // the same for the same page URL and payload.
+      const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (copiedWorkerType(copiedOptions) === "module") {
-        return construct(asIs);
+        const patched = payload
+          ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, payload + "\n")
+          : null;
+        return constructInline(construct, patched, asIs, scriptURL);
       }
 
-      const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (!payload) return construct(asIs);
       return constructInline(construct, composeClassicInline(href, payload), asIs, scriptURL);
     } catch (err) {
