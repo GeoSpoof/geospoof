@@ -1,11 +1,12 @@
 /**
  * The Date constructor override shifts an ambiguous local-time construction by
- * (real offset − spoofed offset), with the real zone cached for the realm. On
- * Chromium the engine's zone can change under the realm after it was cached (a
- * CDP override that lands after the injected overrides were installed, or one
- * Chrome keeps after Engine-level Spoofing is off), so there the cache is
- * re-checked against native getTimezoneOffset whatever the payload says. On
- * Firefox and Safari it isn't, exactly as before.
+ * (real offset − spoofed offset), with the real zone cached for the realm. The
+ * zone the realm's getTimezoneOffset follows can change after it was cached: on
+ * Chromium through a CDP override that lands after the injected overrides were
+ * installed, or one Chrome keeps after Engine-level Spoofing is off; in every
+ * engine where another GeoSpoof layer patched the realm first and the location
+ * changes. So in every engine the cache is re-checked against getTimezoneOffset
+ * whatever the payload says.
  *
  * The stand-in: the first default-zone `resolvedOptions` call after arming (the
  * cache fill) reports a stale zone whose offset differs from the host's.
@@ -77,10 +78,14 @@ describe("computeEpochAdjustment: the cached real zone", () => {
     expect(helpers.computeEpochAdjustment(date, HOST_ZONE, hostEast)).toBe(0);
   });
 
-  test("Firefox and Safari: the cache is kept, as before", async () => {
+  test("Firefox and Safari: replaced too", async () => {
     const helpers = await load(false, false);
     armed = true;
-    expect(helpers.computeEpochAdjustment(date, HOST_ZONE, hostEast)).not.toBe(0);
+    expect(helpers.computeEpochAdjustment(date, HOST_ZONE, hostEast)).toBe(0);
+  });
+  test("Firefox and Safari with a current cache: unchanged", async () => {
+    const helpers = await load(false, false);
+    expect(helpers.computeEpochAdjustment(date, HOST_ZONE, hostEast)).toBe(0);
   });
 
   test("Chromium with a current cache: unchanged", async () => {

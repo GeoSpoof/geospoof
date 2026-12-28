@@ -101,6 +101,8 @@ Installed on `Permissions.prototype` preserving native descriptor flags.
 | `Date.UTC`                       | Behavior passthrough; registered for `toString` masking |
 | `Date.prototype.constructor`     | Re-pointed to the replacement constructor               |
 
+The adjustment needs the offset of the zone the realm's own `Date` parses in. Each realm reads that zone once and, on every construction, compares its offset with the realm's `getTimezoneOffset`; where they differ by a minute or more it reads the zone again. That holds in every engine, so a realm whose `Date` another GeoSpoof layer already replaced (a frame patched by the page around it and by its own scripts) keeps local times right after the location changes.
+
 ### Date.prototype methods
 
 | API                                    | Override Behavior                                                                                                                          |
