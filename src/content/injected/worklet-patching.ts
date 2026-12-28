@@ -19,11 +19,12 @@
  * the page's module as it is.
  *
  * Module workers: a `blob:` or `data:` module worker created once the zone or
- * language is known (the settings, or an early seed) gets the core prepended
- * to its source, in a new URL of the same scheme. Not through an import: a
- * worker's imports are governed by `script-src`, which a page that allows
- * `blob:` workers in `worker-src` may not allow, and a failed import would
- * stop the worker. The cost is that modules the page's code imports
+ * language is known (the settings, or an early seed) gets the payload a
+ * classic inline worker gets (the core, and the wrapper that patches the
+ * workers it starts) prepended to its source, in a new URL of the same
+ * scheme. Not through an import: a worker's imports are governed by
+ * `script-src`, which a page that allows `blob:` workers in `worker-src` may
+ * not allow, and a failed import would stop the worker. The cost is that modules the page's code imports
  * statically run before the payload (Known Limitations #1).
  *
  * Only a module that would load natively is patched: one whose `blob:` Blob
@@ -63,6 +64,7 @@ import {
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
 import {
+  MAX_DATA_URL,
   UNLOADABLE_DATA_URL,
   copyOptions,
   documentBaseUrl,
@@ -107,11 +109,6 @@ export function workletPayloadSource(core: string): string {
   return `try{(function(self){"use strict";\n${core}\n})(globalThis);}catch(e){}\n`;
 }
 
-/** The core as the first statement of a module worker's own source. */
-export function moduleWorkerPayloadSource(core: string): string {
-  return `(function(){"use strict";\n${core}\n})();\n`;
-}
-
 function schemeOf(url: string): "blob" | "data" | null {
   const head = stringToLowerCase(stringSlice(url, 0, 5));
   if (head === "blob:") return "blob";
@@ -122,8 +119,9 @@ function schemeOf(url: string): "blob" | "data" | null {
 const MODULE_TYPE = "text/javascript";
 
 // The WHATWG MIME Sniffing standard's JavaScript MIME type essences, the only
-// types a browser runs as a module script.
-const JS_MIME_ESSENCES = [
+// types a browser runs as a module script. Also checked inside workers, by the
+// nested-worker wrapper (`worker-patching.ts`).
+export const JS_MIME_ESSENCES = [
   "application/ecmascript",
   "application/javascript",
   "application/x-ecmascript",
@@ -234,21 +232,21 @@ function composeWorkletModule(
 }
 
 /**
- * A module worker's source with the payload prepended, in a URL of the page's
- * scheme (`url` is parsed, `parseScriptUrl`), or null to leave the worker as it is
- * (nothing to apply yet, a `blob:` URL's Blob can't be reached, or it isn't a
- * JavaScript MIME type). A `data:` URL the browser can't decode either, or a
- * failure composing, gives {@link UNLOADABLE_DATA_URL}, never the page's URL
- * unpatched. The caller constructs with it.
+ * A module worker's source with `payload` (the inline-worker payload a classic
+ * worker gets, `worker-patching.ts`) prepended, in a URL of the page's scheme
+ * (`url` is parsed, `parseScriptUrl`; a `data:` URL too long once composed becomes
+ * `blob:`), or null to leave the worker as it is (a `blob:` URL's Blob can't
+ * be reached, or it isn't a JavaScript MIME type). A `data:` URL the browser
+ * can't decode either, or a failure composing, gives
+ * {@link UNLOADABLE_DATA_URL}, never the page's URL unpatched. The caller
+ * constructs with it.
  */
 export function patchedModuleWorkerUrl(
   url: string,
   lookupBlob: BlobLookup,
-  decodeData: DataDecoder
+  decodeData: DataDecoder,
+  payload: string
 ): string | null {
-  const core = currentCore();
-  if (!core) return null;
-  const payload = moduleWorkerPayloadSource(core);
   const scheme = schemeOf(url);
   try {
     if (scheme === "blob") {
@@ -262,7 +260,11 @@ export function patchedModuleWorkerUrl(
       if (!isJavaScriptDataUrl(url)) return null;
       const source = decodeData(url);
       if (source === null) return UNLOADABLE_DATA_URL;
-      return `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
+      const composed = `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
+      // Percent-encoded, so its parsed length is its length. Too long for a
+      // worker URL: a blob: URL instead.
+      if (composed.length <= MAX_DATA_URL) return composed;
+      return nativeCreateObjectURL(new NativeBlob([payload + source], { type: MODULE_TYPE }));
     }
   } catch (err) {
     logger.debug("[worklet-patching] module worker compose failed:", err);

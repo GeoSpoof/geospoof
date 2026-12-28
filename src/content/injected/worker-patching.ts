@@ -137,6 +137,7 @@ import {
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
 import {
+  JS_MIME_ESSENCES,
   installWorkletPatchingOn,
   nativeRevokeObjectURL,
   patchedModuleWorkerUrl,
@@ -503,22 +504,24 @@ function resolveRelaySource(href: string): RelaySource | null {
  *
  * ## CSP note
  *
- * The wrapper never tries to load a blob URL over the network (no
- * `importScripts(blob:)`, no `fetch(blob:)`, no sync XHR). Strict-CSP
- * origins can allow `worker-src blob:` while forbidding `blob:` under
- * `connect-src` and `script-src`, which would block every such route.
- * Instead the wrapper shims `URL.createObjectURL` inside the worker
- * realm, captures each Blob the page hands to the URL API, and
- * composes a new `Blob([payload, origBlob])` at nested-Worker
- * construction time — pure in-memory concatenation, no CSP gate.
+ * Strict-CSP origins can allow `worker-src blob:` while forbidding `blob:`
+ * under `connect-src` and `script-src`, which blocks loading a blob URL's
+ * bytes by `importScripts(blob:)` or `fetch(blob:)`; the wrapper does
+ * neither. It shims `URL.createObjectURL` inside the worker realm, captures
+ * each Blob this worker hands to the URL API, and composes a new
+ * `Blob([payload, origBlob])` at nested-Worker construction time — pure
+ * in-memory concatenation, no CSP gate. Only a `blob:` URL this worker didn't
+ * make is read, with a synchronous `XMLHttpRequest` (`__gsReadBlob`), which
+ * the worker's own `connect-src` governs (Known Limitations #1).
  */
 const WORKER_WRAPPER = `
 // --- Held data: worker detection ---
 //
 // Read before any page code runs, so a page that later patches
 // WorkerLocation can't change the decision. True only inside a held data:
-// worker (worker-relay.ts) and the nested data: workers composed from it;
-// patched data: workers created after settings run as blob:.
+// worker (worker-relay.ts), a patched data: module worker, and the nested
+// data: workers composed from them; patched classic data: workers created
+// after settings run as blob:.
 var __gsSelfIsData = false;
 var __gsSelfHref = "";
 try {
@@ -657,6 +660,41 @@ function lookupNestedBlob(url) {
   return blob;
 }
 
+// --- Reading a blob: URL this worker didn't make ---
+//
+// A blob: URL the page or another worker made isn't tracked here, so it is
+// read as the page reads one (blobFor in worker-patching.ts): a synchronous
+// XMLHttpRequest, here for a Blob, so its bytes and type are the original's
+// and nothing is decoded. Captured before the page's code runs. Null when it
+// can't be read (revoked, another origin, or refused by the worker's CSP).
+var __gsReadBlob = (function() {
+  var XHR = typeof XMLHttpRequest === "function" ? XMLHttpRequest : null;
+  if (!XHR) return function() { return null; };
+  var proto = XHR.prototype;
+  var open = proto.open, send = proto.send;
+  var typeDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "responseType");
+  var responseDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "response");
+  var setType = typeDescriptor ? typeDescriptor.set : null;
+  var getResponse = responseDescriptor ? responseDescriptor.get : null;
+  if (!setType || !getResponse) return function() { return null; };
+  return function(url) {
+    try {
+      var request = __i_construct(XHR, []);
+      __i_apply(open, request, ["GET", url, false]);
+      __i_apply(setType, request, ["blob"]);
+      __i_apply(send, request, []);
+      var blob = __i_apply(getResponse, request, []);
+      return blob !== null && typeof blob === "object" ? blob : null;
+    } catch(e) {
+      return null;
+    }
+  };
+})();
+
+function nestedBlobFor(url) {
+  return lookupNestedBlob(url) || __gsReadBlob(url);
+}
+
 // --- Nested Worker interception (inline-only) ---
 //
 // A child worker spawned from inside this blob-wrapped worker is given
@@ -676,6 +714,30 @@ function lookupNestedBlob(url) {
   var isScriptURL = trustedTypesFactory && trustedTypesFactory.isScriptURL;
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
+  var toLowerCase = __uncurry(String.prototype.toLowerCase);
+  var charCodeAt = __uncurry(String.prototype.charCodeAt);
+  var blobTypeGetter = typeof Blob === "function"
+    ? __i_objectGetOwnPropertyDescriptor(Blob.prototype, "type")
+    : undefined;
+  var blobTypeOf = blobTypeGetter && blobTypeGetter.get ? __uncurry(blobTypeGetter.get) : function() { return null; };
+  // The essences a browser runs as a module script (JS_MIME_ESSENCES in
+  // worklet-patching.ts, where isJavaScriptMimeType is the twin of this).
+  var jsMimeEssences = ${JSONStringify(JS_MIME_ESSENCES)};
+  function isStrippable(code) {
+    return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
+  }
+  function isJavaScriptMimeType(type) {
+    var semi = __i_stringIndexOf(type, ";");
+    var end = semi === -1 ? type.length : semi;
+    var start = 0;
+    while (start < end && isStrippable(charCodeAt(type, start))) start++;
+    while (end > start && isStrippable(charCodeAt(type, end - 1))) end--;
+    var essence = toLowerCase(__i_stringSubstring(type, start, end));
+    for (var i = 0; i < jsMimeEssences.length; i++) {
+      if (jsMimeEssences[i] === essence) return true;
+    }
+    return false;
+  }
 
   function buildNestedPayload(originalUrl) {
     // Use callback form so $$, $&, etc. in the large code blobs
@@ -726,15 +788,14 @@ function lookupNestedBlob(url) {
 
   // The URL a nested classic inline worker starts from: the page's code with
   // the payload, or __gsUnloadableData when it can't be composed (the worker
-  // then fails to load), or null for one we can't reach (a URL-based worker,
-  // or a blob: URL this worker didn't make), which starts as it is.
+  // then fails to load), or null for a blob: URL whose Blob can't be reached
+  // (not made here, and __gsReadBlob can't read it: revoked, another origin,
+  // or refused by the worker's CSP), which starts as it is.
   function composeClassic(href) {
     if (__i_stringIndexOf(href, "blob:") === 0) {
-      // Compose a new Blob from [payload, originalBlob] using the
-      // worker-realm URL.createObjectURL tracker installed above.
-      // No fetch, no XHR, no importScripts — strictly in-memory
-      // concatenation, which no CSP directive gates.
-      var origBlob = lookupNestedBlob(href);
+      // Compose a new Blob from [payload, originalBlob], the Blob tracked
+      // when this worker made the URL, or else read from it.
+      var origBlob = nestedBlobFor(href);
       if (!origBlob) return null;
       var blob = new __i_globalBlob([buildNestedPayload(href) + "\\n", origBlob], { type: "application/javascript" });
       return __i_createObjectURL(blob);
@@ -750,6 +811,35 @@ function lookupNestedBlob(url) {
     if (decoded === null) return __gsUnloadableData;
     var newBlob = new __i_globalBlob([buildNestedPayload(__gsSelfHref) + "\\n" + decoded], { type: "application/javascript" });
     return __i_createObjectURL(newBlob);
+  }
+
+  // The URL a nested module worker starts from, as for the page's module
+  // workers: the payload prepended in a URL of the same scheme, and only a
+  // module of a JavaScript MIME type composed; any other type is left for the
+  // browser to refuse (null, as for a blob: URL we can't reach). A data:
+  // module too long to compose becomes blob:, except inside a data: worker,
+  // where it can't. __gsUnloadableData when it can't be composed.
+  function composeModule(href) {
+    if (__i_stringIndexOf(href, "blob:") === 0) {
+      var moduleBlob = nestedBlobFor(href);
+      var moduleType = moduleBlob ? blobTypeOf(moduleBlob) : null;
+      if (!moduleBlob || typeof moduleType !== "string" || !isJavaScriptMimeType(moduleType)) return null;
+      return __i_createObjectURL(new __i_globalBlob(
+        [buildNestedPayload(href) + "\\n", moduleBlob], { type: moduleType }));
+    }
+    var moduleComma = __i_stringIndexOf(href, ",");
+    if (moduleComma === -1 || !isJavaScriptMimeType(__i_stringSubstring(href, 5, moduleComma))) return null;
+    // A JavaScript type, decoded as UTF-8 as every module is. Its base is the
+    // page URL: self.location.href in a data: worker is the whole URL.
+    var modulePayload = buildNestedPayload(__gsScriptBase);
+    var composed = __gsComposeData(href, modulePayload);
+    if (composed === null) return __gsUnloadableData;
+    if (__gsDataUrlFits(composed)) return composed;
+    if (__gsSelfIsData) return __gsUnloadableData;
+    var moduleSource = __gsDecodeData(href);
+    if (moduleSource === null) return __gsUnloadableData;
+    return __i_createObjectURL(new __i_globalBlob(
+      [modulePayload + "\\n" + moduleSource], { type: "text/javascript" }));
   }
 
   var spoofedNestedWorker = function Worker(url, opts) {
@@ -786,12 +876,10 @@ function lookupNestedBlob(url) {
       // announce from worker context to the background.
       return construct(url);
     }
-    if (copied !== null && typeof copied === "object" && copied.type === "module") {
-      return construct(url);
-    }
+    var isModule = copied !== null && typeof copied === "object" && copied.type === "module";
     var composedUrl;
     try {
-      composedUrl = composeClassic(href);
+      composedUrl = isModule ? composeModule(href) : composeClassic(href);
     } catch(e) {
       composedUrl = __gsUnloadableData;
     }
@@ -1216,13 +1304,17 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       }
 
       // Module workers with inline URLs: once the zone or language is known
-      // (settings, or an early seed), the payload is prepended in a new URL of
-      // the same scheme (`worklet-patching.ts`). A relative `import` can't
-      // resolve against a blob: or data: URL either way. Before that, they
-      // pass through unpatched: a module worker can't be held in the relay.
-      // Safari keeps its page-side behaviour (the pass-through) until measured.
+      // (settings, or an early seed), the payload a classic worker gets is
+      // prepended in a new URL of the same scheme (`worklet-patching.ts`). A
+      // relative `import` can't resolve against a blob: or data: URL either
+      // way. Before that, they pass through unpatched: a module worker can't
+      // be held in the relay. Safari too: measured in WebKit, blob: and data:
+      // module workers, one with an absolute import, start and read the zone.
       if (copiedWorkerType(copiedOptions) === "module") {
-        const patched = __SAFARI__ ? null : patchedModuleWorkerUrl(href, blobFor, decodeDataUrl);
+        const modulePayload = generateInlineWorkerPayload(realm.baseUrl());
+        const patched = modulePayload
+          ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, modulePayload + "\n")
+          : null;
         return constructInline(construct, patched, asIs, scriptURL, keepComposedUrl);
       }
 
@@ -1311,11 +1403,18 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         return construct(asIs);
       }
 
+      // Inline module SharedWorkers: composed as dedicated module workers are
+      // (see Worker above), every engine. A composed `blob:` URL is new on each
+      // construction, as for a classic SharedWorker; a composed `data:` URL is
+      // the same for the same page URL and payload.
+      const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (copiedWorkerType(copiedOptions) === "module") {
-        return construct(asIs);
+        const patched = payload
+          ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, payload + "\n")
+          : null;
+        return constructInline(construct, patched, asIs, scriptURL);
       }
 
-      const payload = generateInlineWorkerPayload(realm.baseUrl());
       if (!payload) return construct(asIs);
       return constructInline(construct, composeClassicInline(href, payload), asIs, scriptURL);
     } catch (err) {

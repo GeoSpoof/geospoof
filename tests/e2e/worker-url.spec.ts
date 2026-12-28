@@ -93,6 +93,52 @@ test("a blob: URL made inside a worker starts a spoofed worker", async ({ contex
   });
 });
 
+test("workers started inside a worker are spoofed, module or classic", async ({
+  context,
+  server,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const zones = await page.evaluate(async () => {
+    // Runs in the outer worker: starts the inner one and passes on what it read.
+    const inner = (scheme: string, type: string) => `
+      const source = "postMessage(Intl.DateTimeFormat().resolvedOptions().timeZone)";
+      const url = ${JSON.stringify(scheme)} === "blob"
+        ? URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
+        : "data:text/javascript," + encodeURIComponent(source);
+      const w = new Worker(url, { type: ${JSON.stringify(type)} });
+      w.onmessage = (e) => postMessage(e.data);
+      w.onerror = (e) => { e.preventDefault(); postMessage("inner error"); };`;
+    const run = (outerType: WorkerType, scheme: string, innerType: string) =>
+      new Promise<string>((resolve) => {
+        const code = inner(scheme, innerType);
+        const url =
+          scheme === "blob"
+            ? URL.createObjectURL(new Blob([code], { type: "text/javascript" }))
+            : "data:text/javascript," + encodeURIComponent(code);
+        const w = new Worker(url, { type: outerType });
+        w.onmessage = (e) => resolve(e.data as string);
+        w.onerror = () => resolve("outer error");
+      });
+    const out: Record<string, string> = {};
+    for (const outer of ["classic", "module"] as const) {
+      for (const scheme of ["blob", "data"]) {
+        for (const innerType of ["classic", "module"]) {
+          out[`${scheme} ${innerType} in a ${outer} worker`] = await run(outer, scheme, innerType);
+        }
+      }
+    }
+    return out;
+  });
+  for (const [label, zone] of Object.entries(zones)) {
+    expect.soft(zone, label).toBe(SPOOF.timezone.identifier);
+  }
+  expect(Object.keys(zones)).toHaveLength(8);
+});
+
 test("terminating an inline worker releases the URL composed for it", async ({
   context,
   server,
@@ -318,14 +364,11 @@ for (const realm of ONCE_REALMS) {
     const expected = await run(native);
     const actual = await run(page);
     await native.close();
-    // What the native constructor does, with the spoofed zone wherever a worker
-    // ran. Module workers started inside a worker aren't patched yet.
+    // What the native constructor does, with the spoofed zone wherever a worker ran.
     const spoofed = Object.fromEntries(
       Object.entries(expected).map(([label, outcome]) => [
         label,
-        realm === "worker" && outcome.startsWith("ran object")
-          ? outcome
-          : outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
       ])
     );
     expect(Object.keys(expected).length).toBeGreaterThan(10);
@@ -444,14 +487,11 @@ for (const realm of ONCE_REALMS) {
     const expected = await runInRealm(native, realm, inlineUrlProbe);
     const actual = await runInRealm(page, realm, inlineUrlProbe);
     await native.close();
-    // What the native constructor does, with the spoofed zone wherever a worker
-    // ran. Module workers started inside a worker aren't patched yet.
+    // What the native constructor does, with the spoofed zone wherever a worker ran.
     const spoofed = Object.fromEntries(
       Object.entries(expected).map(([label, outcome]) => [
         label,
-        realm === "worker" && label.startsWith("Worker module")
-          ? outcome
-          : outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
       ])
     );
     expect(Object.keys(expected).length).toBeGreaterThan(20);
@@ -639,6 +679,99 @@ for (const realm of ["top", "same-origin frame"] as const) {
 }
 
 /**
+ * The zone each inline module SharedWorker reads ("ran <module?> <zone>",
+ * "error", "no answer", or "threw <error>"), with a classic one beside them.
+ * The module source uses `import.meta`, which only a module parses. Also
+ * whether a second construction from the same URL and name reaches the first
+ * worker ("connection <n>"). Self-contained: serialised into frames.
+ */
+async function moduleSharedWorkerProbe(): Promise<Record<string, string>> {
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const moduleSrc = `onconnect = (e) => e.ports[0].postMessage([typeof import.meta, ${zone}].join(" "))`;
+  const classicSrc = `onconnect = (e) => e.ports[0].postMessage(${zone})`;
+  const countingSrc = `let n = 0; onconnect = (e) => e.ports[0].postMessage("connection " + ++n)`;
+  const blob = (code: string, type = "text/javascript") =>
+    URL.createObjectURL(new Blob([code], { type }));
+  const data = (code: string) => "data:text/javascript," + encodeURIComponent(code);
+  const start = (url: string, options: WorkerOptions) =>
+    new Promise<string>((resolve) => {
+      const w = new SharedWorker(url, options);
+      w.port.onmessage = (e: MessageEvent<string>) => resolve(`ran ${e.data}`);
+      w.onerror = (e) => {
+        e.preventDefault();
+        resolve("error");
+      };
+      w.port.start();
+      setTimeout(() => resolve("no answer"), 5000);
+    });
+  const out: Record<string, string> = {};
+  const run = async (label: string, url: string, options: WorkerOptions) => {
+    try {
+      out[label] = await start(url, { name: `${label} ${Math.random()}`, ...options });
+    } catch (e) {
+      out[label] = `threw ${(e as Error).name}`;
+    }
+  };
+  const module = { type: "module" } as const;
+  await run("classic blob:", blob(classicSrc), {});
+  await run("module blob:", blob(moduleSrc), module);
+  await run(
+    "module blob:, upper-case scheme and a fragment",
+    `BLOB${blob(moduleSrc).slice(4)}#x`,
+    module
+  );
+  await run("module blob:, text/plain", blob(moduleSrc, "text/plain"), module);
+  await run("module data:", data(moduleSrc), module);
+  await run("module data:, base64", "data:text/javascript;base64," + btoa(moduleSrc), module);
+  await run("module data:, text/plain", "data:text/plain," + encodeURIComponent(moduleSrc), module);
+  // A data: module reached twice: the same URL and name connect to one worker.
+  const twice = data(countingSrc + "//" + Math.random());
+  const name = `twice ${Math.random()}`;
+  out["module data:, first construction"] = await start(twice, { type: "module", name });
+  out["module data:, second construction"] = await start(twice, { type: "module", name });
+  return out;
+}
+
+for (const realm of ["top", "same-origin frame"] as const) {
+  test(`inline module SharedWorkers are spoofed (${realm})`, async ({
+    context,
+    reference,
+    server,
+  }) => {
+    test.setTimeout(120_000);
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(SPOOF.timezone.identifier);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await runInRealm(native, realm, moduleSharedWorkerProbe);
+    const actual = await runInRealm(page, realm, moduleSharedWorkerProbe);
+    await native.close();
+    // A module the browser refuses fires `error`, or, in a frame, sometimes
+    // nothing within the wait: either way it didn't run.
+    const ranOrNot = (outcomes: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(outcomes).map(([label, outcome]) => [
+          label,
+          outcome.startsWith("ran ") ? outcome : "didn't run",
+        ])
+      );
+    expect(expected["module blob:"]).toBe(`ran object ${REAL_TZ}`);
+    expect(ranOrNot(expected)["module data:, text/plain"]).toBe("didn't run");
+    expect(expected["module data:, second construction"]).toBe("ran connection 2");
+    const spoofed = Object.fromEntries(
+      Object.entries(ranOrNot(expected)).map(([label, outcome]) => [
+        label,
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    );
+    expect(ranOrNot(actual)).toEqual(spoofed);
+  });
+}
+
+/**
  * What the browser reads from a worker's options and new.target: the members
  * of the options object it reads, in order, for `blob:` and URL-based Worker
  * and SharedWorker; and the prototype of an instance made with a `new.target`
@@ -775,4 +908,111 @@ test("importScripts converts each argument once", async ({ context, reference, s
   await native.close();
   expect(expected).toEqual({ outcome: "threw first conversion", conversions: "1" });
   expect(await run(page)).toEqual(expected);
+});
+
+/**
+ * Workers a worker starts from URLs it didn't make, or from `data:` URLs after
+ * its own code replaced built-ins, and `data:` module workers whose URL is
+ * near the length limit. Each case runs in a fresh parent worker (a classic
+ * `blob:` one, or a `data:` module one) and reports "ran <zone>", "error" or
+ * "threw <error>". Self-contained: serialised into the page.
+ */
+async function nestedReachProbe(): Promise<Record<string, string>> {
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const child = `postMessage(${zone})`;
+  const pageBlob = URL.createObjectURL(new Blob([child], { type: "text/javascript" }));
+  const dataModule = "data:text/javascript," + encodeURIComponent(child);
+  const longDataModule = dataModule + "//" + "a".repeat(1_990_000);
+  const parentSource = (setup: string, url: string, type: string) =>
+    `${setup};
+    try {
+      const w = new Worker(${JSON.stringify(url)}, { type: ${JSON.stringify(type)} });
+      w.onmessage = (e) => postMessage("ran " + e.data);
+      w.onerror = (e) => { e.preventDefault(); postMessage("error"); };
+    } catch (e) { postMessage("threw " + e.name); }`;
+  const replacements: Record<string, string> = {
+    "encodeURIComponent replaced": `self.encodeURIComponent = () => ""`,
+    "URL replaced": `self.URL = function () { throw new Error("replaced"); }`,
+    "String.prototype.indexOf replaced": `const io = String.prototype.indexOf;
+      String.prototype.indexOf = function (s, i) { return s === "," ? -1 : io.call(this, s, i); }`,
+  };
+  type Case = [label: string, setup: string, url: string, type: string];
+  const cases: Case[] = [
+    ["page-made blob: classic", "", pageBlob, "classic"],
+    ["page-made blob: module", "", pageBlob, "module"],
+  ];
+  for (const [label, setup] of Object.entries(replacements)) {
+    cases.push([`data: module, ${label}`, setup, dataModule, "module"]);
+    cases.push([`data: classic, ${label}`, setup, dataModule, "classic"]);
+  }
+  const run = (url: string, options?: WorkerOptions) =>
+    new Promise<string>((resolve) => {
+      let w: Worker;
+      try {
+        w = new Worker(url, options);
+      } catch (e) {
+        resolve(`threw ${(e as Error).name}`);
+        return;
+      }
+      w.onmessage = (e: MessageEvent<string>) => {
+        resolve(e.data);
+        w.terminate();
+      };
+      w.onerror = (e) => {
+        e.preventDefault();
+        resolve("parent error");
+      };
+      setTimeout(() => resolve("no answer"), 8000);
+    });
+  const out: Record<string, string> = {};
+  for (const [label, setup, url, type] of cases) {
+    const source = parentSource(setup, url, type);
+    out[`in a blob: worker, ${label}`] = await run(
+      URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
+    );
+    out[`in a data: module worker, ${label}`] = await run(
+      "data:text/javascript," + encodeURIComponent(source),
+      { type: "module" }
+    );
+  }
+  out["in a blob: worker, a data: module near the length limit"] = await run(
+    URL.createObjectURL(
+      new Blob([parentSource("", longDataModule, "module")], { type: "text/javascript" })
+    )
+  );
+  out["a data: module near the length limit"] = await run(longDataModule, { type: "module" });
+  return out;
+}
+
+test("workers started inside a worker are spoofed whoever made their URL, and long data: modules load", async ({
+  context,
+  reference,
+  server,
+}) => {
+  test.setTimeout(180_000);
+  const run = (page: import("@playwright/test").Page) =>
+    page.evaluate(
+      (source) => ((0, eval)(`(${source})`) as () => Promise<Record<string, string>>)(),
+      nestedReachProbe.toString()
+    );
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const native = await reference.newPage();
+  await native.goto(`${server.origin}/blank`);
+  const expected = await run(native);
+  await native.close();
+  expect(expected["in a blob: worker, page-made blob: module"]).toBe(`ran ${REAL_TZ}`);
+  expect(expected["a data: module near the length limit"]).toBe(REAL_TZ);
+  const actual = await run(page);
+  expect(actual).toEqual(
+    Object.fromEntries(
+      Object.entries(expected).map(([label, outcome]) => [
+        label,
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    )
+  );
 });
