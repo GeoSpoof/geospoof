@@ -504,14 +504,15 @@ function resolveRelaySource(href: string): RelaySource | null {
  *
  * ## CSP note
  *
- * The wrapper never tries to load a blob URL over the network (no
- * `importScripts(blob:)`, no `fetch(blob:)`, no sync XHR). Strict-CSP
- * origins can allow `worker-src blob:` while forbidding `blob:` under
- * `connect-src` and `script-src`, which would block every such route.
- * Instead the wrapper shims `URL.createObjectURL` inside the worker
- * realm, captures each Blob the page hands to the URL API, and
- * composes a new `Blob([payload, origBlob])` at nested-Worker
- * construction time — pure in-memory concatenation, no CSP gate.
+ * Strict-CSP origins can allow `worker-src blob:` while forbidding `blob:`
+ * under `connect-src` and `script-src`, which blocks loading a blob URL's
+ * bytes by `importScripts(blob:)` or `fetch(blob:)`; the wrapper does
+ * neither. It shims `URL.createObjectURL` inside the worker realm, captures
+ * each Blob this worker hands to the URL API, and composes a new
+ * `Blob([payload, origBlob])` at nested-Worker construction time — pure
+ * in-memory concatenation, no CSP gate. Only a `blob:` URL this worker didn't
+ * make is read, with a synchronous `XMLHttpRequest` (`__gsReadBlob`), which
+ * the worker's own `connect-src` governs (Known Limitations #1).
  */
 const WORKER_WRAPPER = `
 // --- Held data: worker detection ---
@@ -787,8 +788,9 @@ function nestedBlobFor(url) {
 
   // The URL a nested classic inline worker starts from: the page's code with
   // the payload, or __gsUnloadableData when it can't be composed (the worker
-  // then fails to load), or null for one we can't reach (a URL-based worker,
-  // or a blob: URL this worker didn't make), which starts as it is.
+  // then fails to load), or null for a blob: URL whose Blob can't be reached
+  // (not made here, and __gsReadBlob can't read it: revoked, another origin,
+  // or refused by the worker's CSP), which starts as it is.
   function composeClassic(href) {
     if (__i_stringIndexOf(href, "blob:") === 0) {
       // Compose a new Blob from [payload, originalBlob], the Blob tracked
