@@ -87,9 +87,10 @@ export function resolveManifestVersion(
  * Chromium). Without it neither content script runs in a frame with an opaque
  * origin, such as a `data:` or sandboxed frame, so those frames kept the real
  * time zone (issue #295). The browser then matches such a frame by the origin
- * that created it. It also injects into `about:blank` frames the parent's
- * iframe patching already covers, which `content/frame-guard.ts` makes both
- * scripts skip. Not Safari: its build ships in the app from `main`, and
+ * that created it. It also injects into `about:blank` and `about:srcdoc`
+ * frames, where both scripts install as they do everywhere; the parent's
+ * iframe patching is single over them (`content/injected/realm-guard.ts`).
+ * Not Safari: its build ships in the app from `main`, and
  * Safari's handling of the key (18.4+) is unmeasured.
  */
 function withOpaqueFrames(entries: Array<Record<string, unknown>>): Array<Record<string, unknown>> {

@@ -33,13 +33,13 @@ async function probeNavigatedFrame(page: Page, origin: string, tag: string): Pro
   );
 }
 
-test("a navigated same-origin frame's first script reads the spoofed zone without a seed", async ({
-  context,
-  extension,
-  server,
-}) => {
+/** Protection on for this origin only, through an Allowlist entry with a port: no seed. */
+async function withoutSeeds(
+  extension: import("./fixtures").ExtensionHandle,
+  origin: string
+): Promise<void> {
   await extension.setUpSpoof();
-  const port = new URL(server.origin).port;
+  const port = new URL(origin).port;
   await extension.serviceWorker.evaluate(async (entry) => {
     const { settings } = (await browser.storage.local.get("settings")) as { settings: Settings };
     await browser.storage.local.set({
@@ -66,6 +66,14 @@ test("a navigated same-origin frame's first script reads the spoofed zone withou
       )
     )
     .toEqual([]);
+}
+
+test("a navigated same-origin frame's first script reads the spoofed zone without a seed", async ({
+  context,
+  extension,
+  server,
+}) => {
+  await withoutSeeds(extension, server.origin);
   const page = await context.newPage();
   await page.goto(`${server.origin}/blank`);
   await expect
@@ -84,4 +92,35 @@ test("a navigated same-origin frame's first script reads the spoofed zone withou
   // arrive first, so only its later reads are checked.
   const cross = await probeNavigatedFrame(page, server.crossOrigin, "cross");
   expect(cross.later).toBe(SPOOF.timezone.identifier);
+});
+
+test("without a seed, page code inside the insertion reads a new frame spoofed", async ({
+  context,
+  extension,
+  server,
+}) => {
+  await withoutSeeds(extension, server.origin);
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const seen = await page.evaluate(() => {
+    const zone = (w: Window) =>
+      (w as Window & typeof globalThis).Intl.DateTimeFormat().resolvedOptions().timeZone;
+    let inside = "";
+    customElements.define(
+      "gs-first-read",
+      class extends HTMLElement {
+        connectedCallback() {
+          inside = zone(frames[frames.length - 1]);
+        }
+      }
+    );
+    const frag = document.createDocumentFragment();
+    frag.append(document.createElement("iframe"), document.createElement("gs-first-read"));
+    document.body.append(frag);
+    return { inside, after: zone(frames[frames.length - 1]) };
+  });
+  expect(seen).toEqual({ inside: SPOOF.timezone.identifier, after: SPOOF.timezone.identifier });
 });

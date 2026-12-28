@@ -498,6 +498,16 @@ export const parentElementOf = getter<Element | null>(
   typeof Node === "function" ? Node.prototype : undefined,
   "parentElement"
 );
+/** A node's parent, a ShadowRoot included (`parentElement` is null for a shadow root's child). */
+export const parentNodeOf = getter<Node | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "parentNode"
+);
+/** An element's open shadow root, or null. */
+export const shadowRootOf = getter<ShadowRoot | null>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "shadowRoot"
+);
 export const childNodesOf = getter<NodeList>(
   typeof Node === "function" ? Node.prototype : undefined,
   "childNodes"

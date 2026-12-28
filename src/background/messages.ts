@@ -185,9 +185,13 @@ export async function handleMessage(
           _sender.frameId === 0
             ? _sender.tab.url
             : _sender.tab.url || (await tabPageUrl(_sender.tab));
+        // A top-level `about:` window is judged by the page that made it,
+        // whose origin its content script sends (`pageUrlForScope`).
+        const topOrigin = (message.payload as GetSettingsPayload | undefined)?.topOrigin;
         const pageUrl = topLevelUrlForSender(
           { ..._sender, tab: { ..._sender.tab, url: tabUrl } },
-          claimsTopFrame
+          claimsTopFrame,
+          typeof topOrigin === "string" ? topOrigin : undefined
         );
 
         // Chromium Engine-level, as for a push (sendSettingsToTab). Not for a
@@ -225,7 +229,9 @@ export async function handleMessage(
         // it for a page that isn't showing. The content script asks again when
         // a prerendered page is shown, and that request repaints the badge.
         if (senderTabId != null) {
-          applyTabIndicator(senderTabId, settings, _sender.tab.url ?? pageUrl);
+          // An `about:` tab shows the page that made it: `pageUrl` names it.
+          const shown = _sender.tab.url?.startsWith("about:") ? pageUrl : _sender.tab.url;
+          applyTabIndicator(senderTabId, settings, shown ?? pageUrl);
         }
 
         // Stamped with the revision of the snapshot the payload was built

@@ -257,6 +257,8 @@ export type ContentSettingsReply = UpdateSettingsPayload & { revision?: number }
 export interface GetSettingsPayload {
   /** Content scripts: this document is its tab's top frame (`window.top === window`). */
   topFrame?: boolean;
+  /** Content scripts: the top window's origin, when the top window is an `about:` document. */
+  topOrigin?: string;
 }
 
 /**

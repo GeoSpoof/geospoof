@@ -148,3 +148,47 @@ describe("the payload has no per-frame field", () => {
     expect(sub).toEqual(top);
   });
 });
+
+describe("seedMessagesFor: the adopted payload over the seed channel", () => {
+  test("the zone, language and WebRTC flag, in the seed format, scope any", async () => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    const { seedMessage } = await import("@/shared/seed/catalog");
+    expect(
+      seedMessagesFor({
+        enabled: true,
+        timezone: { identifier: "Asia/Tokyo" },
+        locale: { tag: "ja-JP", languages: ["ja-JP", "ja"] },
+        webrtcProtection: true,
+      })
+    ).toEqual([
+      seedMessage.scope("any"),
+      seedMessage.zone("Asia/Tokyo"),
+      seedMessage.locale("ja-JP", ["ja-JP", "ja"]),
+      seedMessage.webrtc(),
+    ]);
+  });
+  test("only what the payload has; nothing with protection off", async () => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    expect(seedMessagesFor({ enabled: true, timezone: null })).toEqual(["s:a"]);
+    expect(seedMessagesFor({ enabled: false, timezone: { identifier: "Asia/Tokyo" } })).toEqual([]);
+  });
+  test.each([
+    ["a zone without an identifier", { timezone: {} }],
+    ["a zone whose identifier isn't a string", { timezone: { identifier: 9 } }],
+    ["a zone that isn't an object", { timezone: "Asia/Tokyo" }],
+    ["a language without a tag", { timezone: null, locale: { languages: ["ja"] } }],
+    ["languages that aren't an array", { timezone: null, locale: { tag: "ja", languages: {} } }],
+    ["languages that aren't strings", { timezone: null, locale: { tag: "ja", languages: [{}] } }],
+  ])("leaves out %s, without throwing", async (_what, parts) => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    const payload = { enabled: true, ...parts } as unknown as Parameters<typeof seedMessagesFor>[0];
+    expect(seedMessagesFor(payload)).toEqual(["s:a"]);
+  });
+  test("nothing unless enabled is true", async () => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    const on = { enabled: "yes", timezone: { identifier: "Asia/Tokyo" } } as unknown as Parameters<
+      typeof seedMessagesFor
+    >[0];
+    expect(seedMessagesFor(on)).toEqual([]);
+  });
+});

@@ -10,7 +10,6 @@
 import { vi } from "vitest";
 import type { Settings } from "@/shared/types/settings";
 import type { Message } from "@/shared/types/messages";
-import { expectTabsSendMessage } from "../helpers/mock-types";
 
 const background = await import("@/background");
 
@@ -125,8 +124,13 @@ describe("Multi-Tab Integration Tests", () => {
       // Act: Should not throw even if some tabs fail
       await expect(background.broadcastSettingsToTabs(settings)).resolves.not.toThrow();
 
-      // Assert: All tabs were attempted
-      expectTabsSendMessage().toHaveBeenCalledTimes(4);
+      // Assert: All tabs were attempted, and the about:blank tab was first
+      // asked for the origin that made it
+      const calls = (browser.tabs.sendMessage as unknown as { mock: { calls: unknown[][] } }).mock
+        .calls;
+      const typeOf = (c: unknown[]) => (c[1] as { type: string }).type;
+      expect(calls.filter((c) => typeOf(c) === "UPDATE_SETTINGS")).toHaveLength(4);
+      expect(calls.filter((c) => typeOf(c) === "PING").map((c) => c[0])).toEqual([2]);
     });
   });
 

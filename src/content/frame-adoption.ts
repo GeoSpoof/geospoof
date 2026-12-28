@@ -82,6 +82,43 @@ function ownValue(record: object, key: string): unknown {
   return desc && "value" in desc ? desc.value : undefined;
 }
 
+/** The parts of a payload the seed messages carry. */
+export interface SeedablePayload {
+  enabled: boolean;
+  timezone: { identifier: string } | null;
+  locale?: { tag: string; languages: readonly string[] } | null;
+  webrtcProtection?: boolean;
+}
+
+/**
+ * The adopted payload as seed messages (the format of `seedMessage` in
+ * `shared/seed/catalog.ts`, kept here so the content script doesn't carry the
+ * catalog): scope "any", then the zone, the Reported Language and WebRTC
+ * Protection where the payload has them. The settings channel hands a payload
+ * over in a microtask, after the insertion that created the frame has
+ * returned; the seed channel applies synchronously before the document's
+ * first script, so page code that runs inside the insertion already reads
+ * them. Nothing for a payload with protection off. A part not in the shape
+ * the background sends is left out rather than read, so this never throws.
+ */
+export function seedMessagesFor(settings: SeedablePayload): string[] {
+  if (settings.enabled !== true) return [];
+  const out = ["s:a"];
+  const zone: unknown = settings.timezone;
+  if (isRecord(zone) && typeof zone.identifier === "string" && zone.identifier) {
+    out.push(`z:${zone.identifier}`);
+  }
+  const locale: unknown = settings.locale;
+  if (isRecord(locale) && typeof locale.tag === "string" && locale.tag) {
+    const languages: unknown = locale.languages;
+    if (Array.isArray(languages) && languages.every((l) => typeof l === "string")) {
+      out.push(`l:${locale.tag}|${languages.join(",")}`);
+    }
+  }
+  if (settings.webrtcProtection === true) out.push("w:1");
+  return out;
+}
+
 /**
  * Whether to drop a reply or push of `revision` because this subframe adopted
  * a payload of revision `held` while the page was prerendering.

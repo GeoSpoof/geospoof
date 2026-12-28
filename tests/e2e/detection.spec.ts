@@ -159,3 +159,60 @@ test("a same-origin iframe's toString mask hides itself", async ({ context, serv
     "function toString() { [native code] }",
   ]);
 });
+
+test("a same-origin frame's overrides look native from the parent, whatever document it shows", async ({
+  context,
+  server,
+}) => {
+  // A frame's first same-origin document keeps the window of its initial
+  // about:blank, so the frame's own scripts install over the parent's patch
+  // there; a later document is a new realm. Read each with the parent's
+  // Function.prototype.toString, as a detection script does.
+  const page = await spoofedPage(context, `${server.origin}/blank`);
+  const result = await page.evaluate(async () => {
+    /* eslint-disable @typescript-eslint/unbound-method -- detached on purpose, as a detection script does */
+    type W = Window & typeof globalThis;
+    const topToString = Function.prototype.toString;
+    const check = (w: W): string[] => {
+      const fns: Array<[string, unknown]> = [
+        ["Date", w.Date],
+        ["Date.parse", w.Date.parse],
+        ["getHours", w.Date.prototype.getHours],
+        ["Intl.DateTimeFormat", w.Intl.DateTimeFormat],
+        ["resolvedOptions", w.Intl.DateTimeFormat.prototype.resolvedOptions],
+        ["toString", w.Function.prototype.toString],
+        ["getCurrentPosition", w.Geolocation.prototype.getCurrentPosition],
+        ["appendChild", w.Node.prototype.appendChild],
+      ];
+      return fns
+        .filter(([, f]) => !topToString.call(f).includes("[native code]"))
+        .map(([name]) => name);
+    };
+    const loaded = (f: HTMLIFrameElement) =>
+      new Promise((r) => f.addEventListener("load", r, { once: true }));
+    const out: Record<string, string[]> = {};
+    const a = document.createElement("iframe");
+    a.srcdoc = "<p>one</p>";
+    let l = loaded(a);
+    document.body.append(a);
+    await l;
+    out.srcdoc = check(a.contentWindow as W);
+    l = loaded(a);
+    a.srcdoc = "<p>two</p>";
+    await l;
+    out.srcdocAgain = check(a.contentWindow as W);
+    const b = document.createElement("iframe");
+    b.src = "/blank";
+    l = loaded(b);
+    document.body.append(b);
+    await l;
+    out.http = check(b.contentWindow as W);
+    l = loaded(b);
+    b.src = "about:blank";
+    await l;
+    out.httpThenBlank = check(b.contentWindow as W);
+    return out;
+    /* eslint-enable @typescript-eslint/unbound-method */
+  });
+  expect(result).toEqual({ srcdoc: [], srcdocAgain: [], http: [], httpThenBlank: [] });
+});

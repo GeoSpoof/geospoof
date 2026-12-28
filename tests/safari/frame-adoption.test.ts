@@ -64,6 +64,13 @@ describe("Safari: adoption from the parent", () => {
     expect(deliveredOnSeedReady()).toEqual([]);
     expect(asksForSettings(send)).toBe(true);
   });
+  test("a language in another shape is left out of the seeds; the rest applies", async () => {
+    const settings = { ...ADOPTED, locale: { tag: "ja-JP", languages: "ja" } };
+    const send = await loadUnder({ [ADOPT_KEY]: { settings, revision: 3 } });
+    const delivered = deliveredOnSeedReady() as Array<{ timezone: { identifier: string } | null }>;
+    expect(delivered[0]?.timezone?.identifier).toBe("Asia/Tokyo");
+    expect(asksForSettings(send)).toBe(true);
+  });
   test("a record that can't be applied still lets the frame ask for its own settings", async () => {
     const settings = { ...ADOPTED };
     Object.defineProperty(settings, "location", {

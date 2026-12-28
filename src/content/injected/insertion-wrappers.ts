@@ -14,6 +14,9 @@ import {
   nativeCall,
   nodeTypeOf,
   parentElementOf,
+  parentNodeOf,
+  queryAll,
+  shadowRootOf,
   stringToLowerCase,
 } from "@/shared/intrinsics";
 import {
@@ -51,6 +54,40 @@ function insertedNodes(args: ArrayLike<unknown>, count: number): Node[] {
     }
   }
   return out;
+}
+
+/**
+ * The parent to scan after `self` gained siblings: its parent element, or,
+ * for a shadow root's child (whose `parentElement` is null), the shadow root.
+ */
+function insertionParent(self: unknown): Node {
+  return parentElementOf(self) ?? parentNodeOf(self) ?? (self as Node);
+}
+
+/**
+ * Scan the open shadow roots in `root`'s subtree, and theirs, recursively: the
+ * declarative roots `setHTML`, `setHTMLUnsafe` and `parseHTMLUnsafe` create,
+ * which `querySelectorAll` doesn't reach into. Closed roots can't be read.
+ */
+function scanOpenShadowRoots(root: Node, scan: (node: Node) => void): void {
+  let hosts: ArrayLike<Element>;
+  try {
+    hosts = queryAll(root, "*");
+  } catch {
+    return;
+  }
+  for (let i = 0; i < hosts.length; i++) {
+    let shadow: ShadowRoot | null = null;
+    try {
+      shadow = shadowRootOf(hosts[i]);
+    } catch {
+      shadow = null;
+    }
+    if (shadow) {
+      scan(shadow);
+      scanOpenShadowRoots(shadow, scan);
+    }
+  }
 }
 
 export function installInsertionWrappers(
@@ -121,17 +158,64 @@ export function installInsertionWrappers(
   });
   wrap(element, "insertAdjacentHTML", (native, self, args) => {
     callNative<void>(native, self, args);
-    scan(parentElementOf(self) ?? (self as Element));
+    scan(insertionParent(self));
   });
-
-  // Methods that parse HTML into `this`.
+  // Methods that parse HTML into `this`, open declarative shadow roots included.
   each(["Element", "ShadowRoot"], (name) => {
     each(["setHTML", "setHTMLUnsafe"], (method) => {
       wrap(prototypeOf(name), method, (native, self, args) => {
         const result = callNative<unknown>(native, self, args);
         scan(self as Node);
+        scanOpenShadowRoots(self as Node, scan);
         return result;
       });
+    });
+  });
+  // The HTML insertion methods that parse into `this` (feature-detected).
+  each(["Element", "ShadowRoot"], (name) => {
+    each(["appendHTML", "appendHTMLUnsafe", "prependHTML", "prependHTMLUnsafe"], (method) => {
+      wrap(prototypeOf(name), method, (native, self, args) => {
+        const result = callNative<unknown>(native, self, args);
+        scan(self as Node);
+        scanOpenShadowRoots(self as Node, scan);
+        return result;
+      });
+    });
+  });
+  // And those that parse next to `this`, into its parent. The parent is read
+  // first: `replaceWithHTML` removes `this`.
+  each(["Element", "CharacterData"], (name) => {
+    each(
+      [
+        "afterHTML",
+        "afterHTMLUnsafe",
+        "beforeHTML",
+        "beforeHTMLUnsafe",
+        "replaceWithHTML",
+        "replaceWithHTMLUnsafe",
+      ],
+      (method) => {
+        wrap(prototypeOf(name), method, (native, self, args) => {
+          const parent = insertionParent(self);
+          const result = callNative<unknown>(native, self, args);
+          scan(parent);
+          scanOpenShadowRoots(parent, scan);
+          return result;
+        });
+      }
+    );
+  });
+  // `Document.parseHTMLUnsafe` and `Document.parseHTML` return a document whose
+  // open declarative roots can hold frames; scanning them now keeps those
+  // frames on the pending list, so a later insertion that gives them a window
+  // patches them.
+  const documentCtor = (realm as unknown as Record<string, unknown>).Document as
+    Record<string, unknown> | undefined;
+  each(["parseHTMLUnsafe", "parseHTML"], (method) => {
+    wrap(documentCtor, method, (native, self, args) => {
+      const parsed = callNative<Document>(native, self, args);
+      scanOpenShadowRoots(parsed, scan);
+      return parsed;
     });
   });
 
@@ -159,8 +243,8 @@ export function installInsertionWrappers(
    */
   const wrapSetter = (
     proto: object | undefined,
-    name: "innerHTML" | "outerHTML",
-    target: (self: Element) => Node
+    name: "innerHTML" | "outerHTML" | "body",
+    target: (self: Element, value: unknown) => Node
   ): void => {
     const desc = proto && ObjectGetOwnPropertyDescriptor(proto, name);
     if (!proto || !desc?.set) return;
@@ -169,7 +253,7 @@ export function installInsertionWrappers(
     const setter = stripConstruct(function (this: Element, value: string) {
       let scanned: Node | null = null;
       try {
-        scanned = target(this);
+        scanned = target(this, value);
       } catch {
         // A foreign receiver: the native setter throws for it.
       }
@@ -189,6 +273,8 @@ export function installInsertionWrappers(
     });
   };
   wrapSetter(element, "innerHTML", (self) => self);
-  wrapSetter(element, "outerHTML", (self) => parentElementOf(self) ?? self);
+  wrapSetter(element, "outerHTML", (self) => insertionParent(self));
   wrapSetter(prototypeOf("ShadowRoot"), "innerHTML", (self) => self);
+  // `document.body = element` inserts the element (a body or a frameset).
+  wrapSetter(document, "body", (_self, value) => value as Node);
 }

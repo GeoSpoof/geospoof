@@ -558,14 +558,32 @@ function matchesFilterList(
  * that site's origin, so it follows the site's settings. Without this a page
  * could send itself to a `blob:` URL and read the real location. A `blob:` URL
  * from an opaque or extension origin is left alone.
+ *
+ * A top-level `about:` window (a pop-up from `window.open()`, or one sent to
+ * `about:blank`) has the same property: it runs with the origin of the page
+ * that made it, which its content script reports as `origin`. With an http(s)
+ * origin it follows that site's settings; otherwise it is left alone.
  */
-export function pageUrlForScope(url: string): string {
+export function pageUrlForScope(url: string, origin?: string): string {
+  if (url.startsWith("about:")) {
+    return origin !== undefined && isSiteOrigin(origin) ? `${origin}/` : url;
+  }
   if (!url.startsWith("blob:")) return url;
   try {
-    const origin = new URL(url).origin;
-    return origin.startsWith("http:") || origin.startsWith("https:") ? `${origin}/` : url;
+    const blobOrigin = new URL(url).origin;
+    return isSiteOrigin(blobOrigin) ? `${blobOrigin}/` : url;
   } catch {
     return url;
+  }
+}
+
+/** An http(s) origin, written exactly as `URL.origin` writes it. */
+function isSiteOrigin(origin: string): boolean {
+  if (!origin.startsWith("http:") && !origin.startsWith("https:")) return false;
+  try {
+    return new URL(origin).origin === origin;
+  } catch {
+    return false;
   }
 }
 

@@ -133,12 +133,15 @@ export function topScopedSeedApplies(win: Window = window): boolean {
 export function seedScopeApplies(value: string, win: Window = window): boolean {
   try {
     const top = win.top?.location;
-    // A blob: page made by a site follows that site's settings (`pageUrlForScope`).
-    const siteBlob =
-      top?.protocol === "blob:" &&
-      typeof top.origin === "string" &&
-      (stringStartsWith(top.origin, "http:") || stringStartsWith(top.origin, "https:"));
-    if (!siteBlob && isOpaqueProtocol(top?.protocol ?? "")) return false;
+    // A blob: page made by a site follows that site's settings, and so does a
+    // top-level about: window (a pop-up), which has the origin of the page
+    // that made it (`pageUrlForScope`).
+    const site = (origin: unknown): boolean =>
+      typeof origin === "string" &&
+      (stringStartsWith(origin, "http:") || stringStartsWith(origin, "https:"));
+    const siteBlob = top?.protocol === "blob:" && site(top.origin);
+    const siteAbout = top?.protocol === "about:" && site(win.top?.origin);
+    if (!siteBlob && !siteAbout && isOpaqueProtocol(top?.protocol ?? "")) return false;
   } catch {
     // A cross-origin top window: an http(s) page, which the scope handles.
   }
