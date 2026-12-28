@@ -89,7 +89,6 @@ import {
   NativeWeakRef,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
-  ObjectCreate,
   ObjectGetPrototypeOf,
   ObjectSetPrototypeOf,
   mapDelete,
@@ -129,8 +128,11 @@ import {
 import {
   COMPOSE_DATA_SOURCE,
   UNLOADABLE_DATA_URL,
+  copyOptions,
   decodeDataUrl,
-  inlineHref,
+  documentBaseUrl,
+  parseScriptUrl,
+  type ParsedScriptUrl,
 } from "./worker-data-url";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
@@ -220,43 +222,12 @@ function rejectLikeNative(
 /** `WorkerOptions`' members, in the order the native reads a dictionary. */
 const WORKER_OPTION_KEYS = ["credentials", "name", "type"] as const;
 
-/** A non-writable, non-configurable data property's descriptor, with no prototype to read. */
-function fixedDescriptor(value: unknown): PropertyDescriptor {
-  const descriptor = ObjectCreate(null) as PropertyDescriptor;
-  descriptor.value = value;
-  descriptor.enumerable = true;
-  return descriptor;
-}
-
 /**
- * The page's worker options, with `credentials`, `name` and `type` read once:
- * each member read and converted to a string once, in the native's order, and
- * held as an own, non-writable, non-configurable data property of a new object
- * (`undefined` kept as `undefined`). The native reads those three from the copy
- * without running page code, so the wrapper and the browser can't see two
- * different answers. The copy inherits from the page's object, so a member
- * GeoSpoof doesn't know (Chromium's `SharedWorker` reads `extendedLifetime` and
- * `sameSiteCookies`) is still read from the page, once, by the browser, after
- * `type`, as natively. Anything that isn't an object (`undefined`, `null`, a
- * `SharedWorker` name) is the native's to convert or refuse, and runs no page
- * code.
+ * The page's worker options, with `credentials`, `name` and `type` read once,
+ * in the native's order ({@link copyOptions}).
  */
 function copyWorkerOptions(options: unknown): unknown {
-  if ((typeof options !== "object" || options === null) && typeof options !== "function") {
-    return options;
-  }
-  const copy = ObjectCreate(options) as Record<string, string | undefined>;
-  for (let i = 0; i < WORKER_OPTION_KEYS.length; i++) {
-    const key = WORKER_OPTION_KEYS[i];
-    const value: unknown = (options as Record<string, unknown>)[key];
-    // A template literal converts like the native (a symbol throws).
-    ObjectDefineProperty(
-      copy,
-      key,
-      fixedDescriptor(value === undefined ? undefined : `${value as string}`)
-    );
-  }
-  return copy;
+  return copyOptions(options, WORKER_OPTION_KEYS);
 }
 
 /** The `type` a copied options value asks for. */
@@ -334,7 +305,8 @@ function constructorFor<T extends object>(
 /**
  * Construct from a URL GeoSpoof composed. The options are a copy and the
  * prototype was read before, so no page code runs in this construction except
- * a Trusted Types default policy. A page that enforces Trusted Types, or runs
+ * a Trusted Types default policy and the getters of option members GeoSpoof
+ * leaves to the browser ({@link copyOptions}). A page that enforces Trusted Types, or runs
  * a default policy under a report-only one, can refuse our string: the page's
  * own URL is then constructed instead, as `docs/API.md` records. This is the
  * only retry with the page's URL.
@@ -532,14 +504,15 @@ function resolveRelaySource(href: string): RelaySource | null {
  *
  * ## CSP note
  *
- * The wrapper never tries to load a blob URL over the network (no
- * `importScripts(blob:)`, no `fetch(blob:)`, no sync XHR). Strict-CSP
- * origins can allow `worker-src blob:` while forbidding `blob:` under
- * `connect-src` and `script-src`, which would block every such route.
- * Instead the wrapper shims `URL.createObjectURL` inside the worker
- * realm, captures each Blob the page hands to the URL API, and
- * composes a new `Blob([payload, origBlob])` at nested-Worker
- * construction time — pure in-memory concatenation, no CSP gate.
+ * Strict-CSP origins can allow `worker-src blob:` while forbidding `blob:`
+ * under `connect-src` and `script-src`, which blocks loading a blob URL's
+ * bytes by `importScripts(blob:)` or `fetch(blob:)`; the wrapper does
+ * neither. It shims `URL.createObjectURL` inside the worker realm, captures
+ * each Blob this worker hands to the URL API, and composes a new
+ * `Blob([payload, origBlob])` at nested-Worker construction time — pure
+ * in-memory concatenation, no CSP gate. Only a `blob:` URL this worker didn't
+ * make is read, with a synchronous `XMLHttpRequest` (`__gsReadBlob`), which
+ * the worker's own `connect-src` governs (Known Limitations #1).
  */
 const WORKER_WRAPPER = `
 // --- Held data: worker detection ---
@@ -816,8 +789,9 @@ function nestedBlobFor(url) {
 
   // The URL a nested classic inline worker starts from: the page's code with
   // the payload, or __gsUnloadableData when it can't be composed (the worker
-  // then fails to load), or null for one we can't reach (a URL-based worker,
-  // or a blob: URL this worker didn't make), which starts as it is.
+  // then fails to load), or null for a blob: URL whose Blob can't be reached
+  // (not made here, and __gsReadBlob can't read it: revoked, another origin,
+  // or refused by the worker's CSP), which starts as it is.
   function composeClassic(href) {
     if (__i_stringIndexOf(href, "blob:") === 0) {
       // Compose a new Blob from [payload, originalBlob], the Blob tracked
@@ -1016,7 +990,7 @@ function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): s
 
 /**
  * The URL to start a classic inline worker from: `href` (a parsed `blob:` or
- * `data:` URL, {@link inlineHref}) with the payload prepended, in a `blob:` URL.
+ * `data:` URL, {@link parseScriptUrl}) with the payload prepended, in a `blob:` URL.
  * Null only for a `blob:` URL whose Blob can't be reached (Known Limitations
  * #1), which the caller starts as it is. Anything else GeoSpoof can't compose,
  * a `data:` URL the browser can't decode included, is {@link UNLOADABLE_DATA_URL}:
@@ -1035,17 +1009,19 @@ function composeClassicInline(href: string, payload: string): string | null {
 
 /**
  * Construct a classic or module inline worker from what composition gave:
- * null starts the page's URL (a `blob:` URL whose Blob can't be reached),
- * {@link UNLOADABLE_DATA_URL} starts that (no retry), and anything else is a
- * composed URL ({@link constructComposed}).
+ * null starts the page's URL as it is (`asIs`, {@link startedAsIs}; a `blob:`
+ * URL whose Blob can't be reached), {@link UNLOADABLE_DATA_URL} starts that (no
+ * retry), and anything else is a composed URL ({@link constructComposed}, whose
+ * Trusted Types retry uses `pageUrl`, what the page passed).
  */
 function constructInline<T extends object>(
   construct: (url: unknown) => T,
   composed: string | null,
+  asIs: unknown,
   pageUrl: unknown,
   keep?: (instance: T, url: string) => T
 ): T {
-  if (composed === null) return construct(pageUrl);
+  if (composed === null) return construct(asIs);
   if (composed === UNLOADABLE_DATA_URL) return construct(composed);
   return constructComposed(construct, composed, pageUrl, keep);
 }
@@ -1261,6 +1237,20 @@ function scriptUrlString(url: unknown): string {
     : NativeString(url);
 }
 
+/**
+ * What to start the page's own URL with: the parsed URL when the page's string
+ * names the base URL itself (`""`, `"#x"`), so the browser doesn't parse it
+ * again against a base that page code running inside the native (an option
+ * member GeoSpoof leaves to it, a Trusted Types default policy) may have
+ * changed; otherwise the page's value, which no change of base can turn into a
+ * `blob:` URL ({@link ParsedScriptUrl.sameAsBase}).
+ */
+function startedAsIs(scriptURL: unknown, parsed: ParsedScriptUrl): unknown {
+  return typeof scriptURL === "string" && parsed.sameAsBase !== null
+    ? parsed.sameAsBase
+    : scriptURL;
+}
+
 function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   const RealWorker = realm.Worker;
   if (!RealWorker) return;
@@ -1294,18 +1284,24 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         objectPrototype
       );
       const urlStr = scriptUrlString(scriptURL);
-      // Decided from the URL as the browser parses it: a leading space, an
-      // upper-case scheme or a fragment doesn't change what loads.
-      const href = inlineHref(urlStr);
+      // Decided from the URL as the browser parses it: against the document's
+      // base URL, read now, after the options, as the native reads it. A
+      // leading space, an upper-case scheme or a fragment doesn't change what
+      // loads, and a `<base href>` that is a page-made `blob:` URL makes "#x"
+      // name that blob.
+      const base = documentBaseUrl(realm.target.document);
+      const parsed = parseScriptUrl(urlStr, base);
+      const href = parsed.inline;
+      const asIs = startedAsIs(scriptURL, parsed);
 
       // URL-based workers (http/https/relative): announce so Firefox's
       // webRequest filter patches the response, then pass through. Do
       // NOT rewrite to a blob — that would break `self.location` drift,
       // hit CSP worker-src restrictions, and make module imports fail.
       if (href === null) {
-        const announceUrl = resolveAnnounceableUrl(urlStr, realm.baseUrl());
+        const announceUrl = resolveAnnounceableUrl(urlStr, base ?? realm.baseUrl());
         if (announceUrl) announceWorkerFetch(announceUrl);
-        return construct(scriptURL);
+        return construct(asIs);
       }
 
       // Module workers with inline URLs: once the zone or language is known
@@ -1320,7 +1316,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         const patched = modulePayload
           ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, modulePayload + "\n")
           : null;
-        return constructInline(construct, patched, scriptURL, keepComposedUrl);
+        return constructInline(construct, patched, asIs, scriptURL, keepComposedUrl);
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -1343,10 +1339,11 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
       // worker becomes blob:, which a CSP that allows data: workers but not
       // blob: ones refuses (a known gap, not fixed here).
       const payload = generateInlineWorkerPayload(realm.baseUrl());
-      if (!payload) return construct(scriptURL);
+      if (!payload) return construct(asIs);
       return constructInline(
         construct,
         composeClassicInline(href, payload),
+        asIs,
         scriptURL,
         keepComposedUrl
       );
@@ -1393,22 +1390,27 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         objectPrototype
       );
       const urlStr = scriptUrlString(scriptURL);
-      const href = inlineHref(urlStr);
+      // Parsed against the document's base URL, after the options, as for
+      // Worker above.
+      const base = documentBaseUrl(realm.target.document);
+      const parsed = parseScriptUrl(urlStr, base);
+      const href = parsed.inline;
+      const asIs = startedAsIs(scriptURL, parsed);
 
       // URL-based: announce + pass through. Same rationale as Worker.
       if (href === null) {
-        const announceUrl = resolveAnnounceableUrl(urlStr, realm.baseUrl());
+        const announceUrl = resolveAnnounceableUrl(urlStr, base ?? realm.baseUrl());
         if (announceUrl) announceWorkerFetch(announceUrl);
-        return construct(scriptURL);
+        return construct(asIs);
       }
 
       if (copiedWorkerType(copiedOptions) === "module") {
-        return construct(scriptURL);
+        return construct(asIs);
       }
 
       const payload = generateInlineWorkerPayload(realm.baseUrl());
-      if (!payload) return construct(scriptURL);
-      return constructInline(construct, composeClassicInline(href, payload), scriptURL);
+      if (!payload) return construct(asIs);
+      return constructInline(construct, composeClassicInline(href, payload), asIs, scriptURL);
     } catch (err) {
       stripExtensionFramesFromStack(err);
       throw err;
@@ -1448,13 +1450,7 @@ export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
     target: win,
     Worker: typeof win.Worker === "function" ? win.Worker : undefined,
     SharedWorker: typeof win.SharedWorker === "function" ? win.SharedWorker : undefined,
-    baseUrl: () => {
-      try {
-        return win.document.baseURI;
-      } catch {
-        return window.location.href;
-      }
-    },
+    baseUrl: () => documentBaseUrl(win.document) ?? window.location.href,
     useRelay: false,
   };
   installBlobUrlTracking(win);

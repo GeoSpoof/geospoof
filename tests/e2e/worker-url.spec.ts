@@ -502,6 +502,141 @@ for (const realm of ONCE_REALMS) {
 }
 
 /**
+ * The zone each worker and worklet reads when its URL is relative and the
+ * document's base URL is a `blob:` URL the page made, including a base an
+ * option getter sets while the browser reads the options ("ran <zone>",
+ * "error", "no answer", or "threw <error>"). Self-contained: serialised into
+ * frames.
+ */
+async function baseUrlProbe(): Promise<Record<string, string>> {
+  const zone = "Intl.DateTimeFormat().resolvedOptions().timeZone";
+  const make = (code: string) => URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  const dedicated = make(`postMessage(${zone})`);
+  const shared = make(`onconnect = (e) => e.ports[0].postMessage(${zone})`);
+  const processor = make(
+    `registerProcessor("p", class extends AudioWorkletProcessor { constructor() { super(); this.port.postMessage(${zone}); } process() { return false; } });`
+  );
+  const wait = (w: Worker | SharedWorker, port: MessagePort | null) =>
+    new Promise<string>((resolve) => {
+      const target = port ?? (w as Worker);
+      target.onmessage = (e: MessageEvent<string>) => resolve(`ran ${e.data}`);
+      w.onerror = (e) => {
+        e.preventDefault();
+        resolve("error");
+      };
+      if (port) port.start();
+      setTimeout(() => resolve("no answer"), 5000);
+    });
+  const worker = async (url: string, options?: WorkerOptions) => {
+    const w = new Worker(url, options);
+    const outcome = await wait(w, null);
+    w.terminate();
+    return outcome;
+  };
+  const sharedWorker = (url: string, options: object) => {
+    const w = new SharedWorker(url, options);
+    return wait(w, w.port);
+  };
+  const addModule = async (url: string, options?: WorkletOptions) => {
+    const context = new OfflineAudioContext(1, 128, 44100);
+    await context.audioWorklet.addModule(url, options);
+    const node = new AudioWorkletNode(context, "p");
+    return new Promise<string>((resolve) => {
+      node.port.onmessage = (e: MessageEvent<string>) => resolve(`ran ${e.data}`);
+      setTimeout(() => resolve("no answer"), 5000);
+    });
+  };
+  const out: Record<string, string> = {};
+  const run = async (label: string, start: () => Promise<string>) => {
+    try {
+      out[label] = await start();
+    } catch (e) {
+      out[label] = `threw ${(e as Error).name}`;
+    }
+  };
+  const base = document.createElement("base");
+  document.head.appendChild(base);
+  base.href = dedicated;
+  await run("Worker classic #x", () => worker("#x"));
+  await run("Worker classic ' #x'", () => worker(" #x"));
+  await run("Worker module #x", () => worker("#x", { type: "module" }));
+  base.href = shared;
+  await run("SharedWorker #x", () => sharedWorker("#x", { name: `base ${Math.random()}` }));
+  base.href = processor;
+  await run("addModule #x", () => addModule("#x"));
+  // The browser parses the URL after it has read the options.
+  base.removeAttribute("href");
+  await run("Worker classic #x, base set by an option getter", () =>
+    worker("#x", {
+      get credentials() {
+        base.href = dedicated;
+        return undefined;
+      },
+    })
+  );
+  base.removeAttribute("href");
+  await run("addModule #x, base set by an option getter", () =>
+    addModule("#x", {
+      get credentials() {
+        base.href = processor;
+        return undefined;
+      },
+    })
+  );
+  // Chromium reads two more SharedWorker members, which GeoSpoof leaves to it.
+  base.removeAttribute("href");
+  await run("SharedWorker #x, base set by an extendedLifetime getter", () =>
+    sharedWorker("#x", {
+      name: `base ${Math.random()}`,
+      get extendedLifetime() {
+        base.href = shared;
+        return undefined;
+      },
+    })
+  );
+  base.remove();
+  return out;
+}
+
+for (const realm of ["top", "same-origin frame"] as const) {
+  test(`worker and worklet URLs are parsed against the document's base URL (${realm})`, async ({
+    context,
+    reference,
+    server,
+  }) => {
+    test.setTimeout(120_000);
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+      .toBe(SPOOF.timezone.identifier);
+    const native = await reference.newPage();
+    await native.goto(`${server.origin}/blank`);
+    const expected = await runInRealm(native, realm, baseUrlProbe);
+    const actual = await runInRealm(page, realm, baseUrlProbe);
+    await native.close();
+    expect(expected["Worker classic #x"]).toBe(`ran ${REAL_TZ}`);
+    expect(expected["addModule #x, base set by an option getter"]).toBe(`ran ${REAL_TZ}`);
+    // An unknown member's getter runs inside the native, after GeoSpoof has
+    // read the base: the worker then starts from the URL as it was, and fails
+    // to load, rather than from a base the getter chose.
+    const late = "SharedWorker #x, base set by an extendedLifetime getter";
+    const [expectedLate, actualLate] = [expected[late], actual[late]];
+    delete expected[late];
+    delete actual[late];
+    const spoofed = Object.fromEntries(
+      Object.entries(expected).map(([label, outcome]) => [
+        label,
+        outcome.replaceAll(REAL_TZ, SPOOF.timezone.identifier),
+      ])
+    );
+    expect(actual).toEqual(spoofed);
+    expect(expectedLate).toBe(`ran ${REAL_TZ}`);
+    expect(actualLate).not.toBe(`ran ${REAL_TZ}`);
+  });
+}
+
+/**
  * What the browser reads from a worker's options and new.target: the members
  * of the options object it reads, in order, for `blob:` and URL-based Worker
  * and SharedWorker; and the prototype of an instance made with a `new.target`
@@ -541,6 +676,27 @@ function optionsReadProbe(): Promise<Record<string, string>> {
       } catch (e) {
         out[`${name} ${kind} reads`] = `threw ${(e as Error).name}: ${log.join(",")}`;
       }
+    }
+  }
+  if (typeof SharedWorker === "function") {
+    // The receiver an inherited member's getter sees (Chromium reads members
+    // GeoSpoof doesn't know).
+    const seen: string[] = [];
+    const options: object = Object.create({
+      get extendedLifetime() {
+        seen.push(this === options ? "the options" : "another object");
+        return undefined;
+      },
+      get sameSiteCookies() {
+        seen.push(this === options ? "the options" : "another object");
+        return undefined;
+      },
+    }) as object;
+    try {
+      new SharedWorker(blobUrl, options);
+      out["SharedWorker inherited getters see"] = seen.join(",");
+    } catch (e) {
+      out["SharedWorker inherited getters see"] = `threw ${(e as Error).name}`;
     }
   }
   const prototypeOf = (label: string, proto: unknown) => {

@@ -78,7 +78,8 @@ describe("Safari inline module workers", () => {
     new (window.Worker as unknown as WorkerCtor)(url, { type: "module" });
     const last = constructed[constructed.length - 1];
     expect(last.url).not.toBe(url);
-    expect(last.options).toEqual({ type: "module" });
+    // A copy the browser reads the members from.
+    expect((last.options as { type?: unknown }).type).toBe("module");
     const blob = minted.get(last.url) as Blob;
     expect(blob.type).toBe("text/javascript");
     const text = await blob.text();

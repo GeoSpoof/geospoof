@@ -1,5 +1,7 @@
 /**
- * Reading and composing the `data:` and `blob:` URLs of inline workers.
+ * Reading and composing the `data:` and `blob:` URLs of inline workers, and
+ * reading a worker's or worklet's URL and options as the browser reads them
+ * ({@link parseScriptUrl}, {@link copyOptions}).
  *
  * A page passes a string; the browser parses it as a URL and, for `data:`,
  * decodes it with the fetch `data:` URL processor. GeoSpoof must reach the
@@ -28,7 +30,12 @@ import {
   NativeTextDecoder,
   NativeUint8Array,
   NativeURL,
+  ObjectCreate,
+  ObjectGetOwnPropertyDescriptor,
+  ReflectGet,
   StringFromCharCode,
+  createProxy,
+  nativeCall,
   stringCharCodeAt,
   stringIndexOf,
   stringSlice,
@@ -53,21 +60,116 @@ export const MAX_DATA_URL = 2_000_000;
  */
 export const UNLOADABLE_DATA_URL = "data:text/javascript;base64,=";
 
+/** `Node.prototype.baseURI`'s getter, taken before any page script can replace it. */
+const baseURIGetter = ((): ((this: unknown) => unknown) | undefined => {
+  try {
+    const NodeCtor = (globalThis as { Node?: { prototype: object } }).Node;
+    const descriptor = NodeCtor
+      ? ObjectGetOwnPropertyDescriptor(NodeCtor.prototype, "baseURI")
+      : undefined;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the document as `this`
+    const get: unknown = descriptor ? descriptor.get : undefined;
+    return typeof get === "function" ? (get as (this: unknown) => unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
 /**
- * The parsed URL, without its fragment, when it is a `blob:` or `data:` URL,
- * else null (a relative or http(s) URL, or one that doesn't parse). Only an
- * absolute URL can have either scheme, so no base URL is needed.
+ * `doc`'s base URL, read with the getter captured at install, which a page's
+ * replacement of `baseURI` doesn't reach; undefined where it can't be read. A
+ * worker or worklet URL is parsed against it.
  */
-export function inlineHref(url: string): string | null {
+export function documentBaseUrl(doc: unknown): string | undefined {
+  if (baseURIGetter === undefined) return undefined;
+  try {
+    const base = nativeCall(baseURIGetter, doc);
+    return typeof base === "string" ? base : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function withoutFragment(href: string): string {
+  const hash = stringIndexOf(href, "#");
+  return hash === -1 ? href : stringSlice(href, 0, hash);
+}
+
+/** A worker or worklet URL as the browser parses it ({@link parseScriptUrl}). */
+export interface ParsedScriptUrl {
+  /** The parsed `blob:` or `data:` URL without its fragment, else null. */
+  inline: string | null;
+  /**
+   * The parsed URL when it is the base URL itself, give or take a fragment
+   * (`""`, `"#x"`), else null. Only such a URL can name another script once
+   * the base changes, by naming a `blob:` base: no other relative URL parses
+   * against a `blob:` URL, and an absolute one doesn't depend on the base.
+   */
+  sameAsBase: string | null;
+}
+
+/**
+ * `url` parsed as the browser parses a worker or worklet URL: against `base`,
+ * the document's base URL ({@link documentBaseUrl}), read when the native
+ * reads it, after the options. A page's `<base href>` can be one of its own
+ * `blob:` URLs, and a fragment-only URL then names that blob.
+ */
+export function parseScriptUrl(url: string, base: string | undefined): ParsedScriptUrl {
   let href: string;
   try {
-    href = urlHref(new NativeURL(url));
+    href = urlHref(base === undefined ? new NativeURL(url) : new NativeURL(url, base));
   } catch {
-    return null;
+    return { inline: null, sameAsBase: null };
   }
-  const hash = stringIndexOf(href, "#");
-  if (hash !== -1) href = stringSlice(href, 0, hash);
-  return stringStartsWith(href, "blob:") || stringStartsWith(href, "data:") ? href : null;
+  const bare = withoutFragment(href);
+  const inline = stringStartsWith(bare, "blob:") || stringStartsWith(bare, "data:") ? bare : null;
+  let sameAsBase: string | null = null;
+  if (base !== undefined) {
+    try {
+      if (withoutFragment(urlHref(new NativeURL(base))) === bare) sameAsBase = href;
+    } catch {
+      // A base that doesn't parse names nothing.
+    }
+  }
+  return { inline, sameAsBase };
+}
+
+/**
+ * The parsed URL, without its fragment, when it is a `blob:` or `data:` URL,
+ * else null (a relative or http(s) URL, or one that doesn't parse), parsed
+ * against `base` when one is given ({@link parseScriptUrl}).
+ */
+export function inlineHref(url: string, base?: string): string | null {
+  return parseScriptUrl(url, base).inline;
+}
+
+/**
+ * A dictionary argument (a worker's or worklet's options) read once, as the
+ * native reads it: each of `keys`, in order, converted to a string (a symbol
+ * throws, `undefined` stays `undefined`), then held where no page code can
+ * change it. The native reads those from the copy without running page code,
+ * so GeoSpoof and the browser can't see two different answers. Any other
+ * member the browser reads (Chromium's `SharedWorker` reads `extendedLifetime`
+ * and `sameSiteCookies`) is read from the page's object by the browser, once,
+ * after these, with the page's object as the getter's receiver, as natively.
+ * Anything that isn't an object (`undefined`, `null`, a `SharedWorker` name)
+ * is the native's to convert or refuse, and runs no page code.
+ */
+export function copyOptions(options: unknown, keys: readonly string[]): unknown {
+  if ((typeof options !== "object" || options === null) && typeof options !== "function") {
+    return options;
+  }
+  const page: object = options;
+  const values = ObjectCreate(null) as Record<string, string | undefined>;
+  for (let i = 0; i < keys.length; i++) {
+    const value: unknown = (page as Record<string, unknown>)[keys[i]];
+    values[keys[i]] = value === undefined ? undefined : `${value as string}`;
+  }
+  return createProxy(ObjectCreate(null) as object, {
+    get(_target, key) {
+      return key in values ? values[key as string] : (ReflectGet(page, key, page) as unknown);
+    },
+  });
 }
 
 function hexValue(c: number): number {
