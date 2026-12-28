@@ -634,7 +634,7 @@ Holds dedicated inline workers created before settings arrive: the relay source 
 
 #### worker-data-url.ts
 
-Composes a patched `data:` URL from a page's `data:` URL, with the 2,000,000-character guard (`MAX_DATA_URL`) on the parsed URL; used by the relay and the nested wrapper (`COMPOSE_DATA_SOURCE`).
+Reads a worker's or worklet's URL and options as the browser does: the URL parsed against the document's base URL (`parseScriptUrl`, `documentBaseUrl`, read with a getter captured before page scripts run, after the options), and the options read once (`copyOptions`). Decodes `data:` URLs as the fetch `data:` URL processor does (`decodeDataUrl`), and composes a patched `data:` URL from a page's `data:` URL, with the 2,000,000-character guard (`MAX_DATA_URL`) on the parsed URL; used by the relay and the nested wrapper (`COMPOSE_DATA_SOURCE`).
 
 #### worker-payload.ts
 

@@ -62,7 +62,12 @@ import {
 } from "@/shared/intrinsics";
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
-import { UNLOADABLE_DATA_URL, inlineHref } from "./worker-data-url";
+import {
+  UNLOADABLE_DATA_URL,
+  copyOptions,
+  documentBaseUrl,
+  parseScriptUrl,
+} from "./worker-data-url";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -186,7 +191,7 @@ const UNLOADABLE: Composed = { url: UNLOADABLE_DATA_URL, release: () => {} };
 
 /**
  * The page's worklet module behind an import of the payload module, in a URL
- * of the page's scheme (`url` is parsed, `inlineHref`). Null when a `blob:`
+ * of the page's scheme (`url` is parsed, `parseScriptUrl`). Null when a `blob:`
  * URL's Blob can't be reached or the source isn't a JavaScript MIME type (the
  * browser then refuses it), {@link UNLOADABLE} for a `data:` URL the browser
  * can't decode either.
@@ -230,7 +235,7 @@ function composeWorkletModule(
 
 /**
  * A module worker's source with the payload prepended, in a URL of the page's
- * scheme (`url` is parsed, `inlineHref`), or null to leave the worker as it is
+ * scheme (`url` is parsed, `parseScriptUrl`), or null to leave the worker as it is
  * (nothing to apply yet, a `blob:` URL's Blob can't be reached, or it isn't a
  * JavaScript MIME type). A `data:` URL the browser can't decode either, or a
  * failure composing, gives {@link UNLOADABLE_DATA_URL}, never the page's URL
@@ -266,6 +271,8 @@ export function patchedModuleWorkerUrl(
   return null;
 }
 
+/** `WorkletOptions`' members. */
+const WORKLET_OPTION_KEYS = ["credentials"] as const;
 /**
  * Wrap `realm`'s `Worklet.prototype.addModule`. No-op where the realm has no
  * `Worklet`.
@@ -335,23 +342,34 @@ export function installWorkletPatchingOn(
       try {
         // An object (a URL, a String, anything with a toString) is converted
         // here, once, and the native method is handed that string: converting
-        // it again could name a different module. A missing or primitive
-        // argument goes through as it is, and throws as it would.
+        // it again could name a different module. The options are read next,
+        // once ({@link copyOptions}). A missing or primitive argument goes
+        // through as it is, and throws as it would.
         const moduleURL = args[0];
         const isObject =
           (typeof moduleURL === "object" && moduleURL !== null) || typeof moduleURL === "function";
         if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);
         let url: string;
+        let options: unknown;
         try {
           url = isObject ? NativeString(moduleURL) : moduleURL;
+          options = args.length > 1 ? copyOptions(args[1], WORKLET_OPTION_KEYS) : undefined;
         } catch (err) {
           // Natively a rejection, not a throw.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
           return new NativePromise<void>((_, reject) => reject(err));
         }
-        const converted = isObject ? (args.length > 1 ? [url, args[1]] : [url]) : args;
-        // Decided from the URL as the browser parses it.
-        const href = inlineHref(url);
+        // Decided from the URL as the browser parses it: against the
+        // document's base URL, read after the options, as the native reads
+        // it. A URL naming the base itself is handed over parsed, so it can't
+        // name another module if the base changes later.
+        const parsed = parseScriptUrl(
+          url,
+          documentBaseUrl((realm as { document?: unknown }).document)
+        );
+        const asIs = parsed.sameAsBase ?? url;
+        const converted = args.length > 1 ? [asIs, options] : [asIs];
+        const href = parsed.inline;
         if (href === null) return callAddModule(this, converted);
         if (settingsReceived || spoofingEnabled) return load(this, href, converted);
         // Settings not here yet, and no seed: wait, so the module doesn't start
