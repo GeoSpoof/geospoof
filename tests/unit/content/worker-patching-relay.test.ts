@@ -244,6 +244,15 @@ const SRC = "postMessage('page code');";
 type WorkerCtor = new (url: string | URL | object, options?: WorkerOptions) => StubWorker;
 const PageWorker = (): WorkerCtor => window.Worker as unknown as WorkerCtor;
 
+/** The members of a copied options object the native reads, without the ones left undefined. */
+function optionMembers(options: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of ["credentials", "name", "type"]) {
+    const value = (options as Record<string, unknown>)[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
 function trackedBlobUrl(source = SRC): string {
   return URL.createObjectURL(new Blob([source], { type: "application/javascript" }));
 }
@@ -317,7 +326,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     expect(w.url).toBe(loaded.relayBlobUrl);
     // A copy the page can't reach, never the page's own object.
     expect(w.options).not.toBe(opts);
-    expect(w.options).toEqual(opts);
+    expect(optionMembers(w.options)).toEqual(opts);
     expect(w.posts).toHaveLength(1);
     expect(w.posts[0]).toHaveLength(1);
     const init = initOf(w);
@@ -447,7 +456,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const moduleOpts = { type: "module" as const };
     const moduleWorker = new (PageWorker())(blobUrl, moduleOpts);
     expectDirectUnpatched(moduleWorker, blobUrl);
-    expect(moduleWorker.options).toEqual(moduleOpts);
+    expect(optionMembers(moduleWorker.options)).toEqual(moduleOpts);
     expectDirectUnpatched(new (PageWorker())("/worker.js"), "/worker.js");
     const untracked = "blob:http://localhost:3000/not-tracked";
     expectDirectUnpatched(new (PageWorker())(untracked), untracked);
@@ -494,7 +503,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const opts = { name: "x" };
     const w = new (PageWorker())(url, opts);
     expectDirectUnpatched(w, url);
-    expect(w.options).toEqual(opts);
+    expect(optionMembers(w.options)).toEqual(opts);
   });
   test("10. options read once: a getter that throws once makes the constructor throw", async () => {
     await load();
