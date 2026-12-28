@@ -112,3 +112,28 @@ describe("the payload has no per-frame field", () => {
     expect(sub).toEqual(top);
   });
 });
+
+describe("seedMessagesFor: the adopted payload over the seed channel", () => {
+  test("the zone, language and WebRTC flag, in the seed format, scope any", async () => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    const { seedMessage } = await import("@/shared/seed/catalog");
+    expect(
+      seedMessagesFor({
+        enabled: true,
+        timezone: { identifier: "Asia/Tokyo" },
+        locale: { tag: "ja-JP", languages: ["ja-JP", "ja"] },
+        webrtcProtection: true,
+      })
+    ).toEqual([
+      seedMessage.scope("any"),
+      seedMessage.zone("Asia/Tokyo"),
+      seedMessage.locale("ja-JP", ["ja-JP", "ja"]),
+      seedMessage.webrtc(),
+    ]);
+  });
+  test("only what the payload has; nothing with protection off", async () => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    expect(seedMessagesFor({ enabled: true, timezone: null })).toEqual(["s:a"]);
+    expect(seedMessagesFor({ enabled: false, timezone: { identifier: "Asia/Tokyo" } })).toEqual([]);
+  });
+});

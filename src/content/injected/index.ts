@@ -88,16 +88,13 @@
 //    click/keydown, used by anti-bot code) are never affected.
 //
 // ────────────────────────────────────────────────────────────────────
-
-// 0. Frames the parent already patched. With `match_origin_as_fallback` the
-//    browser runs this script in same-origin `about:blank` and `about:srcdoc`
-//    frames too, which the parent's iframe patching (step 12) already covers.
-//    Installing a second set of overrides there stacks one `Date` wrapper on
-//    another and shifts local-time construction twice, so nothing below runs
-//    in such a frame (see `content/frame-guard.ts`).
-//    Not Safari, whose manifest doesn't set the key and is unchanged.
-import { isParentPatchedFrame } from "@/content/frame-guard";
-const active = __SAFARI__ || !isParentPatchedFrame();
+// 0. Every document this script runs in installs the overrides, frames
+//    included: the browser runs it at document_start, before any of the
+//    page's code can reach the realm, including code that runs inside the
+//    insertion that created a frame. Where the parent's iframe patching
+//    (step 12) reaches the realm too, it patches it once, which is single
+//    over this layer because the parent computes local time from its own
+//    closure (`realm-guard.ts`).
 
 // 1. Settings listener — MUST be installed first so the window is ready
 //    to receive the CustomEvent from the content script as early as
@@ -111,13 +108,13 @@ const active = __SAFARI__ || !isParentPatchedFrame();
 //    script's module init gives us the widest possible window to
 //    catch the first dispatch on the first try.
 import { installSettingsListener } from "./settings-listener";
-if (active) installSettingsListener();
+installSettingsListener();
 
 // 2. Function masking infrastructure — toString masking must be installed
 //    before any of the behaviour-modifying overrides so that every
 //    subsequent override is indistinguishable from native code.
 import { initFunctionMasking } from "./function-masking";
-if (active) initFunctionMasking();
+initFunctionMasking();
 
 // 2b. Error-report sanitizer — installed right after function masking (so the
 //     self-URL is captured) and BEFORE any behaviour override can throw. Closes
@@ -127,7 +124,7 @@ if (active) initFunctionMasking();
 //     in every frame, including cross-origin) because Date/Intl overrides throw
 //     there too. A no-op on engines that anonymize content-script frames.
 import { installErrorReportSanitizer } from "./error-report-sanitizer";
-if (active) installErrorReportSanitizer();
+installErrorReportSanitizer();
 
 // 3. State module loads eagerly — original API references are captured at
 //    import time, before any overrides replace them.
@@ -139,20 +136,20 @@ import "./state";
 //     WebRTC flag on the document's private seed event. The listener applies them
 //     synchronously, before the page's first script (issue #295).
 import { installSeedListener } from "./seed";
-if (active) installSeedListener();
+installSeedListener();
 
 // 4. Date constructor override — must precede other Date-related overrides
 //    so the global Date is replaced before anything else uses it.
 import { installDateConstructor } from "./date-constructor";
-if (active) installDateConstructor();
+installDateConstructor();
 
 // 5. Geolocation overrides
 import { installGeolocationOverrides } from "./geolocation";
-if (active) installGeolocationOverrides();
+installGeolocationOverrides();
 
 // 6. Permissions override
 import { installPermissionsOverride } from "./permissions";
-if (active) installPermissionsOverride();
+installPermissionsOverride();
 
 // 6b. Locale overrides (navigator.language/languages, the Intl constructors
 //     other than DateTimeFormat, and the toLocale*/localeCompare family).
@@ -161,30 +158,29 @@ if (active) installPermissionsOverride();
 //     get their locale injection inside their EXISTING timezone-aware wrappers
 //     (steps 7 and 8) rather than being wrapped a second time here.
 import { installLocaleOverrides } from "./locale-overrides";
-if (active) installLocaleOverrides();
+installLocaleOverrides();
 
 // 7. Timezone overrides (getTimezoneOffset and Intl.DateTimeFormat)
 import { installTimezoneOverrides } from "./timezone-overrides";
-if (active) installTimezoneOverrides();
-
+installTimezoneOverrides();
 // 8. Date formatting overrides (toString, toDateString, toTimeString, toLocale*)
 import { installDateFormattingOverrides } from "./date-formatting";
-if (active) installDateFormattingOverrides();
+installDateFormattingOverrides();
 
 // 9. Date getter overrides (getHours, getMinutes, getDate, etc.)
 import { installDateGetterOverrides } from "./date-getters";
-if (active) installDateGetterOverrides();
+installDateGetterOverrides();
 
 // 10. Date setter overrides (setHours, setMinutes, setDate, etc.)
 //     Installed AFTER the getters so multi-argument setters that
 //     preserve omitted components read through the spoofed getters
 //     when they fall back to "current" values.
 import { installDateSetterOverrides } from "./date-setters";
-if (active) installDateSetterOverrides();
+installDateSetterOverrides();
 
 // 11. Temporal API overrides (feature-detected, no-ops if unavailable)
 import { installTemporalOverrides } from "./temporal";
-if (active) installTemporalOverrides();
+installTemporalOverrides();
 
 // ── Frame context detection ──────────────────────────────────────────
 // Determine whether this script is running in a cross-origin frame.
@@ -219,22 +215,22 @@ import {
   installPluginFramePatching,
   installWindowOpenPatching,
 } from "./iframe-patching";
-if (active && !isCrossOriginFrame) installIframePatching();
-if (__SAFARI__ && active && !isCrossOriginFrame) installPluginFramePatching(window);
+if (!isCrossOriginFrame) installIframePatching();
+if (__SAFARI__ && !isCrossOriginFrame) installPluginFramePatching(window);
 
 // 12b. window.open() / document.open(): patch the window before the page gets
 //      it. In cross-origin frames too, unlike iframe patching: a frame can open
 //      a blank window of its own origin and read it.
-if (active) installWindowOpenPatching();
+installWindowOpenPatching();
 
 // 13. DOM insertion wrapping and MutationObserver fallback
 import { installDomInsertionWrapping } from "./dom-insertion";
-if (active && !isCrossOriginFrame) installDomInsertionWrapping();
+if (!isCrossOriginFrame) installDomInsertionWrapping();
 
 // 14. Document-level overrides (lastModified — ground-truth timezone
 //     surface used by TZP and similar fingerprinters)
 import { installDocumentOverrides } from "./document-overrides";
-if (active) installDocumentOverrides();
+installDocumentOverrides();
 
 // 15. Worker constructor interception. Wraps window.Worker and
 //     window.SharedWorker so that classic Workers get a timezone
@@ -249,7 +245,7 @@ if (active) installDocumentOverrides();
 //     inside third-party iframes (e.g. Cloudflare Turnstile) causes
 //     those scripts to detect tampering and break.
 import { installWorkerPatching } from "./worker-patching";
-if (active && (!isCrossOriginFrame || isPageAuthoredOpaqueDocument)) installWorkerPatching();
+if (!isCrossOriginFrame || isPageAuthoredOpaqueDocument) installWorkerPatching();
 
 // 16. WebRTC IP-leak protection. Wraps RTCPeerConnection so no ICE
 //     candidates ever gather when the user enables WebRTC Protection
@@ -259,7 +255,7 @@ if (active && (!isCrossOriginFrame || isPageAuthoredOpaqueDocument)) installWork
 //     constructor/getStats call so toggling the protection in the
 //     popup takes effect for new peer connections without a reload.
 import { installWebRTCOverride } from "./webrtc";
-if (active) installWebRTCOverride();
+installWebRTCOverride();
 
 // 18. XSLT / EXSLT date-time override. Wraps XSLTProcessor's transform
 //     methods so EXSLT's date:date-time() — which emits the real system
@@ -267,19 +263,19 @@ if (active) installWebRTCOverride();
 //     rewritten into the spoofed zone. Gecko-only in effect (Chromium/WebKit
 //     don't ship the EXSLT date extension); a harmless no-op elsewhere.
 import { installXsltOverrides } from "./xslt-overrides";
-if (active) installXsltOverrides();
+installXsltOverrides();
 
 // 19. Early seeds that ran before the listener was installed, as on WebKit
 //     (`shared/seed/event.ts`). After every override, so they apply as the
 //     ones that arrive later do.
 import { requestQueuedSeeds } from "./channel";
-if (active) requestQueuedSeeds();
+requestQueuedSeeds();
 
 import { createLogger } from "@/shared/utils/debug-logger";
 import { installActivationResponder } from "@/content/activation-responder";
 import { settingsReceived, spoofedLocation, spoofingEnabled } from "./state";
 const logger = createLogger("INJ");
-if (active) logger.info("Geolocation API overrides installed");
+logger.info("Geolocation API overrides installed");
 
 // The activation page must be acknowledged by the MAIN-world engine, not the
 // isolated relay. Installing this only after every override above has returned
@@ -287,9 +283,7 @@ if (active) logger.info("Geolocation API overrides installed");
 // the live state bindings also keep it silent until real, enabled settings with
 // a selected location have arrived. The responder discloses no settings or
 // coordinates and is restricted to the dedicated first-party top-level route.
-if (active) {
-  installActivationResponder(
-    () => settingsReceived && spoofingEnabled && spoofedLocation !== null,
-    (message) => logger.debug(message)
-  );
-}
+installActivationResponder(
+  () => settingsReceived && spoofingEnabled && spoofedLocation !== null,
+  (message) => logger.debug(message)
+);

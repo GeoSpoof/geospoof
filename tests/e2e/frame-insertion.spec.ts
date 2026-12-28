@@ -111,3 +111,239 @@ test("every insertion path gives a frame the spoofed zone", async ({ context, se
   })()`);
   expect(seen).toEqual(Object.fromEntries(Object.keys(WAYS).map((name) => [name, SPOOFED])));
 });
+
+/** `read(w)`: the realm's zone and the minutes between local noon there and Tokyo noon. */
+const READ_FN = `(w) => { try { return w.Intl.DateTimeFormat().resolvedOptions().timeZone + " " + (new w.Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000; } catch (e) { return "error " + e.name; } }`;
+const OK = `${SPOOF.timezone.identifier} 0`;
+
+async function spoofed(
+  context: import("@playwright/test").BrowserContext,
+  origin: string
+): Promise<import("@playwright/test").Page> {
+  const page = await context.newPage();
+  await page.goto(`${origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  return page;
+}
+
+test("page code that runs inside the insertion reads the new frame spoofed", async ({
+  context,
+  server,
+}) => {
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(() => {
+    const read = ${READ_FN};
+    const out = {};
+    let ce = null;
+    customElements.define("gs-n1-el", class extends HTMLElement {
+      connectedCallback() { ce = read(frames[frames.length - 1]); }
+    });
+    const frag = document.createDocumentFragment();
+    frag.appendChild(document.createElement("iframe"));
+    frag.appendChild(document.createElement("gs-n1-el"));
+    document.body.append(frag);
+    out.customElement = ce;
+    const frag2 = document.createDocumentFragment();
+    frag2.appendChild(document.createElement("iframe"));
+    const script = document.createElement("script");
+    script.textContent = "window.__fragRead = (" + ${JSON.stringify(READ_FN)} + ")(frames[frames.length - 1])";
+    frag2.appendChild(script);
+    document.body.append(frag2);
+    out.fragmentScript = window.__fragRead;
+    let load = "no load";
+    const f = document.createElement("iframe");
+    const index = frames.length;
+    f.addEventListener("load", () => { if (load === "no load") load = read(frames[index]); });
+    document.body.appendChild(f);
+    out.loadEvent = load;
+    const host = document.createElement("iframe");
+    document.body.appendChild(host);
+    const d = frames[frames.length - 1].document;
+    d.open();
+    d.write("<!doctype html><body><iframe></iframe><script>parent.__writeRead = (" + ${JSON.stringify(READ_FN)} + ")(frames[0])</scr" + "ipt></body>");
+    d.close();
+    out.documentWrite = window.__writeRead;
+    return out;
+  })()`);
+  expect(seen).toEqual({ customElement: OK, fragmentScript: OK, loadEvent: OK, documentWrite: OK });
+});
+
+test("a frame inserted with its src, read by page code inside the insertion", async ({
+  context,
+  server,
+}) => {
+  test.info().annotations.push({
+    type: "known limitation",
+    description:
+      "A frame inserted with a URL set has an initial document the browser runs no extension script in; page code that runs inside the insertion can read it before the insertion returns. docs/API.md Known Limitations #4.",
+  });
+  test.fail();
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(() => {
+    const read = ${READ_FN};
+    let ce = null;
+    customElements.define("gs-n1-src", class extends HTMLElement {
+      connectedCallback() { ce = read(frames[frames.length - 1]); }
+    });
+    const frag = document.createDocumentFragment();
+    const f = document.createElement("iframe");
+    f.src = "/blank";
+    frag.appendChild(f);
+    frag.appendChild(document.createElement("gs-n1-src"));
+    document.body.append(frag);
+    return ce;
+  })()`);
+  expect(seen).toBe(OK);
+});
+
+test("srcdoc frames placed in shadow trees by every route report the spoofed zone", async ({
+  context,
+  server,
+}) => {
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(async () => {
+    const got = {};
+    addEventListener("message", (e) => { if (e.data && e.data.tag) got[e.data.tag] = e.data.read; });
+    const frame = (tag) => '<iframe srcdoc="<script>parent.postMessage({ tag: &quot;' + tag +
+      '&quot;, read: Intl.DateTimeFormat().resolvedOptions().timeZone + &quot; &quot; + (new Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000 }, &quot;*&quot;)</script>"></iframe>';
+    const h1 = document.body.appendChild(document.createElement("div"));
+    const r1 = h1.attachShadow({ mode: "closed" }); r1.innerHTML = "<span></span>";
+    r1.firstChild.insertAdjacentHTML("afterend", frame("insertAdjacentHTML"));
+    const h2 = document.body.appendChild(document.createElement("div"));
+    const r2 = h2.attachShadow({ mode: "closed" }); r2.innerHTML = "<span></span>";
+    r2.firstChild.outerHTML = frame("outerHTML");
+    const d = document.body.appendChild(document.createElement("div"));
+    d.setHTMLUnsafe('<div><template shadowrootmode="closed">' + frame("setHTMLUnsafe") + '</template></div>');
+    const doc = Document.parseHTMLUnsafe('<div id=h><template shadowrootmode="closed">' + frame("parseHTMLUnsafe") + '</template></div>');
+    document.body.append(doc.getElementById("h"));
+    const decoys = document.createElement("div");
+    const target = document.createElement("div");
+    target.attachShadow({ mode: "closed" }).innerHTML = frame("detachedBehindDecoys");
+    for (let i = 0; i < 70; i++) {
+      const decoy = document.createElement("div");
+      decoy.attachShadow({ mode: "closed" }).innerHTML = "<iframe></iframe>";
+      decoys.append(decoy);
+    }
+    document.body.append(target);
+    for (let i = 0; i < 60 && Object.keys(got).length < 5; i++) await new Promise((r) => setTimeout(r, 50));
+    return got;
+  })()`);
+  expect(seen).toEqual({
+    insertAdjacentHTML: OK,
+    outerHTML: OK,
+    setHTMLUnsafe: OK,
+    parseHTMLUnsafe: OK,
+    detachedBehindDecoys: OK,
+  });
+});
+
+test("javascript: frames placed in shadow trees read the spoofed zone", async ({
+  context,
+  server,
+}) => {
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(async () => {
+    const got = {};
+    addEventListener("message", (e) => { if (e.data && e.data.tag) got[e.data.tag] = e.data.read; });
+    // The URL's document reports from its own script; a frame in a shadow
+    // tree isn't in frames[n].
+    const js = (tag) => '<iframe src="javascript:\\'<script>top.postMessage({ tag: &quot;' + tag +
+      '&quot;, read: Intl.DateTimeFormat().resolvedOptions().timeZone + &quot; &quot; + (new Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000 }, &quot;*&quot;)</scr\\' + \\'ipt>\\'"></iframe>';
+    const h1 = document.body.appendChild(document.createElement("div"));
+    const r1 = h1.attachShadow({ mode: "closed" }); r1.innerHTML = "<span></span>";
+    r1.firstChild.insertAdjacentHTML("afterend", js("insertAdjacentHTML"));
+    const h2 = document.body.appendChild(document.createElement("div"));
+    const r2 = h2.attachShadow({ mode: "closed" }); r2.innerHTML = "<span></span>";
+    r2.firstChild.outerHTML = js("outerHTML");
+    const d = document.body.appendChild(document.createElement("div"));
+    d.setHTMLUnsafe('<div><template shadowrootmode="open">' + js("setHTMLUnsafeOpen") + '</template></div>');
+    const doc = Document.parseHTMLUnsafe('<div id=h><template shadowrootmode="open">' + js("parseHTMLUnsafeOpen") + '</template></div>');
+    document.body.append(doc.getElementById("h"));
+    for (let i = 0; i < 60 && Object.keys(got).length < 4; i++) await new Promise((r) => setTimeout(r, 50));
+    return got;
+  })()`);
+  expect(seen).toEqual({
+    insertAdjacentHTML: OK,
+    outerHTML: OK,
+    setHTMLUnsafeOpen: OK,
+    parseHTMLUnsafeOpen: OK,
+  });
+});
+
+test("a javascript: frame in a closed declarative shadow root", async ({ context, server }) => {
+  test.info().annotations.push({
+    type: "known limitation",
+    description:
+      "A closed shadow root the page's own HTML declares can't be read from outside, so a frame there that runs no extension script of its own isn't reached. docs/API.md Known Limitations #4.",
+  });
+  test.fail();
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(async () => {
+    const read = ${READ_FN};
+    const d = document.body.appendChild(document.createElement("div"));
+    d.setHTMLUnsafe('<div><template shadowrootmode="closed"><iframe src="javascript:\\'<p>j</p>\\'"></iframe></template></div>');
+    await new Promise((r) => setTimeout(r, 300));
+    return read(frames[frames.length - 1]);
+  })()`);
+  expect(seen).toBe(OK);
+});
+
+for (const early of [true, false]) {
+  test(`a frame the page changes inside its insertion stays single (early protection ${early ? "on" : "off"})`, async ({
+    context,
+    extension,
+    server,
+  }) => {
+    if (!early) {
+      const popup = await extension.openPopup();
+      await popup.evaluate(() =>
+        browser.runtime.sendMessage({ type: "SET_EARLY_PROTECTION", payload: { enabled: false } })
+      );
+      await popup.close();
+    }
+    const page = await spoofed(context, server.origin);
+    const changes = {
+      throwDTF: "W.Intl.DateTimeFormat = function DateTimeFormat() { throw new W.TypeError('p'); }",
+      throwTZO:
+        "W.Date.prototype.getTimezoneOffset = function getTimezoneOffset() { throw new W.TypeError('p'); }",
+      proxyLM:
+        "var P = W.Document.prototype, d = W.Object.getOwnPropertyDescriptor(P, 'lastModified'); W.Object.defineProperty(P, 'lastModified', { get: new W.Proxy(d.get, {}), set: undefined, configurable: true, enumerable: true })",
+    };
+    const seen = await page.evaluate(`(async () => {
+      const fields = (s) => { const m = /(\\d+)\\/(\\d+)\\/(\\d+) (\\d+):(\\d+)/.exec(s || ""); return m ? m.slice(1).join() : String(s); };
+      const read = (w) => {
+        const t = (f) => { try { return f(); } catch (e) { return "x" + e.name; } };
+        return [
+          t(() => (new w.Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000),
+          t(() => (new w.Date("2024-01-15T12:00:00").getTime() - ${TOKYO_NOON}) / 60000),
+          t(() => (w.Date.parse("2024-01-15T12:00:00") - ${TOKYO_NOON}) / 60000),
+          t(() => fields(w.document.lastModified) === fields(document.lastModified)),
+        ].join();
+      };
+      const out = {};
+      for (const [k, src] of Object.entries(${JSON.stringify(changes)})) {
+        const frag = document.createDocumentFragment();
+        const f = document.createElement("iframe");
+        const s = document.createElement("script");
+        s.textContent = "(function(){ var W = frames[frames.length - 1]; " + src + "; })()";
+        frag.append(f, s);
+        document.body.append(frag);
+        out[k] = read(f.contentWindow);
+        await new Promise((r) => setTimeout(r, 1500));
+        out[k + " later"] = read(f.contentWindow);
+      }
+      return out;
+    })()`);
+    const single = "0,0,0,true";
+    expect(seen).toEqual(
+      Object.fromEntries(
+        ["throwDTF", "throwTZO", "proxyLM"].flatMap((k) => [
+          [k, single],
+          [`${k} later`, single],
+        ])
+      )
+    );
+  });
+}

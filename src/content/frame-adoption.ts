@@ -52,6 +52,33 @@ export function parentDelivery<T>(win: Window): AppliedDelivery<T> | null {
   }
 }
 
+/** The parts of a payload the seed messages carry. */
+export interface SeedablePayload {
+  enabled: boolean;
+  timezone: { identifier: string } | null;
+  locale?: { tag: string; languages: readonly string[] } | null;
+  webrtcProtection?: boolean;
+}
+
+/**
+ * The adopted payload as seed messages (the format of `seedMessage` in
+ * `shared/seed/catalog.ts`, kept here so the content script doesn't carry the
+ * catalog): scope "any", then the zone, the Reported Language and WebRTC
+ * Protection where the payload has them. The settings channel hands a payload
+ * over in a microtask, after the insertion that created the frame has
+ * returned; the seed channel applies synchronously before the document's
+ * first script, so page code that runs inside the insertion already reads
+ * them. Nothing for a payload with protection off.
+ */
+export function seedMessagesFor(settings: SeedablePayload): string[] {
+  if (!settings.enabled) return [];
+  const out = ["s:a"];
+  if (settings.timezone) out.push(`z:${settings.timezone.identifier}`);
+  if (settings.locale) out.push(`l:${settings.locale.tag}|${settings.locale.languages.join(",")}`);
+  if (settings.webrtcProtection === true) out.push("w:1");
+  return out;
+}
+
 /**
  * Whether to drop a reply or push of `revision` because this subframe adopted
  * a payload of revision `held` while the page was prerendering.

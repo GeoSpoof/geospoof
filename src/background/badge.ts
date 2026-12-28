@@ -21,6 +21,7 @@ import { isRestrictedUrl } from "./tabs";
 import { loadSettings } from "./settings";
 import type { SiteResolution } from "@/shared/utils/site-locations";
 import { resolveSiteSettings, siteLocationDisplayName } from "@/shared/utils/site-locations";
+import { tabPageUrl } from "./tab-page-url";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { currentSiteGroups } from "./site-groups-store";
 
@@ -90,7 +91,9 @@ export async function updateBadge(): Promise<void> {
       if (tab.id == null) {
         continue;
       }
-      applyTabIndicator(tab.id, settings, tab.url);
+      // An `about:` tab is judged by the page that made it (`tabPageUrl`).
+      const url = tab.url?.startsWith("about:") ? await tabPageUrl(tab) : tab.url;
+      applyTabIndicator(tab.id, settings, url);
     }
   } catch (error) {
     logger.error("Failed to update badge:", error);

@@ -44,7 +44,6 @@ import {
   weakRefDeref,
   NativeError,
   NativeString,
-  NativeWeakSet,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
   addedNodesOf,
@@ -59,8 +58,6 @@ import {
   rememberPromiseRealm,
   stringSplit,
   tagNameOf,
-  weakSetAdd,
-  weakSetHas,
   weakMapGet,
   SymbolToPrimitive,
 } from "@/shared/intrinsics";
@@ -106,24 +103,23 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { installWindowOpenOn } from "./window-open";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
+import { claimRealm } from "./realm-guard";
 
 const logger = createLogger("INJ");
 
-// Track which iframe windows have already been patched to avoid re-patching
-const patchedIframeWindows = new NativeWeakSet<Window>();
-
 /**
- * Patch an iframe window's geolocation API and Function.prototype.toString
- * to use the shared spoofing state and override registry.
+ * Patch a frame's (or an opened window's) realm with this closure's overrides.
  *
- * Safe to call multiple times — subsequent calls for the same window are no-ops.
+ * Once per document (`realm-guard.ts`): a document seen before is left as it is.
+ * The patch is single over whatever the realm holds, its own GeoSpoof layer
+ * included, because every override here computes local time from this
+ * closure's own view. A frame whose document is replaced is patched again.
  */
 export function patchIframeWindow(iframeWindow: Window): void {
-  if (weakSetHas(patchedIframeWindows, iframeWindow)) {
-    logger.debug("[patchIframeWindow] already patched, skipping");
+  if (!claimRealm(iframeWindow)) {
+    logger.debug("[patchIframeWindow] document patched before, skipping");
     return;
   }
-  weakSetAdd(patchedIframeWindows, iframeWindow);
   // Saved now, while the frame's intrinsics are untouched: `promiseThen` needs
   // it to keep promises in the frame's realm.
   try {
@@ -997,8 +993,8 @@ function patchFrameElement(frame: Node): void {
 /**
  * Safari: WebKit runs no content script in an `about:blank` `<object>` or
  * `<embed>`, and gives it a window only when it loads, so it's patched then.
- * Chromium and Firefox run the extension's own scripts in these frames
- * (`frame-guard.ts`), and patching them here too would shift local times twice.
+ * Chromium and Firefox run the extension's own scripts in these frames from
+ * their creation.
  */
 export function installPluginFramePatching(win: Window): void {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
