@@ -53,6 +53,8 @@ import {
   getLongTimezoneName,
   deriveOffsetFromParts,
   getLocalDateViaOffset,
+  spoofedWallClock,
+  formatDateYear,
   getIntlBasedOffset,
 } from "./timezone-helpers";
 
@@ -123,11 +125,12 @@ export function installDateFormattingOverridesOn(
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
             // V8/JavaScriptCore: use shortOffset-derived local date (matches native getter path)
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
+            const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
+            const local = wall.local;
             const weekday = SHORT_DAYS[dateGetUTCDay(local)];
             const month = SHORT_MONTHS[dateGetUTCMonth(local)];
             const day = pad2(dateGetUTCDate(local));
-            const year = dateGetUTCFullYear(local);
+            const year = formatDateYear(dateGetUTCFullYear(local) + wall.years);
             const result = `${weekday} ${month} ${day} ${year}`;
             logger.trace("toDateString: spoofed", dateGetTime(this), true, result);
             return result;
@@ -137,7 +140,7 @@ export function installDateFormattingOverridesOn(
             const weekday = parts.weekday;
             const month = SHORT_MONTHS[parts.month - 1];
             const day = pad2(parts.day);
-            const year = parts.year;
+            const year = formatDateYear(parts.year);
             const result = `${weekday} ${month} ${day} ${year}`;
             logger.trace("toDateString: spoofed", dateGetTime(this), false, result);
             return result;
@@ -161,7 +164,8 @@ export function installDateFormattingOverridesOn(
       try {
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
+            const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
+            const local = wall.local;
             const offsetMinutes = getIntlBasedOffset(
               this,
               timezoneData.identifier,
@@ -170,7 +174,7 @@ export function installDateFormattingOverridesOn(
             const weekday = SHORT_DAYS[dateGetUTCDay(local)];
             const month = SHORT_MONTHS[dateGetUTCMonth(local)];
             const day = pad2(dateGetUTCDate(local));
-            const year = dateGetUTCFullYear(local);
+            const year = formatDateYear(dateGetUTCFullYear(local) + wall.years);
             const hours = pad2(dateGetUTCHours(local));
             const minutes = pad2(dateGetUTCMinutes(local));
             const seconds = pad2(dateGetUTCSeconds(local));
@@ -186,7 +190,7 @@ export function installDateFormattingOverridesOn(
             const weekday = parts.weekday;
             const month = SHORT_MONTHS[parts.month - 1];
             const day = pad2(parts.day);
-            const year = parts.year;
+            const year = formatDateYear(parts.year);
             const hours = pad2(parts.hour);
             const minutes = pad2(parts.minute);
             const seconds = pad2(parts.second);

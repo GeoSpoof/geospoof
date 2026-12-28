@@ -17,6 +17,7 @@ import {
   arrayFind,
   bareObject,
   dateGetTime,
+  dateSetUTCFullYear,
   dateTimeFormatFormatToParts,
   nativeCall,
   regExpTest,
@@ -174,6 +175,7 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
   }
 
   const fmt = formatterFor(partsFormatters, timezoneId, {
+    era: "short",
     weekday: "short",
     year: "numeric",
     month: "numeric",
@@ -193,7 +195,8 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
     minute = 0,
     second = 0;
   let weekday = "";
-
+  // en-US Gregorian eras are "AD" and "BC"; the year before 1 AD is 1 BC.
+  let beforeCommonEra = false;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     switch (p.type) {
@@ -209,6 +212,9 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
       case "weekday":
         weekday = p.value;
         break;
+      case "era":
+        beforeCommonEra = p.value === "BC";
+        break;
       case "hour":
         hour = NativeParseInt(p.value, 10);
         break;
@@ -223,7 +229,8 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
 
   // hour12:false with en-US can produce "24" for midnight — normalize to 0
   if (hour === 24) hour = 0;
-
+  // Astronomical numbering, as Date's own getters count: 1 BC is year 0.
+  if (beforeCommonEra) year = 1 - year;
   const result: ResolvedDateParts = { year, month, day, weekday, hour, minute, second };
 
   logger.trace("resolvePartsForDate:", epoch, timezoneId, year, month, day, hour, minute, second);
@@ -256,8 +263,7 @@ export function deriveOffsetFromParts(date: Date, timezoneId: string): number | 
   if (!parts) return undefined;
 
   // Construct a UTC date from the local wall-clock components.
-  // Date.UTC expects 0-indexed month.
-  const localAsUTC = DateUTC(
+  const localAsUTC = wallClockAsUtc(
     parts.year,
     parts.month - 1,
     parts.day,
@@ -288,6 +294,63 @@ export function deriveOffsetFromParts(date: Date, timezoneId: string): number | 
     offsetMinutes
   );
   return offsetMinutes;
+}
+
+/**
+ * The time value of a wall clock read as if it were UTC, with the year taken
+ * literally (`Date.UTC` maps 0-99 to 1900-1999) and valid at both ends of the
+ * range, where the wall clock of an instant can lie past ±8.64e15: the date
+ * is built 400 years nearer zero (a whole number of weeks, so month, day and
+ * weekday are the same) and shifted back. Numbers that large stay exact.
+ */
+function wallClockAsUtc(
+  year: number,
+  month0: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number
+): number {
+  const toward = year > 0 ? -400 : 400;
+  const tmp = new OriginalDate(DateUTC(2000, 0, 1, hour, minute, second));
+  dateSetUTCFullYear(tmp, year + toward, month0, day);
+  return dateGetTime(tmp) - (toward / 400) * FOUR_HUNDRED_YEARS_MS;
+}
+
+/** The last valid time value, and 400 Gregorian years (146,097 days) in ms. */
+export const MAX_TIME_VALUE = 8.64e15;
+export const FOUR_HUNDRED_YEARS_MS = 146097 * 86400000;
+
+/**
+ * The spoofed wall clock of `date` as a Date whose UTC getters read it, and
+ * how many years to add to its `getUTCFullYear()`. Where the wall clock lies
+ * past either end of the time range it is read 400 years nearer zero, which
+ * keeps the month, day, weekday and time, and `years` corrects the year.
+ */
+export function spoofedWallClock(
+  date: Date,
+  timezoneId: string,
+  fallbackOffset: number
+): { local: Date; years: number } {
+  const offsetMinutes = getIntlBasedOffset(date, timezoneId, fallbackOffset);
+  return wallClockAt(dateGetTime(date) + offsetMinutes * 60000);
+}
+
+/** `wall` (a wall clock as if UTC) as an in-range Date, and the years to add back. */
+export function wallClockAt(wall: number): { local: Date; years: number } {
+  if (wall > MAX_TIME_VALUE) {
+    return { local: new OriginalDate(wall - FOUR_HUNDRED_YEARS_MS), years: 400 };
+  }
+  if (wall < -MAX_TIME_VALUE) {
+    return { local: new OriginalDate(wall + FOUR_HUNDRED_YEARS_MS), years: -400 };
+  }
+  return { local: new OriginalDate(wall), years: 0 };
+}
+
+/** A year as `Date.prototype.toString` prints it: a sign if negative, then at least 4 digits. */
+export function formatDateYear(year: number): string {
+  const digits = stringPadStart(NativeString(year < 0 ? -year : year), 4, "0");
+  return year < 0 ? `-${digits}` : digits;
 }
 
 /** Parse a GMT offset string like "GMT+5:30" or "GMT-8" into fractional minutes from UTC.
@@ -358,7 +421,9 @@ export function getIntlBasedOffset(date: Date, timezoneId: string, fallbackOffse
 /**
  * Compute the local time in the spoofed timezone by shifting the UTC epoch
  * by the Intl-based offset. Returns a Date whose UTC methods give the
- * wall-clock time in the spoofed timezone.
+ * wall-clock time in the spoofed timezone, except its year at the ends of
+ * the time range, which `spoofedWallClock` corrects (month, day, weekday and
+ * time are right everywhere).
  *
  * This is the same offset used by getTimezoneOffset, guaranteeing consistency
  * across all Date API overrides.
@@ -368,8 +433,7 @@ export function getLocalDateViaOffset(
   timezoneId: string,
   fallbackOffset: number
 ): Date {
-  const offsetMinutes = getIntlBasedOffset(date, timezoneId, fallbackOffset);
-  return new OriginalDate(dateGetTime(date) + offsetMinutes * 60000);
+  return spoofedWallClock(date, timezoneId, fallbackOffset).local;
 }
 
 /** Convert an offset in minutes east of UTC to a `GMT±HHMM` string.
@@ -399,18 +463,26 @@ export function spoofedLocalToUtc(
   fallbackOffset: number
 ): number {
   if (NativeIsNaN(rawLocal)) return NaN;
-  let offset = getIntlBasedOffset(
-    new OriginalDate(rawLocal - fallbackOffset * 60000),
-    timezoneId,
-    fallbackOffset
-  );
+  let offset = offsetAt(rawLocal - fallbackOffset * 60000, timezoneId, fallbackOffset);
   let utcEpoch = rawLocal - offset * 60000;
-  const refined = getIntlBasedOffset(new OriginalDate(utcEpoch), timezoneId, fallbackOffset);
+  const refined = offsetAt(utcEpoch, timezoneId, fallbackOffset);
   if (refined !== offset) {
     offset = refined;
     utcEpoch = rawLocal - offset * 60000;
   }
   return utcEpoch;
+}
+
+/**
+ * The spoofed offset at the instant `ms`, taken at the nearer end of the time
+ * range when `ms` lies past it: a wall clock near either end can put a probe
+ * instant outside the range, and the zone's offset there is its earliest or
+ * latest one.
+ */
+export function offsetAt(ms: number, timezoneId: string, fallbackOffset: number): number {
+  const clamped =
+    ms > MAX_TIME_VALUE ? MAX_TIME_VALUE : ms < -MAX_TIME_VALUE ? -MAX_TIME_VALUE : ms;
+  return getIntlBasedOffset(new OriginalDate(clamped), timezoneId, fallbackOffset);
 }
 
 /** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
@@ -516,26 +588,17 @@ export function computeEpochAdjustment(
     // (c) Create a probe date at the estimated UTC instant for the spoofed timezone.
     //     fallbackOffset is positive-east (Intl convention), so subtract it to go from
     //     wall-clock to UTC in the spoofed timezone.
-    const probeDate = new OriginalDate(utcEpoch - fallbackOffset * 60000);
-
-    logger.trace(
-      "computeEpochAdjustment: inputs",
-      realOffset,
-      utcEpoch,
-      dateGetTime(probeDate),
-      fallbackOffset
-    );
-
+    const probe = utcEpoch - fallbackOffset * 60000;
+    logger.trace("computeEpochAdjustment: inputs", realOffset, utcEpoch, probe, fallbackOffset);
     // (d) Resolve the actual spoofed offset at the probe instant (positive = east).
-    let spoofedOffset = getIntlBasedOffset(probeDate, timezoneId, fallbackOffset);
+    let spoofedOffset = offsetAt(probe, timezoneId, fallbackOffset);
 
     // (e) Refine for DST boundary crossings: if the resolved offset differs
     //     from our initial estimate, the probe was at the wrong instant. Re-probe
     //     with the corrected offset.
     if (spoofedOffset !== fallbackOffset) {
-      const refinedProbe = new OriginalDate(utcEpoch - spoofedOffset * 60000);
       const originalOffset = spoofedOffset;
-      spoofedOffset = getIntlBasedOffset(refinedProbe, timezoneId, fallbackOffset);
+      spoofedOffset = offsetAt(utcEpoch - spoofedOffset * 60000, timezoneId, fallbackOffset);
       logger.debug("computeEpochAdjustment: DST refinement", originalOffset, spoofedOffset);
     }
 

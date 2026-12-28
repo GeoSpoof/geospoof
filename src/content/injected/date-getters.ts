@@ -50,9 +50,16 @@ import {
   originalGetDay,
   originalGetMonth,
   originalGetFullYear,
+  originalGetYear,
 } from "./state";
 import { installOverride } from "./function-masking";
-import { resolvePartsForDate, getLocalDateViaOffset, WEEKDAY_TO_NUMBER } from "./timezone-helpers";
+import {
+  resolvePartsForDate,
+  getLocalDateViaOffset,
+  spoofedWallClock,
+  WEEKDAY_TO_NUMBER,
+} from "./timezone-helpers";
+import { receiverTimeValue } from "./date-receiver";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -68,6 +75,8 @@ const logger = createLogger("INJ");
  * accidentally cross realms on the fallback call.
  */
 export interface DateGetterOriginals {
+  /** Annex B; absent where the realm has none. */
+  getYear?: (this: Date) => number;
   getHours: (this: Date) => number;
   getMinutes: (this: Date) => number;
   getSeconds: (this: Date) => number;
@@ -276,8 +285,8 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
       try {
         if (spoofingEnabled && timezoneData) {
           if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCFullYear(local);
+            const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
+            const val = dateGetUTCFullYear(wall.local) + wall.years;
             logger.trace("getFullYear: spoofed", dateGetTime(this), true, val);
             return val;
           }
@@ -297,8 +306,26 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
   } catch {
     // Failed to override — original remains in place
   }
+  // Annex B getYear: the spoofed full year minus 1900.
+  const nativeGetYear = originals.getYear;
+  if (typeof nativeGetYear === "function") {
+    try {
+      installOverride(proto, "getYear", function (this: Date): number {
+        if (!spoofingEnabled || !timezoneData) return nativeCall(nativeGetYear, this);
+        const time = receiverTimeValue(this);
+        if (time === undefined || time !== time) return nativeCall(nativeGetYear, this);
+        if (componentsViaShortOffset) {
+          const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
+          return dateGetUTCFullYear(wall.local) + wall.years - 1900;
+        }
+        const parts = resolvePartsForDate(this, timezoneData.identifier);
+        return parts ? parts.year - 1900 : nativeCall(nativeGetYear, this);
+      });
+    } catch {
+      // Failed to override — original remains in place
+    }
+  }
 }
-
 /**
  * Install Date getter overrides on the top-level `Date.prototype`.
  *
@@ -307,6 +334,7 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
  */
 export function installDateGetterOverrides(): void {
   installDateGetterOverridesOn(Date.prototype, {
+    getYear: originalGetYear,
     getHours: originalGetHours,
     getMinutes: originalGetMinutes,
     getSeconds: originalGetSeconds,

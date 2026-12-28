@@ -104,39 +104,42 @@ Installed on `Permissions.prototype` preserving native descriptor flags.
 
 Every argument is converted once, as the browser converts it, and by the realm's own builtins: the multi-argument form hands the page's arguments to that realm's `Date.UTC` (so `null`, `undefined` and missing arguments mean what they mean natively) and reads the result as a wall clock in the spoofed zone; an object argument is converted with one read of its `Symbol.toPrimitive`, or by the realm's `Date.prototype[Symbol.toPrimitive]`; `Date.parse` converts its argument to a string once and parses that string. A conversion that fails throws the browser's error from the realm the call was made in, and nothing is retried. The local setters (`setHours` … `setFullYear`) work the same way through the realm's `setUTC*` twins. In Chromium, the message for an object whose `Symbol.toPrimitive` isn't callable can describe a few kinds of object (functions, boxed primitives, typed arrays, objects with their own `constructor`) differently from the browser. To give that error the object's description, GeoSpoof reads the object's prototype, which the browser doesn't do there.
 
+Years are read as the browser reads them: years before 1 count astronomically (1 BC is year 0), `toString` and `toDateString` print at least four digits with a sign for negative years (`-0001`, `0099`), and dates near either end of the time range, whose spoofed wall clock lies past ±8.64e15, keep their components and round trips. One difference remains there: a date built from components, or given a year with `setFullYear` or `setYear`, whose spoofed wall clock itself lies past either end gives an Invalid Date, where the browser can still give the last valid instants.
+
 The adjustment needs the offset of the zone the realm's own `Date` parses in. Each realm reads that zone once and, on every construction, compares its offset with the realm's `getTimezoneOffset`; where they differ by a minute or more it reads the zone again. That holds in every engine, so a realm whose `Date` another GeoSpoof layer already replaced (a frame patched by the page around it and by its own scripts) keeps local times right after the location changes.
 
 ### Date.prototype methods
 
-| API                                    | Override Behavior                                                                                                                          |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Date.prototype.getTimezoneOffset`     | Negated Intl-based offset for spoofed tz; keeps or drops seconds as the browser does ([details](#sub-minute-historical-offsets))           |
-| `Date.prototype.toString`              | Formatted with spoofed tz name and offset; offset in whole minutes truncated toward zero, as every engine prints it                        |
-| `Date.prototype.toDateString`          | Formatted in spoofed timezone                                                                                                              |
-| `Date.prototype.toTimeString`          | Formatted with spoofed offset and tz name; offset in whole minutes truncated toward zero, as every engine prints it                        |
-| `Date.prototype.toLocaleString`        | Timezone injected into options                                                                                                             |
-| `Date.prototype.toLocaleDateString`    | Timezone injected into options                                                                                                             |
-| `Date.prototype.toLocaleTimeString`    | Timezone injected into options                                                                                                             |
-| `Date.prototype.getHours`              | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.getMinutes`            | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.getSeconds`            | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.getMilliseconds`       | Behavior passthrough (timezone-independent)                                                                                                |
-| `Date.prototype.getDate`               | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.getDay`                | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.getMonth`              | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.getFullYear`           | Computed via engine-specific path in spoofed tz                                                                                            |
-| `Date.prototype.setHours(h,m?,s?,ms?)` | Components interpreted in spoofed tz; omitted args preserve current spoofed-zone component; DST-refined                                    |
-| `Date.prototype.setMinutes(m,s?,ms?)`  | Components interpreted in spoofed tz; omitted args preserve current spoofed-zone component; DST-refined                                    |
-| `Date.prototype.setSeconds(s,ms?)`     | Components interpreted in spoofed tz; omitted args preserve current spoofed-zone component; DST-refined                                    |
-| `Date.prototype.setDate(d)`            | Day-of-month interpreted in spoofed tz; time-of-day preserved in spoofed tz; DST-refined                                                   |
-| `Date.prototype.setMonth(m,d?)`        | Month (and optional day) interpreted in spoofed tz; time-of-day preserved; DST-refined                                                     |
-| `Date.prototype.setFullYear(y,m?,d?)`  | Year (and optional month/day) interpreted in spoofed tz; time-of-day preserved; DST-refined; small-year 0-99 literal (not 1900+y) per spec |
-| `Date.prototype.setMilliseconds`       | **Not overridden** — timezone-independent, round-trips natively                                                                            |
-| `Date.prototype.setTime`               | **Not overridden** — absolute UTC epoch write with no timezone interpretation                                                              |
-| `Date.prototype.setUTC*` (all seven)   | **Not overridden** — UTC surfaces, true UTC epoch preserved                                                                                |
-| `Date.prototype.toISOString`           | **Not overridden** — UTC surface, true UTC epoch preserved                                                                                 |
-| `Date.prototype.toJSON`                | **Not overridden** — delegates to toISOString, true UTC epoch preserved                                                                    |
-| `Date.prototype.getUTC*` (all eight)   | **Not overridden** — UTC surfaces, true UTC values preserved                                                                               |
+| API                                    | Override Behavior                                                                                                                                        |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Date.prototype.getTimezoneOffset`     | Negated Intl-based offset for spoofed tz; keeps or drops seconds as the browser does ([details](#sub-minute-historical-offsets))                         |
+| `Date.prototype.toString`              | Formatted with spoofed tz name and offset; offset in whole minutes truncated toward zero, as every engine prints it                                      |
+| `Date.prototype.toDateString`          | Formatted in spoofed timezone                                                                                                                            |
+| `Date.prototype.getYear` / `setYear`   | Annex B, where the browser has them: the spoofed full year minus 1900; `setYear` converts its argument once and sets that year on the spoofed wall clock |
+| `Date.prototype.toTimeString`          | Formatted with spoofed offset and tz name; offset in whole minutes truncated toward zero, as every engine prints it                                      |
+| `Date.prototype.toLocaleString`        | Timezone injected into options                                                                                                                           |
+| `Date.prototype.toLocaleDateString`    | Timezone injected into options                                                                                                                           |
+| `Date.prototype.toLocaleTimeString`    | Timezone injected into options                                                                                                                           |
+| `Date.prototype.getHours`              | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.getMinutes`            | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.getSeconds`            | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.getMilliseconds`       | Behavior passthrough (timezone-independent)                                                                                                              |
+| `Date.prototype.getDate`               | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.getDay`                | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.getMonth`              | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.getFullYear`           | Computed via engine-specific path in spoofed tz                                                                                                          |
+| `Date.prototype.setHours(h,m?,s?,ms?)` | Components interpreted in spoofed tz; omitted args preserve current spoofed-zone component; DST-refined                                                  |
+| `Date.prototype.setMinutes(m,s?,ms?)`  | Components interpreted in spoofed tz; omitted args preserve current spoofed-zone component; DST-refined                                                  |
+| `Date.prototype.setSeconds(s,ms?)`     | Components interpreted in spoofed tz; omitted args preserve current spoofed-zone component; DST-refined                                                  |
+| `Date.prototype.setDate(d)`            | Day-of-month interpreted in spoofed tz; time-of-day preserved in spoofed tz; DST-refined                                                                 |
+| `Date.prototype.setMonth(m,d?)`        | Month (and optional day) interpreted in spoofed tz; time-of-day preserved; DST-refined                                                                   |
+| `Date.prototype.setFullYear(y,m?,d?)`  | Year (and optional month/day) interpreted in spoofed tz; time-of-day preserved; DST-refined; small-year 0-99 literal (not 1900+y) per spec               |
+| `Date.prototype.setMilliseconds`       | **Not overridden** — timezone-independent, round-trips natively                                                                                          |
+| `Date.prototype.setTime`               | **Not overridden** — absolute UTC epoch write with no timezone interpretation                                                                            |
+| `Date.prototype.setUTC*` (all seven)   | **Not overridden** — UTC surfaces, true UTC epoch preserved                                                                                              |
+| `Date.prototype.toISOString`           | **Not overridden** — UTC surface, true UTC epoch preserved                                                                                               |
+| `Date.prototype.toJSON`                | **Not overridden** — delegates to toISOString, true UTC epoch preserved                                                                                  |
+| `Date.prototype.getUTC*` (all eight)   | **Not overridden** — UTC surfaces, true UTC values preserved                                                                                             |
 
 ### Sub-minute historical offsets
 

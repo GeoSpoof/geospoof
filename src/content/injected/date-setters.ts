@@ -62,9 +62,16 @@ import {
   originalSetUTCDate,
   originalSetUTCMonth,
   originalSetUTCFullYear,
+  originalSetYear,
+  originalGetUTCFullYear,
 } from "./state";
 import { installOverride } from "./function-masking";
-import { getIntlBasedOffset, spoofedLocalToUtc } from "./timezone-helpers";
+import {
+  FOUR_HUNDRED_YEARS_MS,
+  getIntlBasedOffset,
+  spoofedLocalToUtc,
+  wallClockAt,
+} from "./timezone-helpers";
 import { receiverTimeValue } from "./date-receiver";
 import { createLogger } from "@/shared/utils/debug-logger";
 
@@ -81,6 +88,9 @@ type Setter = (this: Date, ...args: unknown[]) => number;
  * `setTime` commits the computed instant.
  */
 export interface DateSetterOriginals {
+  /** Annex B; absent where the realm has none. */
+  setYear?: Setter;
+  getUTCFullYear?: (this: Date) => number;
   setHours: Setter;
   setMinutes: Setter;
   setSeconds: Setter;
@@ -112,9 +122,19 @@ const TWINS: ReadonlyArray<
   ["setFullYear", "setUTCFullYear", 3],
 ];
 
-/** The spoofed wall clock of `epoch`, as if it were UTC. */
-function wallClock(epoch: number, timezoneId: string, fallbackOffset: number): number {
-  return epoch + getIntlBasedOffset(new OriginalDate(epoch), timezoneId, fallbackOffset) * 60000;
+/**
+ * The spoofed wall clock of `epoch` as a scratch Date (as if it were UTC), and
+ * the milliseconds to add back to a result computed on it: at the ends of the
+ * time range the wall clock is held 400 years nearer zero (`wallClockAt`).
+ */
+function wallClock(
+  epoch: number,
+  timezoneId: string,
+  fallbackOffset: number
+): { scratch: Date; shiftBack: number } {
+  const offset = getIntlBasedOffset(new OriginalDate(epoch), timezoneId, fallbackOffset);
+  const at = wallClockAt(epoch + offset * 60000);
+  return { scratch: at.local, shiftBack: (at.years / 400) * FOUR_HUNDRED_YEARS_MS };
 }
 
 function installSetter(
@@ -141,8 +161,12 @@ function installSetter(
         nativeApply(utcTwin, new OriginalDate(NaN), args);
         return NaN;
       }
-      const local = epoch !== epoch ? 0 : wallClock(epoch, zone.identifier, zone.offset);
-      const rawLocal = nativeApply(utcTwin, new OriginalDate(local), args);
+      const wall =
+        epoch !== epoch
+          ? { scratch: new OriginalDate(0), shiftBack: 0 }
+          : wallClock(epoch, zone.identifier, zone.offset);
+      // setFullYear sets the year absolutely, so its result needs no shift back.
+      const rawLocal = nativeApply(utcTwin, wall.scratch, args) + (fromZero ? 0 : wall.shiftBack);
       const next = spoofedLocalToUtc(rawLocal, zone.identifier, zone.offset);
       logger.trace(name + ": spoofed write", { from: epoch, to: next });
       return nativeCall(setTime, this, next);
@@ -174,7 +198,65 @@ export function installDateSetterOverridesOn(proto: object, originals: DateSette
       logger.error("Failed to override Date." + name + ":", error);
     }
   }
+  const nativeSetYear = originals.setYear;
+  const getUTCFullYear = originals.getUTCFullYear;
+  if (typeof nativeSetYear === "function" && typeof getUTCFullYear === "function") {
+    try {
+      installSetYear(
+        proto,
+        nativeSetYear,
+        originals.setUTCFullYear,
+        getUTCFullYear,
+        originals.setTime
+      );
+    } catch (error) {
+      logger.error("Failed to override Date.setYear:", error);
+    }
+  }
 }
+
+/**
+ * Annex B `setYear(year)`: ToNumber(year) once, by the realm's
+ * `setUTCFullYear` on a mid-year scratch (so the year it reads back is the
+ * truncated value wherever the year is valid); `NaN` gives an Invalid Date;
+ * 0-99 mean 1900-1999; the year is then set on the spoofed wall clock (+0 for
+ * an Invalid Date) through the same twin, absolutely.
+ */
+function installSetYear(
+  proto: object,
+  native: Setter,
+  setUTCFullYear: Setter,
+  getUTCFullYear: (this: Date) => number,
+  setTime: (this: Date, epoch: number) => number
+): void {
+  installOverride(
+    proto,
+    "setYear",
+    function (this: Date, year?: unknown): number {
+      // eslint-disable-next-line prefer-rest-params
+      const args = arguments as unknown as unknown[];
+      const zone = timezoneData;
+      if (!spoofingEnabled || !zone) return nativeApply(native, this, args);
+      const epoch = receiverTimeValue(this);
+      if (epoch === undefined) return nativeApply(native, this, args);
+      const probe = new OriginalDate(MID_2000);
+      nativeCall(setUTCFullYear, probe, year);
+      const y = nativeCall(getUTCFullYear, probe);
+      if (y !== y) return nativeCall(setTime, this, NaN);
+      const full = y >= 0 && y <= 99 ? 1900 + y : y;
+      const scratch =
+        epoch !== epoch
+          ? new OriginalDate(0)
+          : wallClock(epoch, zone.identifier, zone.offset).scratch;
+      const rawLocal = nativeCall(setUTCFullYear, scratch, full);
+      return nativeCall(setTime, this, spoofedLocalToUtc(rawLocal, zone.identifier, zone.offset));
+    },
+    1
+  );
+}
+
+/** 1 July 2000, 00:00 UTC: a scratch whose year any valid year can replace. */
+const MID_2000 = 962409600000;
 
 /**
  * Install Date setter overrides on the top-level `Date.prototype`.
@@ -197,5 +279,7 @@ export function installDateSetterOverrides(): void {
     setUTCDate: originalSetUTCDate as Setter,
     setUTCMonth: originalSetUTCMonth as Setter,
     setUTCFullYear: originalSetUTCFullYear as Setter,
+    setYear: originalSetYear,
+    getUTCFullYear: originalGetUTCFullYear,
   });
 }

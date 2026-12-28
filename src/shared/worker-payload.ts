@@ -539,6 +539,22 @@ Date.prototype.toLocaleDateString = spoofedTLDS;
 Date.prototype.toLocaleTimeString = spoofedTLTS;
 
 // --- Date.prototype getter overrides (getHours, getMinutes, etc.) ---
+// The year of formatToParts output that carries an era: astronomical
+// numbering, as Date's getters count (1 BC is year 0), or null.
+function __yearOfParts(parts) {
+  var y = null, bc = false;
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].type === "year") y = __i_globalParseInt(parts[i].value, 10);
+    else if (parts[i].type === "era") bc = parts[i].value === "BC";
+  }
+  return y === null ? null : bc ? 1 - y : y;
+}
+// A year as Date.prototype.toString prints it: a sign if negative, then at
+// least four digits. Twin of formatDateYear.
+function __formatDateYear(y) {
+  var d = __i_stringPadStart(__i_globalString(y < 0 ? -y : y), 4, "0");
+  return y < 0 ? "-" + d : d;
+}
 var getterNames = ["getHours","getMinutes","getSeconds","getDate","getDay","getMonth","getFullYear"];
 var origGetters = {};
 for (var gi = 0; gi < getterNames.length; gi++) {
@@ -555,7 +571,7 @@ function spoofedGetter(name) {
         case "getDate": opts.day = "numeric"; break;
         case "getDay": opts.weekday = "short"; break;
         case "getMonth": opts.month = "numeric"; break;
-        case "getFullYear": opts.year = "numeric"; break;
+        case "getFullYear": opts.year = "numeric"; opts.era = "short"; break;
       }
       var fmt = __formatter(name, opts);
       var parts = __i_formatToParts(fmt, this);
@@ -572,7 +588,11 @@ function spoofedGetter(name) {
         }
         return __i_call(origGetters[name], this);
       }
-      var typeMap = {getHours:"hour",getMinutes:"minute",getSeconds:"second",getDate:"day",getFullYear:"year"};
+      if (name === "getFullYear") {
+        var yv = __yearOfParts(parts);
+        return yv === null ? __i_call(origGetters[name], this) : yv;
+      }
+      var typeMap = {getHours:"hour",getMinutes:"minute",getSeconds:"second",getDate:"day"};
       var partType = typeMap[name];
       for (var pi = 0; pi < parts.length; pi++) {
         if (parts[pi].type === partType) {
@@ -602,6 +622,16 @@ var __spoofedGetMs = __nativeMethod(function getMilliseconds() {
   return __i_call(__origGetMs, this);
 }, "getMilliseconds", 0);
 Date.prototype.getMilliseconds = __spoofedGetMs;
+// Annex B getYear: the spoofed full year minus 1900.
+var __origGetYear = Date.prototype.getYear;
+if (typeof __origGetYear === "function") {
+  var __spoofedGetFullYear = Date.prototype.getFullYear;
+  Date.prototype.getYear = __nativeMethod(function getYear() {
+    var t = __receiverTime(this);
+    if (t === undefined || t !== t) return __i_call(__origGetYear, this);
+    return __i_call(__spoofedGetFullYear, this) - 1900;
+  }, "getYear", 0);
+}
 
 // --- Date.prototype.toString / toTimeString / toDateString ---
 function getLongTzName(d) {
@@ -630,7 +660,7 @@ function getGmtOffset(d) {
 Date.prototype.toString = __nativeMethod(function toString() {
   if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
   var f = __formatter("toString", {
-    timeZone: __tz_id, weekday: "short", month: "short",
+    timeZone: __tz_id, weekday: "short", month: "short", era: "short",
     day: "2-digit", year: "numeric", hour: "2-digit",
     minute: "2-digit", second: "2-digit", hour12: false
   });
@@ -639,7 +669,7 @@ Date.prototype.toString = __nativeMethod(function toString() {
   var hr = get("hour"); if (hr === "24") hr = "00";
   var offset = getGmtOffset(this);
   var tzName = getLongTzName(this);
-  return get("weekday") + " " + get("month") + " " + get("day") + " " + get("year") + " " +
+  return get("weekday") + " " + get("month") + " " + get("day") + " " + __formatDateYear(__yearOfParts(p)) + " " +
     hr + ":" + get("minute") + ":" + get("second") + " " + offset + " (" + tzName + ")";
 }, "toString", 0);
 
@@ -660,12 +690,12 @@ Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
 Date.prototype.toDateString = __nativeMethod(function toDateString() {
   if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
   var f = __formatter("toDateString", {
-    timeZone: __tz_id, weekday: "short", month: "short",
+    timeZone: __tz_id, weekday: "short", month: "short", era: "short",
     day: "2-digit", year: "numeric"
   });
   var p = __i_formatToParts(f, this);
   var get = function(t) { for (var i=0;i<p.length;i++) if(p[i].type===t) return p[i].value; return ""; };
-  return get("weekday") + " " + get("month") + " " + get("day") + " " + get("year");
+  return get("weekday") + " " + get("month") + " " + get("day") + " " + __formatDateYear(__yearOfParts(p));
 }, "toDateString", 0);
 
 // --- Date constructor + Date.parse override ---
@@ -713,6 +743,22 @@ function __spoofedOffsetEast(date, fallback) {
   }
 }
 
+// The spoofed offset at the instant ms, taken at the nearer end of the time
+// range when ms lies past it. Twin of offsetAt.
+var __MAX_TIME = 8.64e15;
+var __FOUR_HUNDRED_YEARS = 146097 * 86400000;
+function __offsetAt(ms, fallback) {
+  var c = ms > __MAX_TIME ? __MAX_TIME : ms < -__MAX_TIME ? -__MAX_TIME : ms;
+  return __spoofedOffsetEast(new OrigDate(c), fallback);
+}
+// A wall clock (as if UTC) as an in-range Date and the ms to add back to a
+// result computed on it: past either end of the range it is held 400 years
+// (146,097 days, whole weeks) nearer zero. Twin of wallClockAt.
+function __wallClockAt(wall) {
+  if (wall > __MAX_TIME) return { local: new OrigDate(wall - __FOUR_HUNDRED_YEARS), back: __FOUR_HUNDRED_YEARS };
+  if (wall < -__MAX_TIME) return { local: new OrigDate(wall + __FOUR_HUNDRED_YEARS), back: -__FOUR_HUNDRED_YEARS };
+  return { local: new OrigDate(wall), back: 0 };
+}
 // Ambiguous = no explicit tz designator (Z / UTC / GMT / ±HH[:MM]); an ISO
 // date-only string (YYYY-MM-DD) is explicit UTC per spec, so not ambiguous.
 function __isAmbiguousDateString(str) {
@@ -782,12 +828,10 @@ function __computeEpochAdjustment(parsedDate) {
   var realOffset = -__realOffsetEast(parsedDate); // minutes, positive = west, full precision
   var utcEpoch = __i_dateGetTime(parsedDate) + realOffset * 60000;
   try {
-    var est = __spoofedOffsetEast(new OrigDate(utcEpoch), 0);
-    var probe = new OrigDate(utcEpoch - est * 60000);
-    var spoofedOffset = __spoofedOffsetEast(probe, est);
+    var est = __offsetAt(utcEpoch, 0);
+    var spoofedOffset = __offsetAt(utcEpoch - est * 60000, est);
     if (spoofedOffset !== est) {
-      var refined = new OrigDate(utcEpoch - spoofedOffset * 60000);
-      spoofedOffset = __spoofedOffsetEast(refined, spoofedOffset);
+      spoofedOffset = __offsetAt(utcEpoch - spoofedOffset * 60000, spoofedOffset);
     }
     return __i_mathRound((-spoofedOffset - realOffset) * 60000);
   } catch (e) {
@@ -861,10 +905,10 @@ function __spoofedDateParse(input) {
 // were UTC), refined once for DST. Twin of spoofedLocalToUtc.
 function __spoofedLocalToUtc(rawLocal) {
   if (rawLocal !== rawLocal) return NaN;
-  var est = __spoofedOffsetEast(new OrigDate(rawLocal), 0);
-  var offset = __spoofedOffsetEast(new OrigDate(rawLocal - est * 60000), est);
+  var est = __offsetAt(rawLocal, 0);
+  var offset = __offsetAt(rawLocal - est * 60000, est);
   var utcEpoch = rawLocal - offset * 60000;
-  var refined = __spoofedOffsetEast(new OrigDate(utcEpoch), offset);
+  var refined = __offsetAt(utcEpoch, offset);
   if (refined !== offset) {
     offset = refined;
     utcEpoch = rawLocal - offset * 60000;
@@ -998,10 +1042,30 @@ function __makeSetter(native, twin, fromZero) {
       __i_apply(twin, new OrigDate(NaN), args);
       return NaN;
     }
-    var local = epoch !== epoch ? 0 : epoch + __spoofedOffsetEast(new OrigDate(epoch), 0) * 60000;
-    var rawLocal = __i_apply(twin, new OrigDate(local), args);
+    var wall = epoch !== epoch ? { local: new OrigDate(0), back: 0 }
+      : __wallClockAt(epoch + __spoofedOffsetEast(new OrigDate(epoch), 0) * 60000);
+    // setFullYear sets the year absolutely: its result needs no shift back.
+    var rawLocal = __i_apply(twin, wall.local, args) + (fromZero ? 0 : wall.back);
     return __i_call(__origSetTime, this, __spoofedLocalToUtc(rawLocal));
   };
+}
+// Annex B setYear: ToNumber(year) once, by the native setUTCFullYear on a
+// mid-year scratch; NaN gives an Invalid Date; 0-99 mean 1900-1999; then the
+// year is set absolutely on the spoofed wall clock (+0 for an Invalid Date).
+var __origSetYear = OrigDate.prototype.setYear;
+var __i_getUTCFullYear = __uncurry(Date.prototype.getUTCFullYear);
+function __spoofedSetYear(year) {
+  var epoch = __receiverTime(this);
+  if (epoch === undefined) return __i_apply(__origSetYear, this, arguments);
+  var probe = new OrigDate(962409600000);
+  __i_call(__i_setUTCFullYear, probe, year);
+  var y = __i_getUTCFullYear(probe);
+  if (y !== y) return __i_call(__origSetTime, this, NaN);
+  var full = y >= 0 && y <= 99 ? 1900 + y : y;
+  var wall = epoch !== epoch ? { local: new OrigDate(0) }
+    : __wallClockAt(epoch + __spoofedOffsetEast(new OrigDate(epoch), 0) * 60000);
+  var rawLocal = __i_call(__i_setUTCFullYear, wall.local, full);
+  return __i_call(__origSetTime, this, __spoofedLocalToUtc(rawLocal));
 }
 function __installSetter(name, fn, length) {
   OrigDate.prototype[name] = __nativeMethod(fn, name, length);
@@ -1014,6 +1078,7 @@ __installSetter("setSeconds", __makeSetter(__origSetSeconds, __i_setUTCSeconds, 
 __installSetter("setDate", __makeSetter(__origSetDate, __i_setUTCDate, false), 1);
 __installSetter("setMonth", __makeSetter(__origSetMonth, __i_setUTCMonth, false), 2);
 __installSetter("setFullYear", __makeSetter(__origSetFullYear, __i_setUTCFullYear, true), 3);
+if (typeof __origSetYear === "function") __installSetter("setYear", __spoofedSetYear, 1);
 
 // --- Temporal.Now override ---
 // Temporal.Now.timeZoneId() returns the system zone, and the plain*ISO /

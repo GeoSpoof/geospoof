@@ -883,3 +883,46 @@ describe("worker payload SPOOF_CORE — the page's Date arguments, read once", (
     ).toBe("TypeError c0");
   });
 });
+
+describe("worker payload SPOOF_CORE — years", () => {
+  // Node runs in the host's zone; the expectations are Tokyo's, from UTC arithmetic.
+  const run = <T>(expr: string): T =>
+    spoofedDateInRealm("Asia/Tokyo").evalInRealm<T>(`((Date) => ${expr})(self.Date)`);
+  const at = (y: number) =>
+    `(() => { const x = new Date(0); x.setUTCFullYear(${y}, 5, 15); x.setUTCHours(3); return x; })()`;
+
+  it("years before 1 read astronomically", () => {
+    expect(run(`${at(-1)}.getFullYear()`)).toBe(-1);
+    expect(run(`${at(0)}.getFullYear()`)).toBe(0);
+    expect(run(`new Date(-8.64e15).getFullYear()`)).toBe(-271821);
+  });
+
+  it("toString and toDateString print the year as the browser does", () => {
+    expect(run<string>(`${at(-1)}.toDateString()`)).toBe("Tue Jun 15 -0001");
+    expect(run<string>(`${at(99)}.toDateString()`)).toBe("Mon Jun 15 0099");
+    expect(run<string>(`String(${at(999)})`).slice(0, 15)).toBe("Sat Jun 15 0999");
+  });
+
+  it("getYear and setYear follow the spoofed zone", () => {
+    // 31 December 2025, 20:00 UTC is 1 January 2026 in Tokyo.
+    const ms = Date.UTC(2025, 11, 31, 20);
+    expect(run(`new Date(${ms}).getYear()`)).toBe(126);
+    expect(
+      run(`(() => { const d = new Date(${ms}); d.setYear(99); return d.getFullYear(); })()`)
+    ).toBe(1999);
+    expect(run(`(() => { const d = new Date(${ms}); return String(d.setYear(NaN)); })()`)).toBe(
+      "NaN"
+    );
+    // setYear on an Invalid Date starts from +0 as a wall clock: 1 January 00:00 Tokyo.
+    expect(run(`new Date(NaN).setYear(2000)`)).toBe(Date.UTC(1999, 11, 31, 15));
+  });
+
+  it("the round trips hold at the end of the range", () => {
+    expect(
+      run(
+        `(() => { const d = new Date(8.64e15); d.setHours(d.getHours()); return d.getTime(); })()`
+      )
+    ).toBe(8.64e15);
+    expect(run(`new Date(8.64e15).getFullYear()`)).toBe(275760);
+  });
+});
