@@ -215,19 +215,21 @@ describe("worker payload SPOOF_CORE — a real zone that changes under the worke
       };
     })();
   `;
-  // A local-args Date in the spoofed zone equals the host-zone construction
-  // when the spoofed zone IS the host zone (the engine reports it already).
-  const expected = new Date(2026, 0, 15, 12).getTime();
+  // An ambiguous local-time string in the spoofed zone equals the host-zone
+  // construction when the spoofed zone IS the host zone (the engine reports
+  // it already). The string path is the one that parses in the real zone;
+  // the multi-argument path doesn't read the real zone at all.
+  const expected = new Date("2026-01-15T12:00:00").getTime();
 
   it("with engineZoneMayChange, re-checks the cached zone and constructs in the engine's zone", () => {
     const { Date: D } = spoofedDateInRealm(HOST_ZONE, false, prelude, true);
-    expect(new D(2026, 0, 15, 12).getTime()).toBe(expected);
+    expect(new D("2026-01-15T12:00:00").getTime()).toBe(expected);
   });
 
   it("without it, keeps the cached zone, as before", () => {
     const { Date: D } = spoofedDateInRealm(HOST_ZONE, false, prelude, false);
     // The adjustment shifts by the stale zone's offset minus the host's.
-    expect(new D(2026, 0, 15, 12).getTime()).not.toBe(expected);
+    expect(new D("2026-01-15T12:00:00").getTime()).not.toBe(expected);
   });
 
   it("bakes the flag in as a literal", () => {
@@ -809,5 +811,75 @@ describe("worker payload SPOOF_CORE — native-method fidelity ([[Construct]] / 
       expect(entry.hasProto, entry.name).toBe(false);
       expect(entry.constructable, entry.name).toBe(false);
     }
+  });
+});
+
+describe("worker payload SPOOF_CORE — the page's Date arguments, read once", () => {
+  // Asia/Tokyo: no DST, so local components are the same as a Tokyo engine's.
+  // The payload installs its Date on `self`, which isn't this realm's global.
+  const run = <T>(expr: string): T =>
+    spoofedDateInRealm("Asia/Tokyo").evalInRealm<T>(`((Date) => ${expr})(self.Date)`);
+  const TOKYO_NOON = Date.UTC(2024, 0, 15, 3);
+
+  it("a valueOf that throws once is called once, and the constructor throws", () => {
+    expect(
+      run(`(() => { let n = 0; const v = { valueOf() { if (n++ === 0) throw new Error("once"); return 12; } };
+        try { new Date(2024, 0, 15, v); return "built c" + n; } catch (e) { return "threw c" + n; } })()`)
+    ).toBe("threw c1");
+  });
+
+  it("a setter whose argument throws once isn't retried", () => {
+    expect(
+      run(`(() => { let n = 0; const v = { valueOf() { if (n++ === 0) throw new Error("once"); return 12; } };
+        const d = new Date(${TOKYO_NOON}); try { d.setHours(v); } catch (e) {} return d.getTime() + " c" + n; })()`)
+    ).toBe(`${TOKYO_NOON} c1`);
+  });
+
+  it("Date.parse reads a toggling toString once and parses its first answer", () => {
+    expect(
+      run(`(() => { let k = 0; const s = { toString() { return k++ === 0 ? "2024-01-15T12:00:00Z" : "2024-01-15T12:00:00"; } };
+        return Date.parse(s) + " c" + k; })()`)
+    ).toBe(`${Date.UTC(2024, 0, 15, 12)} c1`);
+  });
+
+  it("an object argument is converted once, in the spoofed zone", () => {
+    expect(
+      run(`(() => { let c = 0; const o = { toString() { c++; return "2024-01-15T12:00:00"; } };
+        return new Date(o).getTime() + " c" + c; })()`)
+    ).toBe(`${TOKYO_NOON} c1`);
+    expect(run(`new Date(new String("2024-01-15T12:00:00")).getTime()`)).toBe(TOKYO_NOON);
+  });
+
+  it("null and undefined arguments convert as the native converts them", () => {
+    const parts = (d: string) =>
+      `(() => { const d = ${d}; const v = d.getTime(); return v !== v ? "invalid" : [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()].join(); })()`;
+    expect(run(parts("new Date(2024, 0, null)"))).toBe("2023,11,31,0,0");
+    expect(run(parts("new Date(2024, 0, undefined)"))).toBe("invalid");
+    expect(run(parts("new Date(2024, 0, 15, null)"))).toBe("2024,0,15,0,0");
+    expect(
+      run(
+        parts(
+          "(() => { const d = new Date(2024, 0, 15, 12, 30); d.setHours(12, null); return d; })()"
+        )
+      )
+    ).toBe("2024,0,15,12,0");
+    expect(
+      run(
+        parts(
+          "(() => { const d = new Date(2024, 0, 15, 12, 30); d.setMonth(0, undefined); return d; })()"
+        )
+      )
+    ).toBe("invalid");
+  });
+
+  it("an Invalid Date converts each argument and stays invalid; {} converts none", () => {
+    expect(
+      run(`(() => { let c = 0; const v = { valueOf() { c++; return 1; } };
+        const r = new Date(NaN).setHours(v, v, v, v); return String(r) + " c" + c; })()`)
+    ).toBe("NaN c4");
+    expect(
+      run(`(() => { let c = 0; const v = { valueOf() { c++; return 1; } };
+        try { Date.prototype.setHours.call({}, v); } catch (e) { return e.name + " c" + c; } })()`)
+    ).toBe("TypeError c0");
   });
 });

@@ -386,6 +386,33 @@ export function formatGMTOffset(offsetMinutes: number): string {
   return `GMT${sign}${stringPadStart(NativeString(hours), 2, "0")}${stringPadStart(NativeString(minutes), 2, "0")}`;
 }
 
+/**
+ * The UTC instant whose wall clock in the spoofed zone is `rawLocal`, given as
+ * if that wall clock were UTC (what `Date.UTC` and the `setUTC*` methods
+ * compute from components). The offset is estimated at the fallback offset,
+ * then refined once against the result, which absorbs DST transitions: one
+ * refinement suffices for every IANA transition. `NaN` stays `NaN`.
+ */
+export function spoofedLocalToUtc(
+  rawLocal: number,
+  timezoneId: string,
+  fallbackOffset: number
+): number {
+  if (NativeIsNaN(rawLocal)) return NaN;
+  let offset = getIntlBasedOffset(
+    new OriginalDate(rawLocal - fallbackOffset * 60000),
+    timezoneId,
+    fallbackOffset
+  );
+  let utcEpoch = rawLocal - offset * 60000;
+  const refined = getIntlBasedOffset(new OriginalDate(utcEpoch), timezoneId, fallbackOffset);
+  if (refined !== offset) {
+    offset = refined;
+    utcEpoch = rawLocal - offset * 60000;
+  }
+  return utcEpoch;
+}
+
 /** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
 export function getLongTimezoneName(date: Date, timezoneId: string): string {
   try {

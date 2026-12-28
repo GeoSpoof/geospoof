@@ -94,12 +94,15 @@ Installed on `Permissions.prototype` preserving native descriptor flags.
 | `Date` (global)                  | Replaced entirely — spoofing-aware constructor          |
 | `Date()` constructor (no-arg)    | Passthrough (current time)                              |
 | `Date(string)` — ambiguous       | Epoch adjusted by offset difference                     |
+| `Date(object)`                   | Converted once, then as for its primitive               |
 | `Date(string)` — explicit tz     | Passthrough                                             |
-| `Date(y, m, d, ...)` — multi-arg | Epoch adjusted by offset difference                     |
+| `Date(y, m, d, ...)` — multi-arg | Wall clock read in the spoofed zone                     |
 | `Date.parse(string)`             | Same adjustment as constructor                          |
 | `Date.now`                       | Behavior passthrough; registered for `toString` masking |
 | `Date.UTC`                       | Behavior passthrough; registered for `toString` masking |
 | `Date.prototype.constructor`     | Re-pointed to the replacement constructor               |
+
+Every argument is converted once, as the browser converts it, and by the realm's own builtins: the multi-argument form hands the page's arguments to that realm's `Date.UTC` (so `null`, `undefined` and missing arguments mean what they mean natively) and reads the result as a wall clock in the spoofed zone; an object argument is converted with one read of its `Symbol.toPrimitive`, or by the realm's `Date.prototype[Symbol.toPrimitive]`; `Date.parse` converts its argument to a string once and parses that string. A conversion that fails throws the browser's error from the realm the call was made in, and nothing is retried. The local setters (`setHours` … `setFullYear`) work the same way through the realm's `setUTC*` twins. In Chromium, the message for an object whose `Symbol.toPrimitive` isn't callable can describe a few kinds of object (functions, boxed primitives, typed arrays, objects with their own `constructor`) differently from the browser. To give that error the object's description, GeoSpoof reads the object's prototype, which the browser doesn't do there.
 
 The adjustment needs the offset of the zone the realm's own `Date` parses in. Each realm reads that zone once and, on every construction, compares its offset with the realm's `getTimezoneOffset`; where they differ by a minute or more it reads the zone again. That holds in every engine, so a realm whose `Date` another GeoSpoof layer already replaced (a frame patched by the page around it and by its own scripts) keeps local times right after the location changes.
 
