@@ -15,8 +15,10 @@ import {
   COMPOSE_DATA_SOURCE,
   MAX_DATA_URL,
   UNLOADABLE_DATA_URL,
+  copyOptions,
   decodeDataUrl,
   inlineHref,
+  parseScriptUrl,
 } from "@/content/injected/worker-data-url";
 
 type Compose = (url: string, payload: string) => string | null;
@@ -257,6 +259,47 @@ describe("decoding a data: URL as the browser does", () => {
     }
   });
 
+  test("parseScriptUrl: parsed against the base, and whether the URL names the base", () => {
+    const blobBase = "blob:https://example.com/abc";
+    expect(parseScriptUrl("#x", blobBase)).toEqual({
+      inline: blobBase,
+      sameAsBase: `${blobBase}#x`,
+    });
+    expect(parseScriptUrl(" #x", blobBase).inline).toBe(blobBase);
+    expect(parseScriptUrl("w.js", blobBase)).toEqual({ inline: null, sameAsBase: null });
+    const page = "https://example.com/dir/page.html?q#f";
+    expect(parseScriptUrl("#x", page)).toEqual({
+      inline: null,
+      sameAsBase: "https://example.com/dir/page.html?q#x",
+    });
+    expect(parseScriptUrl("w.js", page)).toEqual({ inline: null, sameAsBase: null });
+    expect(parseScriptUrl("#x", undefined)).toEqual({ inline: null, sameAsBase: null });
+  });
+  test("copyOptions: listed members read once, in order; others read by the caller from the page's object", () => {
+    const reads: string[] = [];
+    const receivers: unknown[] = [];
+    const page = Object.create(
+      {
+        get extra() {
+          receivers.push(this);
+          return "extra";
+        },
+      },
+      {
+        name: { get: () => (reads.push("name"), { toString: () => "n" }), enumerable: true },
+        type: { get: () => (reads.push("type"), undefined), enumerable: true },
+      }
+    ) as Record<string, unknown>;
+    const copy = copyOptions(page, ["name", "type"]) as Record<string, unknown>;
+    expect(reads).toEqual(["name", "type"]);
+    expect([copy.name, copy.type, copy.name]).toEqual(["n", undefined, "n"]);
+    expect(reads).toEqual(["name", "type"]);
+    expect(copy.extra).toBe("extra");
+    expect(receivers).toEqual([page]);
+    expect(receivers[0]).toBe(page);
+    expect(copyOptions("a name", ["name"])).toBe("a name");
+    expect(() => copyOptions({ name: Symbol("s") }, ["name"])).toThrow(TypeError);
+  });
   test("the worker-scope helpers use the built-ins captured when they were evaluated", () => {
     const h = loadHelpers();
     const base64Url = LOADABLE[5][1];
