@@ -244,6 +244,15 @@ const SRC = "postMessage('page code');";
 type WorkerCtor = new (url: string | URL | object, options?: WorkerOptions) => StubWorker;
 const PageWorker = (): WorkerCtor => window.Worker as unknown as WorkerCtor;
 
+/** The members of a copied options object the native reads, without the ones left undefined. */
+function optionMembers(options: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of ["credentials", "name", "type"]) {
+    const value = (options as Record<string, unknown>)[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
 function trackedBlobUrl(source = SRC): string {
   return URL.createObjectURL(new Blob([source], { type: "application/javascript" }));
 }
@@ -315,7 +324,9 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const w = new (PageWorker())(url, opts);
     expect(w).toBeInstanceOf(StubWorker);
     expect(w.url).toBe(loaded.relayBlobUrl);
-    expect(w.options).toBe(opts);
+    // A copy the page can't reach, never the page's own object.
+    expect(w.options).not.toBe(opts);
+    expect(optionMembers(w.options)).toEqual(opts);
     expect(w.posts).toHaveLength(1);
     expect(w.posts[0]).toHaveLength(1);
     const init = initOf(w);
@@ -445,7 +456,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const moduleOpts = { type: "module" as const };
     const moduleWorker = new (PageWorker())(blobUrl, moduleOpts);
     expectDirectUnpatched(moduleWorker, blobUrl);
-    expect(moduleWorker.options).toBe(moduleOpts);
+    expect(optionMembers(moduleWorker.options)).toEqual(moduleOpts);
     expectDirectUnpatched(new (PageWorker())("/worker.js"), "/worker.js");
     const untracked = "blob:http://localhost:3000/not-tracked";
     expectDirectUnpatched(new (PageWorker())(untracked), untracked);
@@ -492,7 +503,24 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     const opts = { name: "x" };
     const w = new (PageWorker())(url, opts);
     expectDirectUnpatched(w, url);
-    expect(w.options).toBe(opts);
+    expect(optionMembers(w.options)).toEqual(opts);
+  });
+  test("10. options read once: a getter that throws once makes the constructor throw", async () => {
+    await load();
+    const url = trackedBlobUrl();
+    for (const member of ["credentials", "name", "type"]) {
+      let reads = 0;
+      const options = Object.defineProperty({}, member, {
+        get: () => {
+          if (reads++ === 0) throw new Error("once");
+          return undefined;
+        },
+      }) as WorkerOptions;
+      const created = workerInstances.length;
+      expect(() => new (PageWorker())(url, options), member).toThrow("once");
+      expect(workerInstances.length, member).toBe(created);
+      expect(reads, member).toBe(1);
+    }
   });
 
   test("10. options the native rejects surface the native error", async () => {
@@ -977,10 +1005,40 @@ describe("Nested data: workers inside held data: workers", () => {
     expect(r.mintedNested).toBe(1);
   });
 
-  test("16. a nested URL the composer rejects starts from the original URL", async () => {
+  test("16. a nested URL that can't load starts a URL that can't either, never the page's", async () => {
     const payload = await heldDataPayload();
     const r = realm(payload, "data:", PARENT_HREF);
     r.run('new self.Worker("data:application/javascript")');
-    expect(r.nested).toEqual([{ url: "data:application/javascript", opts: undefined }]);
+    r.run('new self.Worker("data:application/javascript;base64,@@@@")');
+    r.run('new self.Worker("data:application/javascript," + "a".repeat(2000000))');
+    expect(r.nested.map((n) => n.url)).toEqual([
+      "data:text/javascript;base64,=",
+      "data:text/javascript;base64,=",
+      "data:text/javascript;base64,=",
+    ]);
+  });
+
+  test("16. the page's replacements of the built-ins the composer uses change nothing", async () => {
+    const payload = await heldDataPayload();
+    const r = realm(payload, "data:", PARENT_HREF);
+    r.run('new self.Worker("data:application/javascript,postMessage(1)")');
+    r.run(`
+      encodeURIComponent = function () { return ""; };
+      URL = function () { throw new Error("replaced"); };
+      atob = function () { throw new Error("replaced"); };
+      String.prototype.indexOf = function () { return -1; };
+      String.prototype.substring = function () { return ""; };
+      String.prototype.charCodeAt = function () { return 0; };
+      Array.prototype.join = function () { return ""; };
+      Object.defineProperty(Array.prototype, "0", { set: function () { throw new Error("set"); }, configurable: true });
+      Object.defineProperty(Object.prototype, "get", { get: function () { throw new Error("read"); }, configurable: true });
+      new self.Worker("data:application/javascript,postMessage(1)");
+      new self.Worker("data:application/javascript;base64," + "cG9zdE1lc3NhZ2UoMSk=");
+      delete Object.prototype.get;
+      delete Array.prototype[0];
+    `);
+    expect(r.nested).toHaveLength(3);
+    expect(r.nested[1].url).toBe(r.nested[0].url);
+    expect(decodeComposed(r.nested[2].url)).toBe(decodeComposed(r.nested[0].url));
   });
 });
