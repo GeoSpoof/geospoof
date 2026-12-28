@@ -533,33 +533,38 @@ if ((document as Document & { prerendering?: boolean }).prerendering === true) {
 }
 
 // A subframe starts with the payload its same-origin parent applied, before
-// any of its page's scripts (`frame-adoption.ts`); its own request follows.
+// any of its page's scripts (`frame-adoption.ts`); its own request follows,
+// whatever adoption found.
 if (!isTopFrame()) {
-  const adopted: AppliedDelivery<ReceivedSettings> | null = parentDelivery(window);
-  if (adopted && acceptDelivery(adopted.revision, "the parent's payload")) {
-    applySettings(
-      { ...adopted.settings, revision: adopted.revision },
-      "Adopted the parent's settings:"
-    );
-    adoptedAtStart = true;
-    if ((document as Document & { prerendering?: boolean }).prerendering === true) {
-      prerenderHold = readRevision(adopted.revision) ?? -1;
-    }
-    // The zone, language and WebRTC flag go over the seed channel too, which
-    // applies before any page code: also inside the insertion that made this
-    // frame. Queued for an injected script that isn't listening yet (WebKit).
-    if (names) {
-      const isolated = globalThis as Record<string, unknown>;
-      const queue = Array.isArray(isolated[SEED_QUEUE_KEY])
-        ? (isolated[SEED_QUEUE_KEY] as unknown[])
-        : [];
-      isolated[SEED_QUEUE_KEY] = queue;
-      for (const message of seedMessagesFor(adopted.settings)) {
-        queue.push(message);
-        window.dispatchEvent(new CustomEvent(names.seed, { detail: message }));
+  try {
+    const adopted: AppliedDelivery<ReceivedSettings> | null = parentDelivery(window);
+    if (adopted && acceptDelivery(adopted.revision, "the parent's payload")) {
+      applySettings(
+        { ...adopted.settings, revision: adopted.revision },
+        "Adopted the parent's settings:"
+      );
+      adoptedAtStart = true;
+      if ((document as Document & { prerendering?: boolean }).prerendering === true) {
+        prerenderHold = readRevision(adopted.revision) ?? -1;
       }
+      // The zone, language and WebRTC flag go over the seed channel too, which
+      // applies before any page code: also inside the insertion that made this
+      // frame. Queued for an injected script that isn't listening yet (WebKit).
+      if (names) {
+        const isolated = globalThis as Record<string, unknown>;
+        const queue = Array.isArray(isolated[SEED_QUEUE_KEY])
+          ? (isolated[SEED_QUEUE_KEY] as unknown[])
+          : [];
+        isolated[SEED_QUEUE_KEY] = queue;
+        for (const message of seedMessagesFor(adopted.settings)) {
+          queue.push(message);
+          window.dispatchEvent(new CustomEvent(names.seed, { detail: message }));
+        }
+      }
+      updateInjectedScript();
     }
-    updateInjectedScript();
+  } catch (error: unknown) {
+    logger.debug("Adopting the parent's payload failed; waiting for this frame's own", error);
   }
 }
 

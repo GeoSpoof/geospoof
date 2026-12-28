@@ -40,15 +40,51 @@ describe("parentDelivery", () => {
   });
 
   test("nothing from a cross-origin parent", () => {
-    const parent = new Proxy(
-      {},
-      {
-        get() {
-          throw new DOMException("Blocked a frame", "SecurityError");
-        },
-      }
-    );
+    const blocked = (): never => {
+      throw new DOMException("Blocked a frame", "SecurityError");
+    };
+    const parent = new Proxy({}, { get: blocked, getOwnPropertyDescriptor: blocked, has: blocked });
     expect(parentDelivery(frameUnder(parent))).toBeNull();
+  });
+  test("nothing the parent's window shows only through its prototype chain", () => {
+    // The document's named elements and frames resolve there, in every world.
+    const named = Object.create({ [ADOPT_KEY]: { settings: PAYLOAD, revision: 7 } }) as Window;
+    expect((named as unknown as Record<string, unknown>)[ADOPT_KEY]).toBeDefined();
+    expect(parentDelivery(frameUnder(named))).toBeNull();
+    const form = { settings: { name: "settings" } };
+    const page = Object.create({ [ADOPT_KEY]: form }) as Window;
+    expect(parentDelivery(frameUnder(page))).toBeNull();
+  });
+  test("nothing from an accessor, and the accessor isn't called", () => {
+    const parent = {} as Window;
+    const get = vi.fn(() => ({ settings: PAYLOAD, revision: 7 }));
+    Object.defineProperty(parent, ADOPT_KEY, { get, configurable: true });
+    expect(parentDelivery(frameUnder(parent))).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+  });
+  test.each([
+    ["a string", "record"],
+    ["null", null],
+    ["no revision", { settings: PAYLOAD }],
+    ["a string revision", { settings: PAYLOAD, revision: "5" }],
+    ["a negative revision", { settings: PAYLOAD, revision: -1 }],
+    ["a fractional revision", { settings: PAYLOAD, revision: 1.5 }],
+    ["NaN as revision", { settings: PAYLOAD, revision: NaN }],
+    ["no settings", { revision: 3 }],
+    ["settings that aren't an object", { settings: "on", revision: 3 }],
+    ["settings without enabled", { settings: { timezone: PAYLOAD.timezone }, revision: 3 }],
+    ["enabled that isn't a boolean", { settings: { ...PAYLOAD, enabled: "true" }, revision: 3 }],
+  ])("nothing from a record with %s", (_what, record) => {
+    const parent = { [ADOPT_KEY]: record } as unknown as Window;
+    expect(parentDelivery(frameUnder(parent))).toBeNull();
+  });
+  test("a record with protection off is adopted", () => {
+    const parent = {} as Window;
+    publishApplied(parent, { ...PAYLOAD, enabled: false }, 0);
+    expect(parentDelivery(frameUnder(parent))).toEqual({
+      settings: { ...PAYLOAD, enabled: false },
+      revision: 0,
+    });
   });
 
   test("never from an opener", () => {
@@ -135,5 +171,24 @@ describe("seedMessagesFor: the adopted payload over the seed channel", () => {
     const { seedMessagesFor } = await import("@/content/frame-adoption");
     expect(seedMessagesFor({ enabled: true, timezone: null })).toEqual(["s:a"]);
     expect(seedMessagesFor({ enabled: false, timezone: { identifier: "Asia/Tokyo" } })).toEqual([]);
+  });
+  test.each([
+    ["a zone without an identifier", { timezone: {} }],
+    ["a zone whose identifier isn't a string", { timezone: { identifier: 9 } }],
+    ["a zone that isn't an object", { timezone: "Asia/Tokyo" }],
+    ["a language without a tag", { timezone: null, locale: { languages: ["ja"] } }],
+    ["languages that aren't an array", { timezone: null, locale: { tag: "ja", languages: {} } }],
+    ["languages that aren't strings", { timezone: null, locale: { tag: "ja", languages: [{}] } }],
+  ])("leaves out %s, without throwing", async (_what, parts) => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    const payload = { enabled: true, ...parts } as unknown as Parameters<typeof seedMessagesFor>[0];
+    expect(seedMessagesFor(payload)).toEqual(["s:a"]);
+  });
+  test("nothing unless enabled is true", async () => {
+    const { seedMessagesFor } = await import("@/content/frame-adoption");
+    const on = { enabled: "yes", timezone: { identifier: "Asia/Tokyo" } } as unknown as Parameters<
+      typeof seedMessagesFor
+    >[0];
+    expect(seedMessagesFor(on)).toEqual([]);
   });
 });
