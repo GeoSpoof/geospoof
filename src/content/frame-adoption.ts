@@ -8,12 +8,14 @@
  * the one `GET_SETTINGS` will return. The content script keeps the newest
  * payload it applied on its isolated-world `window` under {@link ADOPT_KEY},
  * and a subframe reads its parent's there at `document_start`, before any of
- * its own page's scripts. The isolated world belongs to the extension: a page
- * can't read or write it. Chromium and WebKit let a same-origin frame's
- * content script read its parent's; Firefox gives each frame its own sandbox,
- * so there `undefined` comes back and nothing is adopted. A cross-origin parent
- * throws, and nothing is adopted. An opener is never read: a pop-up is judged
- * by its own page.
+ * its own page's scripts. Only the content script's own data property counts:
+ * what the window's prototype chain holds (the document's named elements and
+ * frames, which every world sees) is the page's, and a record that isn't one
+ * the content script wrote is refused. Chromium and WebKit let a same-origin
+ * frame's content script read its parent's; Firefox gives each frame its own
+ * sandbox, so there nothing is found and nothing is adopted. A cross-origin
+ * parent throws, and nothing is adopted. An opener is never read: a pop-up is
+ * judged by its own page.
  *
  * `GET_SETTINGS` is still sent, and the revision ordering keeps the newer of
  * the two, except while Chrome prerenders the page (see
@@ -35,21 +37,49 @@ export function publishApplied<T>(win: Window, settings: T, revision: unknown): 
   (win as unknown as Record<string, unknown>)[ADOPT_KEY] = { settings, revision };
 }
 
+/** The fields a published payload always has; adoption checks them first. */
+export interface AdoptablePayload {
+  enabled: boolean;
+}
 /**
  * The payload this subframe's parent applied, or null: in a top frame, under
- * a cross-origin parent, in Firefox, or before the parent had any.
+ * a cross-origin parent, in Firefox, before the parent had any, or when what
+ * the parent's window holds under {@link ADOPT_KEY} isn't a record
+ * {@link publishApplied} wrote (an own data property holding an object with a
+ * usable revision and a payload whose `enabled` is a boolean).
  */
-export function parentDelivery<T>(win: Window): AppliedDelivery<T> | null {
+export function parentDelivery<T extends AdoptablePayload>(win: Window): AppliedDelivery<T> | null {
   try {
     const parent = win.parent;
     if (!parent || parent === win) return null;
-    const applied = (parent as unknown as Record<string, unknown>)[ADOPT_KEY] as
-      AppliedDelivery<T> | undefined;
-    if (!applied || typeof applied !== "object" || !applied.settings) return null;
-    return applied;
+    // Own only: named access to the document's elements and frames resolves
+    // through the window's prototype chain, in every world.
+    const desc = Object.getOwnPropertyDescriptor(parent, ADOPT_KEY);
+    if (!desc || !("value" in desc)) return null;
+    const applied: unknown = desc.value;
+    if (!isRecord(applied)) return null;
+    const revision = ownValue(applied, "revision");
+    const settings = ownValue(applied, "settings");
+    if (readRevision(revision) === undefined) return null;
+    if (!isRecord(settings) || typeof ownValue(settings, "enabled") !== "boolean") {
+      return null;
+    }
+    return { settings: settings as unknown as T, revision };
   } catch {
     return null;
   }
+}
+/**
+ * Whether `value` is an object. Not compared with this realm's
+ * `Object.prototype`: the parent's record was built in the parent's realm.
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+/** `key`'s value when it's an own data property of `record`, else undefined. */
+function ownValue(record: object, key: string): unknown {
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  return desc && "value" in desc ? desc.value : undefined;
 }
 
 /**

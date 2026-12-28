@@ -5,7 +5,7 @@
  * seed, so without that the frame's first script reads the real zone until
  * its own settings arrive. A cross-origin frame can't adopt anything.
  */
-import { test, expect, SPOOF, REAL_TZ } from "./fixtures";
+import { test, expect, SPOOF } from "./fixtures";
 import type { Settings } from "../../src/shared/types/settings";
 import type { Page } from "@playwright/test";
 
@@ -79,9 +79,9 @@ test("a navigated same-origin frame's first script reads the spoofed zone withou
       worker: SPOOF.timezone.identifier,
     });
   }
-  // A cross-origin frame has nothing to adopt: its first script runs before
-  // its own settings arrive, as before.
+  // A cross-origin frame has nothing to adopt (frame-adoption.test.ts pins
+  // that); what its first script reads depends on whether its own settings
+  // arrive first, so only its later reads are checked.
   const cross = await probeNavigatedFrame(page, server.crossOrigin, "cross");
-  expect(cross.first).toBe(REAL_TZ);
   expect(cross.later).toBe(SPOOF.timezone.identifier);
 });

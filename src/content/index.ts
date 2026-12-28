@@ -522,19 +522,24 @@ if (!idleFrame && (document as Document & { prerendering?: boolean }).prerenderi
 }
 
 // A subframe starts with the payload its same-origin parent applied, before
-// any of its page's scripts (`frame-adoption.ts`); its own request follows.
+// any of its page's scripts (`frame-adoption.ts`); its own request follows,
+// whatever adoption found.
 if (!idleFrame && !isTopFrame()) {
-  const adopted: AppliedDelivery<ReceivedSettings> | null = parentDelivery(window);
-  if (adopted && acceptDelivery(adopted.revision, "the parent's payload")) {
-    applySettings(
-      { ...adopted.settings, revision: adopted.revision },
-      "Adopted the parent's settings:"
-    );
-    adoptedAtStart = true;
-    if ((document as Document & { prerendering?: boolean }).prerendering === true) {
-      prerenderHold = readRevision(adopted.revision) ?? -1;
+  try {
+    const adopted: AppliedDelivery<ReceivedSettings> | null = parentDelivery(window);
+    if (adopted && acceptDelivery(adopted.revision, "the parent's payload")) {
+      applySettings(
+        { ...adopted.settings, revision: adopted.revision },
+        "Adopted the parent's settings:"
+      );
+      adoptedAtStart = true;
+      if ((document as Document & { prerendering?: boolean }).prerendering === true) {
+        prerenderHold = readRevision(adopted.revision) ?? -1;
+      }
+      updateInjectedScript();
     }
-    updateInjectedScript();
+  } catch (error: unknown) {
+    logger.debug("Adopting the parent's payload failed; waiting for this frame's own", error);
   }
 }
 

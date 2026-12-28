@@ -30,7 +30,51 @@ const ADOPTED = {
   locale: null,
 };
 
+/** Load content.js in a subframe of `parent`; returns the mocked sendMessage. */
+async function loadUnder(parent: object): Promise<Mock> {
+  Object.defineProperty(window, "top", { value: parent, configurable: true });
+  Object.defineProperty(window, "parent", { value: parent, configurable: true });
+  const send = browser.runtime.sendMessage as unknown as Mock;
+  send.mockReset();
+  send.mockReturnValue(new Promise<never>(() => {}));
+  vi.resetModules();
+  presetChannel();
+  await import("@/content/index");
+  return send;
+}
+/** What the injected script receives once it starts listening. */
+function deliveredOnSeedReady(): unknown[] {
+  const received: unknown[] = [];
+  const listener = (e: Event): void => {
+    received.push((e as CustomEvent).detail);
+  };
+  window.addEventListener(SETTINGS_EVENT, listener);
+  window.dispatchEvent(new CustomEvent(seedReadyEvent(SEED_EVENT)));
+  window.removeEventListener(SETTINGS_EVENT, listener);
+  return received;
+}
+const asksForSettings = (send: Mock): boolean =>
+  send.mock.calls.some(([m]) => (m as { type: string }).type === "GET_SETTINGS");
 describe("Safari: adoption from the parent", () => {
+  test("nothing the parent's window shows only through its prototype chain", async () => {
+    // An `about:` parent runs no content script in Safari, so its window never
+    // publishes; the page's own names are all that resolve there.
+    const parent = Object.create({ [ADOPT_KEY]: { settings: { name: "settings" } } }) as object;
+    const send = await loadUnder(parent);
+    expect(deliveredOnSeedReady()).toEqual([]);
+    expect(asksForSettings(send)).toBe(true);
+  });
+  test("a record that can't be applied still lets the frame ask for its own settings", async () => {
+    const settings = { ...ADOPTED };
+    Object.defineProperty(settings, "location", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable");
+      },
+    });
+    const send = await loadUnder({ [ADOPT_KEY]: { settings, revision: 3 } });
+    expect(asksForSettings(send)).toBe(true);
+  });
   test("reaches the injected script when it starts listening after content.js", async () => {
     const parent = { [ADOPT_KEY]: { settings: ADOPTED, revision: 3 } };
     Object.defineProperty(window, "top", { value: parent, configurable: true });
