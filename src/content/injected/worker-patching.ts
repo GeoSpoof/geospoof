@@ -1233,17 +1233,21 @@ function scriptUrlString(url: unknown): string {
 }
 
 /**
- * What to start the page's own URL with: the parsed URL when the page's string
- * names the base URL itself (`""`, `"#x"`), so the browser doesn't parse it
- * again against a base that page code running inside the native (an option
- * member GeoSpoof leaves to it, a Trusted Types default policy) may have
- * changed; otherwise the page's value, which no change of base can turn into a
- * `blob:` URL ({@link ParsedScriptUrl.sameAsBase}).
+ * What to start the page's own URL with: the parsed URL when the page's URL
+ * names the base URL itself (`""`, `"#x"`), whether the page passed a string or
+ * a TrustedScriptURL, so the browser doesn't parse it again against a base that
+ * page code running inside the native (an option member GeoSpoof leaves to it,
+ * a Trusted Types default policy) may have changed; otherwise the page's value,
+ * which no change of base can turn into a `blob:` URL
+ * ({@link ParsedScriptUrl.sameAsBase}). No retry with the page's value follows
+ * a refusal, because the retry would let the browser parse it again. Against a
+ * base that isn't a `blob:` URL such a URL names the document itself, which
+ * doesn't load as a worker script. A page that enforces Trusted Types sees the
+ * string in its default policy, or refuses it without one (`docs/API.md`, Known
+ * Limitations #1).
  */
 function startedAsIs(scriptURL: unknown, parsed: ParsedScriptUrl): unknown {
-  return typeof scriptURL === "string" && parsed.sameAsBase !== null
-    ? parsed.sameAsBase
-    : scriptURL;
+  return parsed.sameAsBase ?? scriptURL;
 }
 
 function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
