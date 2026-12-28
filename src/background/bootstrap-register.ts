@@ -75,6 +75,7 @@
  */
 
 import type { Settings, SiteLocation } from "@/shared/types/settings";
+import { zoneThisEngineHas } from "./engine-zone";
 import {
   hostInGroupStrings,
   unionGroupStrings,
@@ -850,7 +851,9 @@ export function planSeedRegistrations(
 ): SeedRegistration[] {
   const out: SeedRegistration[] = [];
   for (const item of plan) {
-    const zone = item.settings.timezone?.identifier;
+    // A zone this browser doesn't have is seeded as the zone pages receive.
+    const timezone = item.settings.timezone;
+    const zone = timezone ? zoneThisEngineHas(timezone).identifier : undefined;
     if (!zone) continue;
     const zoneFile = seedZonePath(zone);
     if (zoneFile === null) continue;

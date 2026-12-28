@@ -28,7 +28,6 @@
  */
 
 import {
-  dateGetTime,
   dateGetUTCDate,
   dateGetUTCDay,
   dateGetUTCFullYear,
@@ -37,6 +36,7 @@ import {
   dateGetUTCMonth,
   dateGetUTCSeconds,
   nativeCall,
+  ObjectKeys,
 } from "@/shared/intrinsics";
 import {
   spoofingEnabled,
@@ -55,14 +55,12 @@ import {
 import { installOverride } from "./function-masking";
 import {
   resolvePartsForDate,
-  getLocalDateViaOffset,
   spoofedWallClock,
   WEEKDAY_TO_NUMBER,
+  type ResolvedDateParts,
 } from "./timezone-helpers";
+import type { TimezoneData } from "./types";
 import { receiverTimeValue } from "./date-receiver";
-import { createLogger } from "@/shared/utils/debug-logger";
-
-const logger = createLogger("INJ");
 
 /**
  * Bag of original `Date.prototype` getter references for a single realm.
@@ -87,221 +85,80 @@ export interface DateGetterOriginals {
   getFullYear: (this: Date) => number;
 }
 
+type GetterName = Exclude<keyof DateGetterOriginals, "getYear">;
+
+/**
+ * One spoofed component, read from the spoofed wall clock: `viaOffset` on
+ * V8/JavaScriptCore (the UTC getters of the shifted date, with the year
+ * corrected at the ends of the range), `viaParts` on SpiderMonkey.
+ */
+interface Component {
+  viaOffset: (local: Date, years: number) => number;
+  viaParts: (parts: ResolvedDateParts) => number;
+}
+
+const COMPONENTS: Record<Exclude<GetterName, "getMilliseconds">, Component> = {
+  getHours: { viaOffset: (l) => dateGetUTCHours(l), viaParts: (p) => p.hour },
+  getMinutes: { viaOffset: (l) => dateGetUTCMinutes(l), viaParts: (p) => p.minute },
+  getSeconds: { viaOffset: (l) => dateGetUTCSeconds(l), viaParts: (p) => p.second },
+  getDate: { viaOffset: (l) => dateGetUTCDate(l), viaParts: (p) => p.day },
+  getDay: { viaOffset: (l) => dateGetUTCDay(l), viaParts: (p) => WEEKDAY_TO_NUMBER[p.weekday] },
+  getMonth: { viaOffset: (l) => dateGetUTCMonth(l), viaParts: (p) => p.month - 1 },
+  getFullYear: {
+    viaOffset: (l, years) => dateGetUTCFullYear(l) + years,
+    viaParts: (p) => p.year,
+  },
+};
+
+/**
+ * The spoofed component of a valid Date. Every step is total for a valid
+ * Date and a zone this engine has (the settings listener sees to that), so
+ * nothing here is caught: a failure left is the engine's (the stack, memory)
+ * and propagates, scrubbed by the wrapper.
+ */
+function spoofedComponent(date: Date, c: Component, zone: TimezoneData): number {
+  if (componentsViaShortOffset) {
+    const wall = spoofedWallClock(date, zone.identifier, zone.offset);
+    return c.viaOffset(wall.local, wall.years);
+  }
+  return c.viaParts(resolvePartsForDate(date, zone.identifier)!);
+}
+
 /**
  * Install Date getter overrides on the supplied `Date.prototype`.
  *
  * Shared by `installDateGetterOverrides()` (top level) and the iframe
- * patcher (per iframe realm).
+ * patcher (per iframe realm). The order is the native's: spoofing off, a
+ * receiver that isn't a Date (only the captured getTime's TypeError) and an
+ * Invalid Date go to the realm's native, which answers them without a zone;
+ * everything else is spoofed, with no fallback to the native after a failure.
  */
 export function installDateGetterOverridesOn(proto: object, originals: DateGetterOriginals): void {
-  // Override getHours
-  try {
-    installOverride(proto, "getHours", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCHours(local);
-            logger.trace("getHours: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            logger.trace("getHours: spoofed", dateGetTime(this), false, parts.hour);
-            return parts.hour;
-          }
-        }
-        logger.debug("getHours: fallback", "spoofing disabled");
-        return nativeCall(originals.getHours, this);
-      } catch {
-        logger.debug("getHours: fallback", "error");
-        return nativeCall(originals.getHours, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
+  const names = ObjectKeys(COMPONENTS) as Array<keyof typeof COMPONENTS>;
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const component = COMPONENTS[name];
+    const native = originals[name];
+    try {
+      // A function expression, so installOverride wraps it in the scrubbing
+      // method (see stripConstruct).
+      installOverride(proto, name, function (this: Date): number {
+        const zone = timezoneData;
+        if (!spoofingEnabled || !zone) return nativeCall(native, this);
+        const time = receiverTimeValue(this);
+        if (time === undefined || time !== time) return nativeCall(native, this);
+        return spoofedComponent(this, component, zone);
+      });
+    } catch {
+      // Failed to override — original remains in place
+    }
   }
-
-  // Override getMinutes
-  try {
-    installOverride(proto, "getMinutes", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCMinutes(local);
-            logger.trace("getMinutes: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            logger.trace("getMinutes: spoofed", dateGetTime(this), false, parts.minute);
-            return parts.minute;
-          }
-        }
-        logger.debug("getMinutes: fallback", "spoofing disabled");
-        return nativeCall(originals.getMinutes, this);
-      } catch {
-        logger.debug("getMinutes: fallback", "error");
-        return nativeCall(originals.getMinutes, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
-  }
-
-  // Override getSeconds
-  try {
-    installOverride(proto, "getSeconds", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCSeconds(local);
-            logger.trace("getSeconds: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            logger.trace("getSeconds: spoofed", dateGetTime(this), false, parts.second);
-            return parts.second;
-          }
-        }
-        logger.debug("getSeconds: fallback", "spoofing disabled");
-        return nativeCall(originals.getSeconds, this);
-      } catch {
-        logger.debug("getSeconds: fallback", "error");
-        return nativeCall(originals.getSeconds, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
-  }
-
-  // Override getMilliseconds — timezone-independent, always passthrough
-  // but routed through installOverride so it's toString-masked in the
-  // override registry.
+  // getMilliseconds doesn't depend on the zone; a passthrough, installed so
+  // its toString is masked like the others.
+  const nativeMs = originals.getMilliseconds;
   try {
     installOverride(proto, "getMilliseconds", function (this: Date): number {
-      try {
-        return nativeCall(originals.getMilliseconds, this);
-      } catch {
-        return nativeCall(originals.getMilliseconds, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
-  }
-
-  // Override getDate (day of month)
-  try {
-    installOverride(proto, "getDate", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCDate(local);
-            logger.trace("getDate: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            logger.trace("getDate: spoofed", dateGetTime(this), false, parts.day);
-            return parts.day;
-          }
-        }
-        logger.debug("getDate: fallback", "spoofing disabled");
-        return nativeCall(originals.getDate, this);
-      } catch {
-        logger.debug("getDate: fallback", "error");
-        return nativeCall(originals.getDate, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
-  }
-
-  // Override getDay (day of week, 0=Sun..6=Sat)
-  try {
-    installOverride(proto, "getDay", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCDay(local);
-            logger.trace("getDay: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            const val = WEEKDAY_TO_NUMBER[parts.weekday];
-            logger.trace("getDay: spoofed", dateGetTime(this), false, val);
-            return val;
-          }
-        }
-        logger.debug("getDay: fallback", "spoofing disabled");
-        return nativeCall(originals.getDay, this);
-      } catch {
-        logger.debug("getDay: fallback", "error");
-        return nativeCall(originals.getDay, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
-  }
-
-  // Override getMonth (0-indexed: 0=Jan..11=Dec)
-  try {
-    installOverride(proto, "getMonth", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCMonth(local);
-            logger.trace("getMonth: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            const val = parts.month - 1;
-            logger.trace("getMonth: spoofed", dateGetTime(this), false, val);
-            return val;
-          }
-        }
-        logger.debug("getMonth: fallback", "spoofing disabled");
-        return nativeCall(originals.getMonth, this);
-      } catch {
-        logger.debug("getMonth: fallback", "error");
-        return nativeCall(originals.getMonth, this);
-      }
-    });
-  } catch {
-    // Failed to override — original remains in place
-  }
-
-  // Override getFullYear
-  try {
-    installOverride(proto, "getFullYear", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          if (componentsViaShortOffset) {
-            const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
-            const val = dateGetUTCFullYear(wall.local) + wall.years;
-            logger.trace("getFullYear: spoofed", dateGetTime(this), true, val);
-            return val;
-          }
-          const parts = resolvePartsForDate(this, timezoneData.identifier);
-          if (parts) {
-            logger.trace("getFullYear: spoofed", dateGetTime(this), false, parts.year);
-            return parts.year;
-          }
-        }
-        logger.debug("getFullYear: fallback", "spoofing disabled");
-        return nativeCall(originals.getFullYear, this);
-      } catch {
-        logger.debug("getFullYear: fallback", "error");
-        return nativeCall(originals.getFullYear, this);
-      }
+      return nativeCall(nativeMs, this);
     });
   } catch {
     // Failed to override — original remains in place
@@ -311,21 +168,18 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
   if (typeof nativeGetYear === "function") {
     try {
       installOverride(proto, "getYear", function (this: Date): number {
-        if (!spoofingEnabled || !timezoneData) return nativeCall(nativeGetYear, this);
+        const zone = timezoneData;
+        if (!spoofingEnabled || !zone) return nativeCall(nativeGetYear, this);
         const time = receiverTimeValue(this);
         if (time === undefined || time !== time) return nativeCall(nativeGetYear, this);
-        if (componentsViaShortOffset) {
-          const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
-          return dateGetUTCFullYear(wall.local) + wall.years - 1900;
-        }
-        const parts = resolvePartsForDate(this, timezoneData.identifier);
-        return parts ? parts.year - 1900 : nativeCall(nativeGetYear, this);
+        return spoofedComponent(this, COMPONENTS.getFullYear, zone) - 1900;
       });
     } catch {
       // Failed to override — original remains in place
     }
   }
 }
+
 /**
  * Install Date getter overrides on the top-level `Date.prototype`.
  *

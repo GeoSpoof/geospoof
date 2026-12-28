@@ -12,7 +12,13 @@
  * `TypeError`, and a `TypeError` the page constructs elsewhere never reaches
  * this `catch`.
  */
-import { ObjectGetPrototypeOf, TypeErrorPrototype, dateGetTime } from "@/shared/intrinsics";
+import {
+  ObjectCreate,
+  ObjectGetPrototypeOf,
+  TypeErrorPrototype,
+  dateGetTime,
+  nativeCall,
+} from "@/shared/intrinsics";
 
 /** `this`'s time value (`NaN` for an Invalid Date), or `undefined` when it isn't a Date. */
 export function receiverTimeValue(self: unknown): number | undefined {
@@ -24,4 +30,24 @@ export function receiverTimeValue(self: unknown): number | undefined {
     }
     throw e;
   }
+}
+
+/**
+ * The prototype of the error `brand` throws for a receiver that can't be its
+ * own (an object with no prototype), read once when an override is
+ * installed. A brand method is the realm's own, so in a frame this is the
+ * frame's `TypeError.prototype`. Null when `brand` doesn't throw for it.
+ */
+export function brandErrorPrototype(brand: (this: unknown) => unknown): object | null {
+  try {
+    nativeCall(brand, ObjectCreate(null));
+  } catch (e) {
+    return e !== null && typeof e === "object" ? (ObjectGetPrototypeOf(e) as object | null) : null;
+  }
+  return null;
+}
+
+/** Whether `e` is the brand check's error (see {@link brandErrorPrototype}). */
+export function isBrandError(e: unknown, proto: object | null): boolean {
+  return proto !== null && e !== null && typeof e === "object" && ObjectGetPrototypeOf(e) === proto;
 }

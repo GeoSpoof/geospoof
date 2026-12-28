@@ -47,6 +47,7 @@ import { installOverride } from "./function-masking";
 import { resolveEffectiveLocales } from "./locale-overrides";
 import { dateReadsNoArguments, zonedOptions } from "./intl-arguments";
 import { createLogger } from "@/shared/utils/debug-logger";
+import { receiverTimeValue } from "./date-receiver";
 import {
   resolvePartsForDate,
   formatGMTOffset,
@@ -121,8 +122,11 @@ export function installDateFormattingOverridesOn(
   // Override toDateString
   try {
     installOverride(proto, "toDateString", function (this: Date): string {
-      try {
-        if (spoofingEnabled && timezoneData) {
+      // A receiver that isn't a Date and an Invalid Date go to the native,
+      // whose answer has no zone in it; nothing after that is caught.
+      const time = spoofingEnabled && timezoneData ? receiverTimeValue(this) : undefined;
+      {
+        if (spoofingEnabled && timezoneData && time !== undefined && time === time) {
           if (componentsViaShortOffset) {
             // V8/JavaScriptCore: use shortOffset-derived local date (matches native getter path)
             const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
@@ -146,11 +150,6 @@ export function installDateFormattingOverridesOn(
             return result;
           }
         }
-        logger.debug("toDateString: fallback", "spoofing disabled");
-        return nativeCall(originals.toDateString, this);
-      } catch (error) {
-        logger.error("Error in toDateString override:", error);
-        logger.debug("toDateString: fallback", "error");
         return nativeCall(originals.toDateString, this);
       }
     });
@@ -161,8 +160,11 @@ export function installDateFormattingOverridesOn(
   // Override toString
   try {
     installOverride(proto, "toString", function (this: Date): string {
-      try {
-        if (spoofingEnabled && timezoneData) {
+      // A receiver that isn't a Date and an Invalid Date go to the native,
+      // whose answer has no zone in it; nothing after that is caught.
+      const time = spoofingEnabled && timezoneData ? receiverTimeValue(this) : undefined;
+      {
+        if (spoofingEnabled && timezoneData && time !== undefined && time === time) {
           if (componentsViaShortOffset) {
             const wall = spoofedWallClock(this, timezoneData.identifier, timezoneData.offset);
             const local = wall.local;
@@ -201,11 +203,6 @@ export function installDateFormattingOverridesOn(
             return result;
           }
         }
-        logger.debug("toString: fallback", "spoofing disabled");
-        return nativeCall(originals.toString, this);
-      } catch (error) {
-        logger.error("Error in toString override:", error);
-        logger.debug("toString: fallback", "error");
         return nativeCall(originals.toString, this);
       }
     });
@@ -216,8 +213,11 @@ export function installDateFormattingOverridesOn(
   // Override toTimeString
   try {
     installOverride(proto, "toTimeString", function (this: Date): string {
-      try {
-        if (spoofingEnabled && timezoneData) {
+      // A receiver that isn't a Date and an Invalid Date go to the native,
+      // whose answer has no zone in it; nothing after that is caught.
+      const time = spoofingEnabled && timezoneData ? receiverTimeValue(this) : undefined;
+      {
+        if (spoofingEnabled && timezoneData && time !== undefined && time === time) {
           if (componentsViaShortOffset) {
             const local = getLocalDateViaOffset(this, timezoneData.identifier, timezoneData.offset);
             const offsetMinutes = getIntlBasedOffset(
@@ -253,11 +253,6 @@ export function installDateFormattingOverridesOn(
             return result;
           }
         }
-        logger.debug("toTimeString: fallback", "spoofing disabled");
-        return nativeCall(originals.toTimeString, this);
-      } catch (error) {
-        logger.error("Error in toTimeString override:", error);
-        logger.debug("toTimeString: fallback", "error");
         return nativeCall(originals.toTimeString, this);
       }
     });

@@ -141,6 +141,8 @@ The adjustment needs the offset of the zone the realm's own `Date` parses in. Ea
 | `Date.prototype.toJSON`                | **Not overridden** — delegates to toISOString, true UTC epoch preserved                                                                                  |
 | `Date.prototype.getUTC*` (all eight)   | **Not overridden** — UTC surfaces, true UTC values preserved                                                                                             |
 
+Every override of these methods answers as the browser does where the answer has no zone in it: with protection off, for a receiver that isn't a Date (the browser's own error, before any argument is read), and for an Invalid Date (`NaN`, `"Invalid Date"`; the setters convert their arguments first, as natively, and `toLocale*` reads none). Everywhere else the answer is spoofed, and nothing in a spoofing step is caught: a failure there, such as running out of stack, reaches the page as the error it is rather than as the browser's own answer. The same holds for `document.lastModified`, `navigator.language` and `navigator.languages`, and in workers.
+
 ### Sub-minute historical offsets
 
 Before a zone adopted standard time its offset was local mean time, which has seconds: Asia/Tokyo was +9:18:59 until 1888 and America/Los_Angeles −7:52:58 until 1883. Browsers disagree on what `getTimezoneOffset()` returns for those dates:
@@ -1212,6 +1214,8 @@ Known limits:
 // dstOffset: DST offset in minutes
 // fallback: true when estimated from longitude (Etc/GMT±N) rather than a real lookup — never persisted
 ```
+
+A stored zone the browser's `Intl` doesn't have (stored by another browser version, or dropped from the time zone database since) is replaced, wherever it reaches a page or worker, by the `Etc/GMT` zone nearest its stored offset: whole hours, rounded with `Math.round` (so −3:30 becomes `Etc/GMT+3`), clamped to −12…+14, no DST. That is the fallback used for a location without a known zone. The background decides it once for the page payload, the early seeds, Firefox's URL-worker payloads and Engine-level Spoofing (`src/background/engine-zone.ts`), and the page applies the same rule to settings it receives (`zoneThisEngineHas`). The stored settings and the popup keep the stored zone.
 
 ### LocationName
 

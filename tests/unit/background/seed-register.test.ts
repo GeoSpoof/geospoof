@@ -77,9 +77,9 @@ describe("planSeedRegistrations", () => {
     expect(regs[0].matches).toEqual(["http://*.example.com/*", "https://*.example.com/*"]);
   });
 
-  test("a zone without a file gets no seed", () => {
-    const s = makeSettings({ timezone: { identifier: "Not/AZone", offset: 0, dstOffset: 0 } });
-    expect(plan(s)).toEqual([]);
+  test("a zone this browser doesn't have is seeded as the Etc/GMT zone pages receive", () => {
+    const s = makeSettings({ timezone: { identifier: "Mars/Olympus", offset: 540, dstOffset: 0 } });
+    expect(plan(s)[0].js).toContain("content/seed/tz/Etc/GMT-9.js");
   });
 
   test("Reported Language: the locale file follows the zone; a tag without a file drops the item", () => {
