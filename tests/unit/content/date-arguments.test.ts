@@ -179,7 +179,8 @@ describe("Date.parse", () => {
     expect(D.parse(toggle as unknown as string)).toBe(Date.UTC(2024, 0, 15, 12));
     expect(k).toBe(1);
     expect(log).toContainEqual(["toPrimitive", ["string"]]);
-    expect(log).toContainEqual(["parse", ["2024-01-15T12:00:00Z"]]);
+    // The string is parsed by GeoSpoof's own Date.parse, not the realm's.
+    expect(log.filter(([k]) => k === "parse")).toEqual([]);
   });
 
   test("a symbol is the realm's own TypeError", () => {

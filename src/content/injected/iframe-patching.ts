@@ -83,7 +83,7 @@ import {
   type NativeGeoMethod,
   type GeolocationRealm,
 } from "./geolocation";
-import { installLastModifiedOverride } from "./document-overrides";
+import { closureLastModifiedGetter, installLastModifiedOverride } from "./document-overrides";
 import { installXsltOverridesOn } from "./xslt-overrides";
 import { installLocaleOverridesOn } from "./locale-overrides";
 import {
@@ -486,11 +486,16 @@ function installIframeOverrides(iframeWindow: Window): void {
   // Each iframe realm has its own Date global. Without patching,
   // `new iframe.contentWindow.Date("2024-01-01T12:00:00")` (ambiguous
   // local-time string) parses in the REAL system zone rather than the
-  // spoofed zone, leaking both. Same adjustment logic as the top-level
-  // override in date-constructor.ts. Intentionally reuses the top-level
-  // `OriginalDate` (captured at module load before any overrides) as
-  // the numeric epoch source — iframe and parent share the same UTC
-  // clock, so this produces identical epoch values.
+  // spoofed zone, leaking both. Same shared installer as the top level.
+  //
+  // What is read from which realm: local time is computed only from this
+  // closure (its captured Date and Date.parse parse strings, its module state
+  // gives the adjustment). The frame's Date only constructs the result from a
+  // number (so the instance has the frame's prototype) and is the delegate
+  // when spoofing is off; the frame's Date.UTC, Date.parse and
+  // Date.prototype[Symbol.toPrimitive] only convert the page's values. So the
+  // patch is single over whatever the frame holds: its own GeoSpoof layer,
+  // settled or not, or anything the page did to it first.
   //
   // Labeled block so a missing Date realm skips only this section,
   // not the downstream Temporal / cascade / lastModified installs.
@@ -832,7 +837,9 @@ function installIframeOverrides(iframeWindow: Window): void {
     });
 
     if (iframeDocumentProto) {
-      installLastModifiedOverride(iframeDocumentProto);
+      // The override parses the string this closure's own getter returns for
+      // the frame's document; the frame's getter is never read or called.
+      installLastModifiedOverride(iframeDocumentProto, closureLastModifiedGetter());
       logger.debug("[lastModified-patch] installed on iframe Document.prototype", {
         pathTaken,
       });
