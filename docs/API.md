@@ -262,17 +262,21 @@ Cross-origin iframes throw `SecurityError` on any access and are silently skippe
 
 Wrapped to synchronously scan inserted subtrees for iframes and patch them before the next line of JavaScript executes. A `MutationObserver` on `document.documentElement` catches anything missed by the wrappers.
 
-| API                                       | Override Behavior                                |
-| ----------------------------------------- | ------------------------------------------------ |
-| `Node.prototype.appendChild`              | Calls original, then scans inserted node         |
-| `Node.prototype.insertBefore`             | Calls original, then scans inserted node         |
-| `Node.prototype.replaceChild`             | Calls original, then scans inserted node         |
-| `Element.prototype.append`                | Calls original, then scans inserted nodes        |
-| `Element.prototype.prepend`               | Calls original, then scans inserted nodes        |
-| `Element.prototype.replaceWith`           | Calls original, then scans inserted nodes        |
-| `Element.prototype.insertAdjacentElement` | Calls original, then scans inserted element      |
-| `Element.prototype.insertAdjacentHTML`    | Calls original, then scans parent subtree        |
-| `Element.prototype.innerHTML` (setter)    | Calls original setter, then scans target subtree |
+| API                                       | Override Behavior                                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| `Node.prototype.appendChild`              | Calls original, then scans inserted node                               |
+| `Node.prototype.insertBefore`             | Calls original, then scans inserted node                               |
+| `Node.prototype.replaceChild`             | Calls original, then scans inserted node                               |
+| `Element.prototype.append`                | Calls original, then scans inserted nodes                              |
+| `Element.prototype.prepend`               | Calls original, then scans inserted nodes                              |
+| `Element.prototype.replaceWith`           | Calls original, then scans inserted nodes                              |
+| `Element.prototype.insertAdjacentElement` | Calls original, then scans inserted element                            |
+| `Element.prototype.insertAdjacentHTML`    | Calls original, then scans parent subtree                              |
+| `Element.prototype.innerHTML` (setter)    | Calls original setter, then scans target subtree                       |
+| `Document.prototype.write`, `writeln`     | Calls original, then scans the document if its window's frames changed |
+| `Document.prototype.execCommand`          | Calls original, then scans the document if its window's frames changed |
+
+`write`, `writeln` and `execCommand` compare the document's window's frame count and its last frame before and after the call, read with the native `length` getter. Every engine lists a window's frames in the order they were made, so a frame the call made, a frame it replaced or one the parser moved, changes one of the two. Scanning the whole document on every call made a page that writes one table row per `document.write` take quadratic time (20,000 writes: 2.2 s against 17 ms without the extension in Chromium); they now cost about twice what they cost without it. `execCommand` is judged by that effect, whatever command it was given.
 
 ## Opaque frames and early seeds
 

@@ -538,6 +538,20 @@ export const addedNodesOf = getter<NodeList>(
   typeof MutationRecord === "function" ? MutationRecord.prototype : undefined,
   "addedNodes"
 );
+/** A document's window, or null for one with no browsing context. */
+export const defaultViewOf = getter<Window | null>(
+  typeof Document === "function" ? Document.prototype : undefined,
+  "defaultView"
+);
+/**
+ * A window's number of child frames, from the native getter: a page can
+ * replace `window.length` with a value of its own. Works on any same-origin
+ * window. Undefined where the global has no such getter (test environments).
+ */
+export const windowLengthOf = getter<number>(
+  typeof window === "object" && window !== null ? window : undefined,
+  "length"
+) as ((self: unknown) => number) | undefined;
 /** A Blob's `type`, read with the native getter (`worklet-patching.ts` checks a module's MIME type). */
 export const blobTypeOf = getter<string>(
   typeof Blob === "function" ? Blob.prototype : undefined,

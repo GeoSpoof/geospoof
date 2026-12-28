@@ -11,13 +11,14 @@ import {
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   childNodesOf,
+  defaultViewOf,
   nativeCall,
   nodeTypeOf,
   parentElementOf,
   parentNodeOf,
   queryAll,
   shadowRootOf,
-  stringToLowerCase,
+  windowLengthOf,
 } from "@/shared/intrinsics";
 import {
   accessorMaskName,
@@ -90,6 +91,46 @@ function scanOpenShadowRoots(root: Node, scan: (node: Node) => void): void {
   }
 }
 
+/** A document's window, its number of frames and its last frame, before a call. */
+interface Frames {
+  win: Window;
+  count: number;
+  last: Window | undefined;
+}
+/**
+ * Read with captured natives, or null when they can't be read (no window, not
+ * a document): the caller then scans the whole document.
+ */
+function framesOf(doc: unknown): Frames | null {
+  if (!windowLengthOf) return null;
+  try {
+    const win = defaultViewOf(doc);
+    if (!win) return null;
+    const count = windowLengthOf(win);
+    return { win, count, last: lastFrame(win, count) };
+  } catch {
+    return null;
+  }
+}
+function lastFrame(win: Window, count: number): Window | undefined {
+  return count > 0 ? (win as unknown as Record<number, Window>)[count - 1] : undefined;
+}
+/**
+ * Whether a call may have given the document a frame. A window lists its
+ * frames in the order they were made, in Chromium, Firefox and WebKit alike,
+ * whatever their place in the document, so a frame made by the call, one the
+ * parser moved included, is the last one. Same count and same last window:
+ * no frame the call made is still there.
+ */
+function framesChanged(before: Frames | null): boolean {
+  if (!before || !windowLengthOf) return true;
+  try {
+    const count = windowLengthOf(before.win);
+    return count !== before.count || lastFrame(before.win, count) !== before.last;
+  } catch {
+    return true;
+  }
+}
 export function installInsertionWrappers(
   realm: Window & typeof globalThis,
   scan: (node: Node) => void
@@ -219,22 +260,18 @@ export function installInsertionWrappers(
     });
   });
 
-  // The parser, which writes anywhere in the document.
+  // The parser, which writes anywhere in the document, and editing commands.
+  // Scanning a whole document after each call made many calls quadratic, so
+  // the document is scanned only when its frames changed (`framesOf`).
+  // `execCommand` is judged by its effect, not by its command name.
   const document = prototypeOf("Document");
-  each(["write", "writeln"], (name) => {
+  each(["write", "writeln", "execCommand"], (name) => {
     wrap(document, name, (native, self, args) => {
+      const before = framesOf(self);
       const result = callNative<unknown>(native, self, args);
-      scan(self as Node);
+      if (framesChanged(before)) scan(self as Node);
       return result;
     });
-  });
-  wrap(document, "execCommand", (native, self, args) => {
-    const result = callNative<unknown>(native, self, args);
-    const command = args[0];
-    if (typeof command === "string" && stringToLowerCase(command) === "inserthtml") {
-      scan(self as Node);
-    }
-    return result;
   });
 
   /**
