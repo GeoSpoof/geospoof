@@ -347,3 +347,67 @@ for (const early of [true, false]) {
     );
   });
 }
+
+test("frames waiting in detached shadow trees don't slow other insertions", async ({
+  context,
+  server,
+}) => {
+  // 20,000 ordinary insertions, timed with no frames waiting and with 64
+  // frames in the closed shadow roots of hosts not yet in the page, held by
+  // the page. Best of seven rounds each; within twice the time with none.
+  // Compared within the extension rather than with a browser without it:
+  // the insertion wrappers' own cost is the same either way.
+  const run = (held: number) => `(() => {
+    window.__held = window.__held || [];
+    while (window.__held.length < ${held}) {
+      const host = document.createElement("div");
+      host.attachShadow({ mode: "closed" }).appendChild(document.createElement("iframe"));
+      window.__held.push(host);
+    }
+    const box = document.body.appendChild(document.createElement("div"));
+    const t0 = performance.now();
+    for (let i = 0; i < 20000; i++) box.appendChild(document.createElement("span"));
+    const ms = performance.now() - t0;
+    box.remove();
+    return ms;
+  })()`;
+  // Two pages, rounds alternating between them, so load on the machine falls
+  // on both alike.
+  const pages = [await spoofed(context, server.origin), await spoofed(context, server.origin)];
+  const best = [Infinity, Infinity];
+  for (let i = 0; i < 7; i++) {
+    for (const [k, held] of [0, 64].entries()) {
+      best[k] = Math.min(best[k], await pages[k].evaluate<number>(run(held)));
+    }
+  }
+  const [none, waiting] = best;
+  test.info().annotations.push({
+    type: "timing",
+    description: `${none.toFixed(1)} ms with no frames waiting, ${waiting.toFixed(1)} ms with 64`,
+  });
+  expect(waiting).toBeLessThan(2 * none);
+});
+
+test("a javascript: frame in a detached closed shadow tree, attached after 70 others", async ({
+  context,
+  server,
+}) => {
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(async () => {
+    let got = "no report";
+    addEventListener("message", (e) => { if (e.data && e.data.tag === "late") got = e.data.read; });
+    const host = document.createElement("div");
+    host.attachShadow({ mode: "closed" }).innerHTML = '<iframe src="javascript:\\'<script>top.postMessage({ tag: &quot;late&quot;, read: Intl.DateTimeFormat().resolvedOptions().timeZone + &quot; &quot; + (new Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000 }, &quot;*&quot;)</scr\\' + \\'ipt>\\'"></iframe>';
+    // Other frames that wait the same way, still held by the page.
+    window.__decoys = [];
+    for (let i = 0; i < 70; i++) {
+      const h = document.createElement("div");
+      h.attachShadow({ mode: "closed" }).appendChild(document.createElement("iframe"));
+      window.__decoys.push(h);
+    }
+    document.body.appendChild(host);
+    for (let i = 0; i < 60 && got === "no report"; i++) await new Promise((r) => setTimeout(r, 50));
+    return got;
+  })()`);
+  expect(seen).toBe(OK);
+});

@@ -39,8 +39,12 @@
  */
 
 import {
+  NativeQueueMicrotask,
   NativeWeakRef,
-  arraySlice,
+  NativeWeakSet,
+  weakSetAdd,
+  weakSetDelete,
+  weakSetHas,
   weakRefDeref,
   NativeError,
   NativeString,
@@ -56,6 +60,8 @@ import {
   nodeTypeOf,
   queryAll,
   rememberPromiseRealm,
+  rootNodeOf,
+  shadowHostOf,
   stringSplit,
   tagNameOf,
   weakMapGet,
@@ -951,37 +957,64 @@ export function scanAndPatchIframes(node: Node): void {
   } catch {
     // Not a Node.
   }
-  patchPendingFrames();
+  schedulePendingCheck();
 }
-
 /**
- * Frames seen before they had a window, such as one in the shadow tree of an
- * element not yet in the document. `querySelectorAll` doesn't reach into shadow
- * trees, so they're kept and looked at again after later insertions. Held
- * weakly, and only the newest, so a page can't grow this without limit.
+ * Frames in a shadow tree, seen before they had a window: the tree's host
+ * wasn't in the document yet. `querySelectorAll` doesn't reach into shadow
+ * trees, so the insertion that later attaches the host can't find them; they're
+ * kept and looked at again a microtask after each insertion, once per
+ * microtask however many insertions run. A frame outside a shadow tree isn't
+ * kept: the scan of the insertion that attaches it finds it. Held weakly and
+ * dropped once patched or collected, so the list only holds frames the page
+ * itself still holds, without a cap that would drop the oldest.
  */
-const MAX_PENDING_FRAMES = 64;
 let pendingFrames: Array<WeakRef<Node>> = [];
-
+/** The frames on the list, so a frame scanned again isn't added twice. */
+const pendingSet = new NativeWeakSet<Node>();
+let pendingCheckQueued = false;
+function schedulePendingCheck(): void {
+  if (pendingCheckQueued || pendingFrames.length === 0) return;
+  pendingCheckQueued = true;
+  NativeQueueMicrotask(patchPendingFrames);
+}
 function patchPendingFrames(): void {
-  if (pendingFrames.length === 0) return;
+  pendingCheckQueued = false;
   const waiting = pendingFrames;
   pendingFrames = [];
   for (let i = 0; i < waiting.length; i++) {
     const frame = weakRefDeref(waiting[i]);
-    if (frame) patchFrameElement(frame);
+    if (!frame) continue;
+    const win = contentWindowOf(frame);
+    if (!win) {
+      pendingFrames[pendingFrames.length] = waiting[i];
+      continue;
+    }
+    weakSetDelete(pendingSet, frame);
+    patchWindowOf(win);
   }
 }
-
+/** Whether a windowless frame sits in a shadow tree (its root is a shadow root). */
+function inShadowTree(frame: Node): boolean {
+  try {
+    shadowHostOf(rootNodeOf(frame));
+    return true;
+  } catch {
+    return false;
+  }
+}
 function patchFrameElement(frame: Node): void {
   const win = contentWindowOf(frame);
   if (!win) {
-    if (NativeWeakRef) {
+    if (NativeWeakRef && !weakSetHas(pendingSet, frame) && inShadowTree(frame)) {
+      weakSetAdd(pendingSet, frame);
       pendingFrames[pendingFrames.length] = new NativeWeakRef(frame);
-      if (pendingFrames.length > MAX_PENDING_FRAMES) pendingFrames = arraySlice(pendingFrames, 1);
     }
     return;
   }
+  patchWindowOf(win);
+}
+function patchWindowOf(win: Window): void {
   try {
     logger.trace("Iframe patching: scanning iframe");
     patchIframeWindow(win);
