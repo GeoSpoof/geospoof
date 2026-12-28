@@ -32,7 +32,6 @@ import {
   NativeURL,
   ObjectCreate,
   ObjectGetOwnPropertyDescriptor,
-  ReflectGet,
   StringFromCharCode,
   createProxy,
   nativeCall,
@@ -167,7 +166,9 @@ export function copyOptions(options: unknown, keys: readonly string[]): unknown 
   }
   return createProxy(ObjectCreate(null) as object, {
     get(_target, key) {
-      return key in values ? values[key as string] : (ReflectGet(page, key, page) as unknown);
+      // A plain read, so the receiver is the page's object, and no built-in
+      // adds a frame to the stack of an error its getter throws.
+      return key in values ? values[key as string] : (page as Record<PropertyKey, unknown>)[key];
     },
   });
 }

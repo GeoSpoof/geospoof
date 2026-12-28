@@ -55,7 +55,6 @@ export const nativeBind = bound(functionCall, functionBind) as {
 
 export const nativeApply = Reflect.apply;
 export const nativeConstruct = Reflect.construct;
-export const ReflectGet = Reflect.get;
 
 export const ArrayFrom = Array.from;
 export const ArrayIsArray = Array.isArray;
