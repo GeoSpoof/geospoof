@@ -62,6 +62,12 @@ import {
 } from "@/shared/intrinsics";
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
+import {
+  UNLOADABLE_DATA_URL,
+  copyOptions,
+  documentBaseUrl,
+  parseScriptUrl,
+} from "./worker-data-url";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -79,7 +85,7 @@ const encode = encodeURIComponent;
 
 /** A `blob:` URL's Blob, as tracked by `URL.createObjectURL` (`worker-patching.ts`). */
 export type BlobLookup = (url: string) => Blob | null;
-/** A `data:` URL's source text, or null. */
+/** A `data:` URL's source text, or null when the browser can't load it either. */
 export type DataDecoder = (url: string) => string | null;
 
 /** The worker core for the current zone and language, or "" when there's nothing to apply. */
@@ -180,11 +186,15 @@ interface Composed {
   /** Release the URLs we minted, once the module has loaded (or failed). */
   release: () => void;
 }
+/** A module GeoSpoof can't compose: it fails to load and runs nothing. */
+const UNLOADABLE: Composed = { url: UNLOADABLE_DATA_URL, release: () => {} };
 
 /**
  * The page's worklet module behind an import of the payload module, in a URL
- * of the page's scheme. Null when the source can't be reached or isn't a
- * JavaScript MIME type.
+ * of the page's scheme (`url` is parsed, `parseScriptUrl`). Null when a `blob:`
+ * URL's Blob can't be reached or the source isn't a JavaScript MIME type (the
+ * browser then refuses it), {@link UNLOADABLE} for a `data:` URL the browser
+ * can't decode either.
  */
 function composeWorkletModule(
   url: string,
@@ -213,7 +223,7 @@ function composeWorkletModule(
   if (scheme === "data") {
     if (!isJavaScriptDataUrl(url)) return null;
     const source = decodeData(url);
-    if (source === null) return null;
+    if (source === null) return UNLOADABLE;
     const payloadUrl = `data:${MODULE_TYPE};charset=utf-8,${encode(payload)}`;
     return {
       url: `data:${MODULE_TYPE};charset=utf-8,${encode(`import ${JSONStringify(payloadUrl)};\n${source}`)}`,
@@ -225,8 +235,11 @@ function composeWorkletModule(
 
 /**
  * A module worker's source with the payload prepended, in a URL of the page's
- * scheme, or null to leave the worker as it is (nothing to apply yet, the
- * source can't be reached, or it isn't a JavaScript MIME type). The caller constructs with it.
+ * scheme (`url` is parsed, `parseScriptUrl`), or null to leave the worker as it is
+ * (nothing to apply yet, a `blob:` URL's Blob can't be reached, or it isn't a
+ * JavaScript MIME type). A `data:` URL the browser can't decode either, or a
+ * failure composing, gives {@link UNLOADABLE_DATA_URL}, never the page's URL
+ * unpatched. The caller constructs with it.
  */
 export function patchedModuleWorkerUrl(
   url: string,
@@ -248,15 +261,18 @@ export function patchedModuleWorkerUrl(
     if (scheme === "data") {
       if (!isJavaScriptDataUrl(url)) return null;
       const source = decodeData(url);
-      if (source === null) return null;
+      if (source === null) return UNLOADABLE_DATA_URL;
       return `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
     }
   } catch (err) {
     logger.debug("[worklet-patching] module worker compose failed:", err);
+    return UNLOADABLE_DATA_URL;
   }
   return null;
 }
 
+/** `WorkletOptions`' members. */
+const WORKLET_OPTION_KEYS = ["credentials"] as const;
 /**
  * Wrap `realm`'s `Worklet.prototype.addModule`. No-op where the realm has no
  * `Worklet`.
@@ -284,7 +300,8 @@ export function installWorkletPatchingOn(
       try {
         composed = composeWorkletModule(url, workletPayloadSource(core), lookupBlob, decodeData);
       } catch (err) {
-        logger.debug("[worklet-patching] compose failed, loading the page's module:", err);
+        logger.debug("[worklet-patching] compose failed:", err);
+        composed = UNLOADABLE;
       }
     }
     if (!composed) return callAddModule(worklet, args);
@@ -325,26 +342,39 @@ export function installWorkletPatchingOn(
       try {
         // An object (a URL, a String, anything with a toString) is converted
         // here, once, and the native method is handed that string: converting
-        // it again could name a different module. A missing or primitive
-        // argument goes through as it is, and throws as it would.
+        // it again could name a different module. The options are read next,
+        // once ({@link copyOptions}). A missing or primitive argument goes
+        // through as it is, and throws as it would.
         const moduleURL = args[0];
         const isObject =
           (typeof moduleURL === "object" && moduleURL !== null) || typeof moduleURL === "function";
         if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);
         let url: string;
+        let options: unknown;
         try {
           url = isObject ? NativeString(moduleURL) : moduleURL;
+          options = args.length > 1 ? copyOptions(args[1], WORKLET_OPTION_KEYS) : undefined;
         } catch (err) {
           // Natively a rejection, not a throw.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
           return new NativePromise<void>((_, reject) => reject(err));
         }
-        const converted = isObject ? (args.length > 1 ? [url, args[1]] : [url]) : args;
-        if (schemeOf(url) === null) return callAddModule(this, converted);
-        if (settingsReceived || spoofingEnabled) return load(this, url, converted);
+        // Decided from the URL as the browser parses it: against the
+        // document's base URL, read after the options, as the native reads
+        // it. A URL naming the base itself is handed over parsed, so it can't
+        // name another module if the base changes later.
+        const parsed = parseScriptUrl(
+          url,
+          documentBaseUrl((realm as { document?: unknown }).document)
+        );
+        const asIs = parsed.sameAsBase ?? url;
+        const converted = args.length > 1 ? [asIs, options] : [asIs];
+        const href = parsed.inline;
+        if (href === null) return callAddModule(this, converted);
+        if (settingsReceived || spoofingEnabled) return load(this, href, converted);
         // Settings not here yet, and no seed: wait, so the module doesn't start
         // with the real zone.
-        return loadWhenSettled(this, url, converted);
+        return loadWhenSettled(this, href, converted);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;
