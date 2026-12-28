@@ -621,10 +621,11 @@ var __installWorkerGlobal = function(name, value) {
     for (var i = 0; i < arguments.length; i++) {
       // Each argument is converted once, here, and a conversion error reaches
       // the page as it does natively. A symbol is left for the native to
-      // refuse, and a TrustedScriptURL is kept.
+      // refuse, and a TrustedScriptURL is kept. A template literal converts as
+      // String() does, without String's own frame in the error's stack.
       var arg = arguments[i];
       if (typeof arg !== "symbol" && !(isScriptURL && __i_apply(isScriptURL, trustedTypesFactory, [arg]))) {
-        arg = __i_globalString(arg);
+        arg = \`\${arg}\`;
       }
       var href = typeof arg === "string" ? __gsResolveUrl(arg, scriptBase) : null;
       __i_push(resolved, href === null ? arg : href);
@@ -805,7 +806,7 @@ function nestedBlobFor(url) {
       descriptor.value = value === undefined
         ? undefined
         : value !== null && (typeof value === "object" || typeof value === "function")
-          ? __i_globalString(value)
+          ? \`\${value}\`
           : value;
       descriptor.enumerable = true;
       __i_nativeDefine(copy, optionKeys[i], descriptor);

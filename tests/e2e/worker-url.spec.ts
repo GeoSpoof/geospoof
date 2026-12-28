@@ -761,8 +761,14 @@ test("a URL whose conversion throws leaves the stack the native leaves", async (
       );
       // Inside a worker, GeoSpoof's own frame shows in the stack (docs/API.md); the
       // String built-in's must not.
-      const code = `try { new Worker({ toString() { throw new Error("x"); } }); postMessage("no throw"); }
-        catch (e) { postMessage(/\\bat String \\(/.test(String(e.stack)) ? "String frame" : "no String frame"); }`;
+      const code = `const frame = (e) => /\\bat String \\(/.test(String(e.stack)) ? "String frame" : "no String frame";
+        const bad = () => ({ toString() { throw new Error("x"); } });
+        const out = [];
+        try { new Worker(bad()); out.push("no throw"); } catch (e) { out.push(frame(e)); }
+        try { importScripts(bad()); out.push("no throw"); } catch (e) { out.push(frame(e)); }
+        try { new Worker(URL.createObjectURL(new Blob([""])), { name: bad() }); out.push("no throw"); }
+        catch (e) { out.push(frame(e)); }
+        postMessage(out.join(", "));`;
       const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
       out.nestedWorker = await new Promise<number | string>((r) => {
         w.onmessage = (e: MessageEvent<number | string>) => r(e.data);
