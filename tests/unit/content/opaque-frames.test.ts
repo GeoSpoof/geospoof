@@ -34,7 +34,7 @@ function fakeWindow(o: FakeWindowOptions): Window {
     ({
       get location() {
         if (!ok) SECURITY_ERROR();
-        return { href: "https://a.example/" };
+        return { href: "https://a.example/", origin: "https://a.example" };
       },
     }) as unknown as Window;
   const top = readable(o.topReadable ?? true);
@@ -80,6 +80,32 @@ describe("isParentPatchedFrame: the about:blank double-patch guard", () => {
   });
 });
 
+describe("topScopedSeedApplies without ancestorOrigins (Firefox before 148)", () => {
+  test("an about: frame of the top page's origin gets the seed", () => {
+    expect(topScopedSeedApplies(fakeWindow({ ancestors: null }))).toBe(true);
+    expect(topScopedSeedApplies(fakeWindow({ ancestors: null, href: "about:srcdoc" }))).toBe(true);
+  });
+  test("another origin, an opaque origin, or an unreadable top doesn't", () => {
+    expect(topScopedSeedApplies(fakeWindow({ ancestors: null, origin: "https://b.example" }))).toBe(
+      false
+    );
+    expect(topScopedSeedApplies(fakeWindow({ ancestors: null, origin: "null" }))).toBe(false);
+    expect(topScopedSeedApplies(fakeWindow({ ancestors: null, topReadable: false }))).toBe(false);
+    expect(
+      topScopedSeedApplies(
+        fakeWindow({ ancestors: null, protocol: "https:", href: "https://a.example/f" })
+      )
+    ).toBe(false);
+  });
+  test("a parent replaced with a fake whose location matches changes nothing", () => {
+    const win = fakeWindow({ ancestors: null, topReadable: false });
+    Object.defineProperty(win, "parent", {
+      value: { location: { origin: "https://a.example", href: "https://a.example/" } },
+    });
+    expect(topScopedSeedApplies(win)).toBe(false);
+  });
+});
+
 describe("topScopedSeedApplies: seeds that follow the top page", () => {
   test("the top frame", () => {
     expect(topScopedSeedApplies(fakeWindow({ isTop: true, protocol: "https:" }))).toBe(true);
@@ -113,8 +139,10 @@ describe("topScopedSeedApplies: seeds that follow the top page", () => {
     expect(topScopedSeedApplies(w)).toBe(false);
   });
 
-  test("not where the engine has no ancestorOrigins", () => {
-    expect(topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: null }))).toBe(false);
+  test("a data: frame (an opaque origin) where the engine has no ancestorOrigins, or none listed", () => {
+    expect(
+      topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: null, origin: "null" }))
+    ).toBe(false);
     expect(topScopedSeedApplies(fakeWindow({ protocol: "data:", ancestors: [] }))).toBe(false);
   });
 });
