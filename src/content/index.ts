@@ -20,6 +20,12 @@ import { SEED_NAME_KEY, SEED_QUEUE_KEY, seedReadyEvent } from "@/shared/seed/eve
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
+import {
+  heldByPrerenderAdoption,
+  parentDelivery,
+  publishApplied,
+  type AppliedDelivery,
+} from "./frame-adoption";
 
 const logger = createLogger("CS");
 
@@ -128,6 +134,10 @@ if (names) {
   window.addEventListener(
     seedReadyEvent(seedName),
     () => {
+      // A payload adopted from the parent before the injected script
+      // listened (WebKit runs this script first) is handed over now, before
+      // any page script.
+      if (adoptedAtStart) dispatchSettingsEvent();
       const queued = isolated[SEED_QUEUE_KEY];
       if (!Array.isArray(queued)) return;
       for (const detail of queued) {
@@ -312,6 +322,14 @@ interface ReceivedSettings {
 
 /** Highest settings revision this page has applied. Isolated world only; never dispatched. */
 let appliedRevision: number | undefined;
+/** Whether this document started with its parent's payload (`frame-adoption.ts`). */
+let adoptedAtStart = false;
+/**
+ * The revision of a payload adopted while Chrome prerendered the page, or
+ * null: replies and pushes not newer are dropped until `prerenderingchange`
+ * (`heldByPrerenderAdoption`).
+ */
+let prerenderHold: number | null = null;
 
 /** Whether to apply a delivery stamped `revision`. Records it when it applies. */
 function acceptDelivery(revision: unknown, what: string): boolean {
@@ -326,6 +344,8 @@ function acceptDelivery(revision: unknown, what: string): boolean {
 
 /** Copy a received payload into module scope. The caller dispatches it. */
 function applySettings(settings: ReceivedSettings, logLabel: string): void {
+  // The newest applied payload, where this frame's subframes adopt it.
+  publishApplied(window, settings, settings.revision);
   spoofingEnabled = settings.enabled;
   spoofedLocation = settings.location;
   timezoneOverride = settings.timezone;
@@ -361,8 +381,9 @@ if (!idleFrame)
       });
 
       if (message.type === "UPDATE_SETTINGS" && message.payload) {
+        if (heldByPrerenderAdoption(prerenderHold, message.revision)) return;
         if (!acceptDelivery(message.revision, "an UPDATE_SETTINGS push")) return;
-        applySettings(message.payload, "Settings updated:");
+        applySettings({ ...message.payload, revision: message.revision }, "Settings updated:");
         updateInjectedScript();
       } else if (message.type === "PING") {
         // Respond to ping to confirm content script is injected. The URL is for
@@ -434,6 +455,10 @@ function requestSettings(reason: SettingsRequestReason): void {
         logger.debug(`Dropped a GET_SETTINGS reply superseded by a newer request (${reason})`);
         return;
       }
+      if (heldByPrerenderAdoption(prerenderHold, settings.revision)) {
+        logger.debug(`Kept the payload adopted while prerendering over a reply (${reason})`);
+        return;
+      }
       if (!acceptDelivery(settings.revision, `a GET_SETTINGS reply (${reason})`)) return;
       applySettings(
         settings,
@@ -489,10 +514,33 @@ if (!idleFrame && (document as Document & { prerendering?: boolean }).prerenderi
   document.addEventListener(
     "prerenderingchange",
     () => {
+      prerenderHold = null;
       requestSettings("prerenderingchange");
     },
     { once: true }
   );
+}
+
+// A subframe starts with the payload its same-origin parent applied, before
+// any of its page's scripts (`frame-adoption.ts`); its own request follows,
+// whatever adoption found.
+if (!idleFrame && !isTopFrame()) {
+  try {
+    const adopted: AppliedDelivery<ReceivedSettings> | null = parentDelivery(window);
+    if (adopted && acceptDelivery(adopted.revision, "the parent's payload")) {
+      applySettings(
+        { ...adopted.settings, revision: adopted.revision },
+        "Adopted the parent's settings:"
+      );
+      adoptedAtStart = true;
+      if ((document as Document & { prerendering?: boolean }).prerendering === true) {
+        prerenderHold = readRevision(adopted.revision) ?? -1;
+      }
+      updateInjectedScript();
+    }
+  } catch (error: unknown) {
+    logger.debug("Adopting the parent's payload failed; waiting for this frame's own", error);
+  }
 }
 
 // Request initial settings on load
