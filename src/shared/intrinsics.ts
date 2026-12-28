@@ -322,6 +322,10 @@ export const weakSetHas = uncurry(WeakSet.prototype, "has") as unknown as <K ext
   self: WeakSet<K>,
   value: K
 ) => boolean;
+export const weakSetDelete = uncurry(WeakSet.prototype, "delete") as unknown as <K extends object>(
+  self: WeakSet<K>,
+  value: K
+) => boolean;
 
 // ── Helpers that also keep page getters and setters out ──────────────
 //
@@ -507,6 +511,16 @@ export const parentNodeOf = getter<Node | null>(
 export const shadowRootOf = getter<ShadowRoot | null>(
   typeof Element === "function" ? Element.prototype : undefined,
   "shadowRoot"
+);
+/** A node's root: its document, a shadow root, or the top of a detached tree. */
+export const rootNodeOf = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "getRootNode"
+) as unknown as (node: Node) => Node;
+/** A shadow root's host; throws for anything that isn't a shadow root. */
+export const shadowHostOf = getter<Element>(
+  typeof ShadowRoot === "function" ? ShadowRoot.prototype : undefined,
+  "host"
 );
 export const childNodesOf = getter<NodeList>(
   typeof Node === "function" ? Node.prototype : undefined,
