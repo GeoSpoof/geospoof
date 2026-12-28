@@ -261,6 +261,17 @@ function __nativeMethod(fn, name, length) {
   return wrapped;
 }
 
+// The prototype of the error a brand method throws for an object with no
+// prototype, read when the override is installed; only that error means "not
+// this kind of object". Twin of brandErrorPrototype in date-receiver.ts.
+function __brandErrorProto(brand) {
+  try { __i_call(brand, __i_create(null)); }
+  catch (e) { return e !== null && typeof e === "object" ? __i_objectGetPrototypeOf(e) : null; }
+  return null;
+}
+function __isBrandError(e, proto) {
+  return proto !== null && e !== null && typeof e === "object" && __i_objectGetPrototypeOf(e) === proto;
+}
 // --- Cross-body locale hook ---
 // The timezone body and the locale body are emitted independently (either can
 // appear without the other), but Intl.DateTimeFormat needs BOTH axes injected
@@ -462,7 +473,11 @@ OrigDTF.prototype.resolvedOptions = spoofedRO;
 // --- Date.prototype.getTimezoneOffset override ---
 var origGTZO = Date.prototype.getTimezoneOffset;
 var spoofedGTZO = __nativeMethod(function getTimezoneOffset() {
-  try {
+  // A receiver that isn't a Date and an Invalid Date go to the native, whose
+  // answer has no zone in it; nothing after that is caught.
+  var t = __receiverTime(this);
+  if (t === undefined || t !== t) return __i_call(origGTZO, this);
+  {
     var fmt = __formatter("offset", { timeZone: __tz_id, timeZoneName: "shortOffset" });
     var parts = __i_formatToParts(fmt, this);
     var tzPart = "";
@@ -488,8 +503,6 @@ var spoofedGTZO = __nativeMethod(function getTimezoneOffset() {
     // it gives -0, which Object.is tells apart from the page realm's +0.
     // Mirrors zeroAsPositive in content/injected/timezone-overrides.ts.
     return result === 0 ? 0 : result;
-  } catch(e) {
-    return __i_call(origGTZO, this);
   }
 }, "getTimezoneOffset", 0);
 Date.prototype.getTimezoneOffset = spoofedGTZO;
@@ -502,7 +515,9 @@ var origTLTS = Date.prototype.toLocaleTimeString;
 // time without reading locales or options; for those the page's arguments go
 // to the native untouched, so none of the page's getters runs.
 function __dateReadsNoArguments(d) {
-  try { return __i_globalIsNaN(__i_dateGetTime(d)); } catch (e) { return true; }
+  // Only getTime's TypeError means "not a Date"; anything else propagates.
+  var t = __receiverTime(d);
+  return t === undefined || t !== t;
 }
 var spoofedTLS = __nativeMethod(function toLocaleString() {
   var args = __i_slice(arguments);
@@ -562,7 +577,11 @@ for (var gi = 0; gi < getterNames.length; gi++) {
 }
 function spoofedGetter(name) {
   return function() {
-    try {
+    // A receiver that isn't a Date and an Invalid Date go to the native;
+    // nothing after that is caught.
+    var t = __receiverTime(this);
+    if (t === undefined || t !== t) return __i_call(origGetters[name], this);
+    {
       var opts = { timeZone: __tz_id, hour12: false };
       switch(name) {
         case "getHours": opts.hour = "numeric"; break;
@@ -602,8 +621,6 @@ function spoofedGetter(name) {
         }
       }
       return __i_call(origGetters[name], this);
-    } catch(e) {
-      return __i_call(origGetters[name], this);
     }
   };
 }
@@ -635,13 +652,11 @@ if (typeof __origGetYear === "function") {
 
 // --- Date.prototype.toString / toTimeString / toDateString ---
 function getLongTzName(d) {
-  try {
-    var f = __formatter("long", { timeZone: __tz_id, timeZoneName: "long" });
-    var p = __i_formatToParts(f, d);
-    for (var i = 0; i < p.length; i++) {
-      if (p[i].type === "timeZoneName") return p[i].value;
-    }
-  } catch(e) {}
+  var f = __formatter("long", { timeZone: __tz_id, timeZoneName: "long" });
+  var p = __i_formatToParts(f, d);
+  for (var i = 0; i < p.length; i++) {
+    if (p[i].type === "timeZoneName") return p[i].value;
+  }
   return __tz_id;
 }
 
@@ -657,8 +672,12 @@ function getGmtOffset(d) {
   return "GMT" + sign + h + m;
 }
 
+var __orig_toString = Date.prototype.toString;
 Date.prototype.toString = __nativeMethod(function toString() {
-  if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
+  // A receiver that isn't a Date goes to the native, whose error is its own.
+  var t = __receiverTime(this);
+  if (t === undefined) return __i_call(__orig_toString, this);
+  if (t !== t) return "Invalid Date";
   var f = __formatter("toString", {
     timeZone: __tz_id, weekday: "short", month: "short", era: "short",
     day: "2-digit", year: "numeric", hour: "2-digit",
@@ -673,8 +692,12 @@ Date.prototype.toString = __nativeMethod(function toString() {
     hr + ":" + get("minute") + ":" + get("second") + " " + offset + " (" + tzName + ")";
 }, "toString", 0);
 
+var __orig_toTimeString = Date.prototype.toTimeString;
 Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
-  if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
+  // A receiver that isn't a Date goes to the native, whose error is its own.
+  var t = __receiverTime(this);
+  if (t === undefined) return __i_call(__orig_toTimeString, this);
+  if (t !== t) return "Invalid Date";
   var f = __formatter("toTimeString", {
     timeZone: __tz_id, hour: "2-digit", minute: "2-digit",
     second: "2-digit", hour12: false
@@ -687,8 +710,12 @@ Date.prototype.toTimeString = __nativeMethod(function toTimeString() {
   return hr + ":" + get("minute") + ":" + get("second") + " " + offset + " (" + tzName + ")";
 }, "toTimeString", 0);
 
+var __orig_toDateString = Date.prototype.toDateString;
 Date.prototype.toDateString = __nativeMethod(function toDateString() {
-  if (__i_globalIsNaN(__i_dateGetTime(this))) return "Invalid Date";
+  // A receiver that isn't a Date goes to the native, whose error is its own.
+  var t = __receiverTime(this);
+  if (t === undefined) return __i_call(__orig_toDateString, this);
+  if (t !== t) return "Invalid Date";
   var f = __formatter("toDateString", {
     timeZone: __tz_id, weekday: "short", month: "short", era: "short",
     day: "2-digit", year: "numeric"
@@ -725,22 +752,20 @@ function __parseOffsetEast(tzPart) {
 }
 
 // Spoofed-zone offset (minutes east of UTC) at a given instant.
+// No catch: callers pass valid, in-range dates and the zone is one the
+// engine has, so a failure left is the engine's and propagates.
 function __spoofedOffsetEast(date, fallback) {
-  try {
-    var f = __formatter("offset", {
-      timeZone: __tz_id,
-      timeZoneName: "shortOffset",
-    });
-    var parts = __i_formatToParts(f, date);
-    var tzPart = "GMT";
-    for (var i = 0; i < parts.length; i++) {
-      if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
-    }
-    var off = __parseOffsetEast(tzPart);
-    return off === null ? fallback : off;
-  } catch (e) {
-    return fallback;
+  var f = __formatter("offset", {
+    timeZone: __tz_id,
+    timeZoneName: "shortOffset",
+  });
+  var parts = __i_formatToParts(f, date);
+  var tzPart = "GMT";
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
   }
+  var off = __parseOffsetEast(tzPart);
+  return off === null ? fallback : off;
 }
 
 // The spoofed offset at the instant ms, taken at the nearer end of the time
@@ -772,16 +797,21 @@ function __isAmbiguousDateString(str) {
 }
 
 // Real system IANA zone id, resolved via the NATIVE (pre-spoof) resolvedOptions
-// so it isn't masked by our own DateTimeFormat override. Cached for the realm.
-var __realTzId;
+// so it isn't masked by our own DateTimeFormat override. Read when the payload
+// runs, before any worker code ("UTC" if that read fails); a re-check that
+// clears it reads it again without a catch, so a failure caches nothing.
+var __realTzId = (function () {
+  try {
+    return __i_call(origResolvedOptions, new OrigDTF()).timeZone;
+  } catch (e) {
+    return "UTC";
+  }
+})();
 function __getRealTzId() {
   if (__realTzId !== undefined) return __realTzId;
-  try {
-    __realTzId = __i_call(origResolvedOptions, new OrigDTF()).timeZone;
-  } catch (e) {
-    __realTzId = "UTC";
-  }
-  return __realTzId;
+  var id = __i_call(origResolvedOptions, new OrigDTF()).timeZone;
+  __realTzId = id;
+  return id;
 }
 
 // True in Chromium's Engine-level Spoofing, where the engine's zone can change
@@ -790,18 +820,15 @@ function __getRealTzId() {
 var __engineZoneMayChange = __ENGINE_ZONE_MAY_CHANGE__;
 
 function __realOffsetEastFor(date, id) {
-  try {
-    var f = new OrigDTF("en-US", __bare({ timeZone: id, timeZoneName: "shortOffset" }));
-    var parts = __i_formatToParts(f, date);
-    var tzPart = "GMT";
-    for (var i = 0; i < parts.length; i++) {
-      if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
-    }
-    var off = __parseOffsetEast(tzPart);
-    return off === null ? -__i_call(origGTZO, date) : off;
-  } catch (e) {
-    return -__i_call(origGTZO, date);
+  // The engine's own zone, so no failure here is the page's to cause.
+  var f = new OrigDTF("en-US", __bare({ timeZone: id, timeZoneName: "shortOffset" }));
+  var parts = __i_formatToParts(f, date);
+  var tzPart = "GMT";
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].type === "timeZoneName") { tzPart = parts[i].value; break; }
   }
+  var off = __parseOffsetEast(tzPart);
+  return off === null ? -__i_call(origGTZO, date) : off;
 }
 
 // Real system offset (minutes east of UTC) at an instant, at FULL sub-minute
@@ -827,16 +854,12 @@ function __realOffsetEast(date) {
 function __computeEpochAdjustment(parsedDate) {
   var realOffset = -__realOffsetEast(parsedDate); // minutes, positive = west, full precision
   var utcEpoch = __i_dateGetTime(parsedDate) + realOffset * 60000;
-  try {
-    var est = __offsetAt(utcEpoch, 0);
-    var spoofedOffset = __offsetAt(utcEpoch - est * 60000, est);
-    if (spoofedOffset !== est) {
-      spoofedOffset = __offsetAt(utcEpoch - spoofedOffset * 60000, spoofedOffset);
-    }
-    return __i_mathRound((-spoofedOffset - realOffset) * 60000);
-  } catch (e) {
-    return 0;
+  var est = __offsetAt(utcEpoch, 0);
+  var spoofedOffset = __offsetAt(utcEpoch - est * 60000, est);
+  if (spoofedOffset !== est) {
+    spoofedOffset = __offsetAt(utcEpoch - spoofedOffset * 60000, spoofedOffset);
   }
+  return __i_mathRound((-spoofedOffset - realOffset) * 60000);
 }
 
 // The receiver rule, twin of date-receiver.ts: the captured getTime decides
@@ -1138,12 +1161,16 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
       // toJSON makes the same check and reads nothing of the page's.
       var brandDescriptor = __i_objectGetOwnPropertyDescriptor(proto, "toJSON");
       var brand = brandDescriptor && typeof brandDescriptor.value === "function" ? brandDescriptor.value : null;
+      var brandError = brand ? __brandErrorProto(brand) : null;
       __define(proto, "toLocaleString", {
         value: __nativeMethod(function toLocaleString() {
           var args = __i_slice(arguments);
           if (brand) {
             try { __i_call(brand, this); }
-            catch (e) { return __i_call(native, this, args[0], args[1]); }
+            catch (e) {
+              if (!__isBrandError(e, brandError)) throw e;
+              return __i_call(native, this, args[0], args[1]);
+            }
           }
           var options = args[1];
           if (options === null) return __i_call(native, this, args[0], null);
@@ -1210,11 +1237,11 @@ if (__locale && __locale.tag) {
         // [[Construct]] slot, matching a native accessor.
         var g = {
           get() {
-            try {
-              return produce();
-            } catch (e) {
-              return __i_apply(nativeGet, this, []);
-            }
+            // The native first, for its receiver check (twin of the page's
+            // getters); then the Reported Language, with no fallback to the
+            // browser's own after a failure.
+            __i_apply(nativeGet, this, []);
+            return produce();
           }
         }.get;
         __register(g, "get " + name);
@@ -1346,10 +1373,14 @@ if (__locale && __locale.tag) {
         // read locales; valueOf makes the same check and reads nothing else.
         var brandDescriptor = kind === "number" ? __i_objectGetOwnPropertyDescriptor(ctor.prototype, "valueOf") : null;
         var brand = brandDescriptor && typeof brandDescriptor.value === "function" ? brandDescriptor.value : null;
+        var brandError = brand ? __brandErrorProto(brand) : null;
         var wrapped = __nativeMethod(function() {
           if (brand) {
             try { __i_call(brand, this); }
-            catch (e) { return __i_apply(native, this, __i_slice(arguments)); }
+            catch (e) {
+              if (!__isBrandError(e, brandError)) throw e;
+              return __i_apply(native, this, __i_slice(arguments));
+            }
           }
           var args = __i_slice(arguments);
           var locales = args[localesIndex];

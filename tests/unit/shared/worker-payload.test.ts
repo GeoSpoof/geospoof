@@ -926,3 +926,33 @@ describe("worker payload SPOOF_CORE — years", () => {
     expect(run(`new Date(8.64e15).getFullYear()`)).toBe(275760);
   });
 });
+
+describe("worker payload SPOOF_CORE — the browser's answer only where it has no zone", () => {
+  const realm = () => spoofedDateInRealm("Asia/Tokyo");
+  const run = <T>(expr: string): T => realm().evalInRealm<T>(`((Date) => ${expr})(self.Date)`);
+
+  it("toString, toDateString and toTimeString on {} throw the native's error", () => {
+    const native = (m: string) => {
+      try {
+        (Date.prototype as unknown as Record<string, () => string>)[m].call({});
+      } catch (e) {
+        return (e as Error).message;
+      }
+      return "returned";
+    };
+    for (const m of ["toString", "toDateString", "toTimeString", "getHours", "getTimezoneOffset"]) {
+      expect(
+        run(
+          `(() => { try { Date.prototype.${m}.call({}); } catch (e) { return e.message; } return "returned"; })()`
+        ),
+        m
+      ).toBe(native(m));
+    }
+  });
+
+  it("an Invalid Date's getters and strings are the native's", () => {
+    expect(run(`String(new Date(NaN))`)).toBe("Invalid Date");
+    expect(run(`String(new Date(NaN).getHours())`)).toBe("NaN");
+    expect(run(`String(new Date(NaN).getTimezoneOffset())`)).toBe("NaN");
+  });
+});

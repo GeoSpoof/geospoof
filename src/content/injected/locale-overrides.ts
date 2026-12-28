@@ -62,6 +62,7 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { snapshotLocales } from "./intl-arguments";
+import { brandErrorPrototype, isBrandError } from "./date-receiver";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -395,13 +396,10 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
           // The native read is cheap and side-effect-free, and on the spoofing
           // path its result is simply discarded.
           const native = nativeApply(nativeLanguageGet, this, []) as string;
-          try {
-            const tag = activeTag();
-            if (tag !== null) return tag;
-          } catch (error) {
-            logger.error("Error in navigator.language override:", error);
-          }
-          return native;
+          // Not caught: a failure here is the engine's and propagates, rather
+          // than answering with the browser's own language.
+          const tag = activeTag();
+          return tag !== null ? tag : native;
         },
       });
     }
@@ -411,16 +409,13 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
         get: function (this: unknown): readonly string[] {
           // Native first for the brand check — see the `language` getter above.
           const native = nativeApply(nativeLanguagesGet, this, []) as readonly string[];
-          try {
-            const languages = activeLanguages();
-            if (languages) {
-              // Fresh copy per read, frozen like the native value, so a page
-              // mutating the result can't corrupt our state or observe that the
-              // same array object is handed out twice.
-              return ObjectFreeze(arraySlice(languages));
-            }
-          } catch (error) {
-            logger.error("Error in navigator.languages override:", error);
+          // Not caught, as for `language`.
+          const languages = activeLanguages();
+          if (languages) {
+            // Fresh copy per read, frozen like the native value, so a page
+            // mutating the result can't corrupt our state or observe that the
+            // same array object is handed out twice.
+            return ObjectFreeze(arraySlice(languages));
           }
           return native;
         },
@@ -485,7 +480,9 @@ function patchLocaleMethod(
         ? (ObjectGetOwnPropertyDescriptor(proto, "valueOf")?.value as
             ((this: unknown) => unknown) | undefined)
         : undefined;
-
+    // Only valueOf's own brand-check error does: anything else (the stack,
+    // for one) propagates rather than reaching the native.
+    const brandError = typeof brand === "function" ? brandErrorPrototype(brand) : null;
     installOverride(
       proto,
       method,
@@ -493,7 +490,8 @@ function patchLocaleMethod(
         if (typeof brand === "function") {
           try {
             nativeApply(brand, this, []);
-          } catch {
+          } catch (e) {
+            if (!isBrandError(e, brandError)) throw e;
             return nativeApply(native, this, args);
           }
         }

@@ -319,8 +319,10 @@ export function installLastModifiedOverride(
     }
   };
 
-  // The getter body. A foreign `this` makes `originalGet.call(this)` throw a
-  // native brand-check TypeError; `installScrubbedAccessor` wraps this (no
+  // The getter body. Nothing after the native read is caught: every step is
+  // total for the native's string and a zone this engine has, so a failure
+  // left is the engine's and propagates. A foreign `this` makes the read throw
+  // a native brand-check TypeError; `installScrubbedAccessor` wraps this (no
   // prototype / [[Construct]], and strips our injected frames from any thrown
   // error), so we don't repeat that plumbing here.
   function spoofedLastModified(this: Document): string {
@@ -339,7 +341,7 @@ export function installLastModifiedOverride(
       });
       return native;
     }
-    try {
+    {
       let osNow: string | null = null;
       let nowMs = 0;
       if (__CHROMIUM__) {
@@ -378,9 +380,6 @@ export function installLastModifiedOverride(
         zone: zone?.identifier ?? "engine",
       });
       return spoofed;
-    } catch (err) {
-      logger.warn("[lastModified-get] override failed, returning native value:", err);
-      return native;
     }
   }
 

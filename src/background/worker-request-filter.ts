@@ -116,6 +116,7 @@
  */
 
 import type { Settings } from "@/shared/types/settings";
+import { withZoneThisEngineHas } from "./engine-zone";
 import { buildStandaloneWorkerPayload } from "@/shared/worker-payload";
 import {
   decideNativeFractionalOffset,
@@ -411,7 +412,8 @@ export function workerPayloadFor(
     currentSiteGroups()
   );
   if (!resolved.enabled) return "";
-  const effective = resolved.settings;
+  // A zone this browser doesn't have never reaches a worker (engine-zone.ts).
+  const effective = withZoneThisEngineHas(resolved.settings);
   const identifier = effective.timezone?.identifier;
   // Either axis alone is enough to warrant a payload — a user can spoof a
   // locale with no location (hence no timezone), or a timezone with no locale.

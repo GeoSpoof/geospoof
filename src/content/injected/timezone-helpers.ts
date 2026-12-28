@@ -43,21 +43,27 @@ const logger = createLogger("INJ");
  * Resolve the REAL system IANA timezone id via the native (pre-override)
  * Intl.DateTimeFormat, cached for the lifetime of the realm. Used to compute the
  * real system offset at full sub-minute precision (see computeEpochAdjustment),
- * independent of the spoofed timezone. Falls back to "UTC" if resolution fails.
+ * independent of the spoofed timezone.
  *
- * "Real" means the zone the engine itself uses for local time. On Chromium a
- * CDP override can change that under the realm (one that lands, changes or is
- * kept after this was cached), so `computeEpochAdjustment` re-checks it there.
+ * Read when the module loads, before any page code, with "UTC" if that read
+ * fails; so no page call decides it. "Real" means the zone the engine itself
+ * uses for local time, which can change under the realm (see
+ * `computeEpochAdjustment`); the re-check there clears it and it is read
+ * again, inside the page's call and without a catch, so a failure propagates
+ * and leaves nothing cached.
  */
-let _realTimeZoneId: string | undefined;
+let _realTimeZoneId: string | undefined = ((): string => {
+  try {
+    return nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
+  } catch {
+    return "UTC";
+  }
+})();
 function getRealTimeZoneId(): string {
   if (_realTimeZoneId !== undefined) return _realTimeZoneId;
-  try {
-    _realTimeZoneId = nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
-  } catch {
-    _realTimeZoneId = "UTC";
-  }
-  return _realTimeZoneId;
+  const id = nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
+  _realTimeZoneId = id;
+  return id;
 }
 
 /**
@@ -79,6 +85,30 @@ export function engineReportsZone(id: string): boolean {
     return own === wanted;
   } catch {
     return false;
+  }
+}
+
+/**
+ * `tz` when this engine can format in its zone, otherwise the `Etc/GMT` zone
+ * nearest its offset (whole hours by `MathRound`, so -210 is `Etc/GMT+3`,
+ * clamped to -12…+14, no DST). Decided when settings are applied, never
+ * inside a page's call, so every override has a zone it can use. The
+ * background makes the same decision for everything it sends
+ * (`src/background/engine-zone.ts`); this covers settings that reach the page
+ * another way.
+ */
+export function zoneThisEngineHas(tz: TimezoneData): TimezoneData {
+  try {
+    void new OriginalDateTimeFormat("en-US", bareObject({ timeZone: tz.identifier }));
+    return tz;
+  } catch {
+    let hours = MathRound(tz.offset / 60);
+    if (!(hours <= 14)) hours = 14;
+    if (hours < -12) hours = -12;
+    const identifier =
+      hours === 0 ? "Etc/GMT" : hours > 0 ? `Etc/GMT-${hours}` : `Etc/GMT+${-hours}`;
+    logger.error("Time zone not available in this browser; using", identifier);
+    return { identifier, offset: hours * 60, dstOffset: 0 };
   }
 }
 
@@ -381,7 +411,8 @@ export function parseGMTOffset(gmtString: string): number {
 /**
  * Resolve the actual UTC offset for a given date and IANA timezone using
  * Intl.DateTimeFormat. Returns offset in minutes from UTC (positive = east).
- * Falls back to the stored timezone.offset on any error.
+ * `fallbackOffset` is kept for callers that estimate with it; nothing falls
+ * back to it here.
  *
  * Results are cached per (epoch, timezoneId) to guarantee that repeated calls
  * for the same date always return the same offset. This is critical on Chrome
@@ -399,23 +430,22 @@ export function getIntlBasedOffset(date: Date, timezoneId: string, fallbackOffse
     logger.trace("getIntlBasedOffset: cache hit", _offsetCacheValue);
     return _offsetCacheValue;
   }
-  try {
-    const formatter = formatterFor(offsetFormatters, timezoneId, {
-      timeZoneName: "shortOffset",
-    });
-    const parts = dateTimeFormatFormatToParts(formatter, date);
-    const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
-    const result = parseGMTOffset(tzPart?.value ?? "GMT");
-    logger.trace("getIntlBasedOffset:", epoch, timezoneId, tzPart?.value ?? "GMT", result);
-    _offsetCacheEpoch = epoch;
-    _offsetCacheTz = timezoneId;
-    _offsetCacheValue = result;
-    return result;
-  } catch {
-    // Invalid IANA identifier or unsupported environment — use fallback
-    logger.warn("getIntlBasedOffset: fallback", timezoneId, fallbackOffset);
-    return fallbackOffset;
-  }
+  // No fallback: callers pass valid Dates (the NaN rule runs first, and
+  // offsetAt clamps probes to the range), and the zone is one this engine has
+  // (checked when settings are applied), so a failure left is the engine's and
+  // propagates. Only a result is remembered.
+  void fallbackOffset;
+  const formatter = formatterFor(offsetFormatters, timezoneId, {
+    timeZoneName: "shortOffset",
+  });
+  const parts = dateTimeFormatFormatToParts(formatter, date);
+  const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
+  const result = parseGMTOffset(tzPart?.value ?? "GMT");
+  logger.trace("getIntlBasedOffset:", epoch, timezoneId, tzPart?.value ?? "GMT", result);
+  _offsetCacheEpoch = epoch;
+  _offsetCacheTz = timezoneId;
+  _offsetCacheValue = result;
+  return result;
 }
 
 /**
@@ -487,14 +517,11 @@ export function offsetAt(ms: number, timezoneId: string, fallbackOffset: number)
 
 /** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
 export function getLongTimezoneName(date: Date, timezoneId: string): string {
-  try {
-    const formatter = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
-    const parts = dateTimeFormatFormatToParts(formatter, date);
-    const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
-    return tzPart?.value ?? timezoneId;
-  } catch {
-    return timezoneId;
-  }
+  // No fallback (see getIntlBasedOffset): an answer here is always the engine's.
+  const formatter = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
+  const parts = dateTimeFormatFormatToParts(formatter, date);
+  const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
+  return tzPart?.value ?? timezoneId;
 }
 
 // ── Date constructor helpers ─────────────────────────────────────────
@@ -583,8 +610,9 @@ export function computeEpochAdjustment(
   //     the ambiguous string in the real local timezone. Adding realOffset * 60000
   //     "undoes" the real timezone interpretation, giving us the raw wall-clock epoch.
   const utcEpoch = dateGetTime(parsedDate) + realOffset * 60000;
-
-  try {
+  // No fallback below: the probes are clamped to the range (offsetAt) and the
+  // zone is one this engine has, so a failure left is the engine's.
+  {
     // (c) Create a probe date at the estimated UTC instant for the spoofed timezone.
     //     fallbackOffset is positive-east (Intl convention), so subtract it to go from
     //     wall-clock to UTC in the spoofed timezone.
@@ -610,10 +638,5 @@ export function computeEpochAdjustment(
     //     resolves to -558.9833, not -558 or -560). getTimezoneOffset's per-engine
     //     truncation is applied only in its own override, not here.
     return MathRound((-spoofedOffset - realOffset) * 60000);
-  } catch {
-    // Fall back to a simple adjustment using the fallback offset on any error.
-    const adjustment = MathRound((-fallbackOffset - realOffset) * 60000);
-    logger.warn("computeEpochAdjustment: fallback", fallbackOffset, adjustment);
-    return adjustment;
   }
 }

@@ -64,3 +64,27 @@ describe("receiverTimeValue", () => {
     }
   });
 });
+
+describe("brandErrorPrototype and isBrandError", () => {
+  test("another realm's brand method gives that realm's TypeError.prototype", async () => {
+    const vm = await import("node:vm");
+    const other = vm.runInNewContext("({ valueOf: Number.prototype.valueOf, TypeError })") as {
+      valueOf: (this: unknown) => unknown;
+      TypeError: TypeErrorConstructor;
+    };
+    const { brandErrorPrototype, isBrandError } = await import("@/content/injected/date-receiver");
+    const proto = brandErrorPrototype(other.valueOf);
+    expect(proto).toBe(other.TypeError.prototype);
+    expect(proto).not.toBe(TypeError.prototype);
+    let thrown: unknown;
+    try {
+      other.valueOf.call("x");
+    } catch (e) {
+      thrown = e;
+    }
+    expect(isBrandError(thrown, proto)).toBe(true);
+    // A stack overflow, or this realm's TypeError, is not the brand check's.
+    expect(isBrandError(new RangeError("x"), proto)).toBe(false);
+    expect(isBrandError(new TypeError("x"), proto)).toBe(false);
+  });
+});

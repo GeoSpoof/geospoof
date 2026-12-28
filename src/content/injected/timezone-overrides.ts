@@ -23,7 +23,6 @@
 import {
   MathTrunc,
   NativeIsNaN,
-  dateGetTime,
   nativeCall,
   nativeConstruct,
   stringToLowerCase,
@@ -44,6 +43,7 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { deriveOffsetFromParts, getIntlBasedOffset } from "./timezone-helpers";
+import { receiverTimeValue } from "./date-receiver";
 import {
   resolveEffectiveLocales,
   noteInjectedLocale,
@@ -81,29 +81,32 @@ export function installGetTimezoneOffsetOverrideOn(
 ): void {
   try {
     installOverride(proto, "getTimezoneOffset", function (this: Date): number {
-      try {
+      // Spoofing off, a receiver that isn't a Date and an Invalid Date go to
+      // the native; nothing after that is caught.
+      {
         if (spoofingEnabled && timezoneData) {
-          const epoch = dateGetTime(this);
-          if (NativeIsNaN(epoch)) return nativeCall(originalGetTzOffset, this);
+          const epoch = receiverTimeValue(this);
+          if (epoch === undefined || NativeIsNaN(epoch)) {
+            return nativeCall(originalGetTzOffset, this);
+          }
 
           if (!fractional) {
             // V8 before Chrome 156 and JavaScriptCore truncate sub-minute LMT
             // offsets toward zero natively. deriveOffsetFromParts uses
             // formatToParts (whole-second precision), the same wall clock the
             // component getters read; truncating it gives the native value.
-            const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier);
-            if (offsetMinutes !== undefined) {
-              const result = zeroAsPositive(MathTrunc(-offsetMinutes));
-              logger.trace(
-                "getTimezoneOffset (truncated): epoch",
-                epoch,
-                "rawOffset",
-                offsetMinutes,
-                "result",
-                result
-              );
-              return result;
-            }
+            // Defined for every valid Date.
+            const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier)!;
+            const result = zeroAsPositive(MathTrunc(-offsetMinutes));
+            logger.trace(
+              "getTimezoneOffset (truncated): epoch",
+              epoch,
+              "rawOffset",
+              offsetMinutes,
+              "result",
+              result
+            );
+            return result;
           } else {
             // SpiderMonkey and V8 from Chrome 156 keep the fraction natively.
             // getIntlBasedOffset reads the shortOffset string directly (e.g.
@@ -125,12 +128,7 @@ export function installGetTimezoneOffsetOverrideOn(
             );
             return result;
           }
-
-          logger.warn("getTimezoneOffset: offset resolution failed, epoch", epoch);
         }
-        return nativeCall(originalGetTzOffset, this);
-      } catch (error) {
-        logger.error("Error in getTimezoneOffset override:", error);
         return nativeCall(originalGetTzOffset, this);
       }
     });
