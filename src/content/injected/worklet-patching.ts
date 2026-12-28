@@ -51,7 +51,6 @@ import {
   JSONStringify,
   NativeBlob,
   NativePromise,
-  NativeString,
   blobTypeOf,
   nativeBind,
   nativeCreateObjectURL,
@@ -354,7 +353,9 @@ export function installWorkletPatchingOn(
         let url: string;
         let options: unknown;
         try {
-          url = isObject ? NativeString(moduleURL) : moduleURL;
+          // A template literal converts as String() does, without String's
+          // own frame in the stack of an error the page's toString throws.
+          url = isObject ? `${moduleURL as unknown as string}` : moduleURL;
           options = args.length > 1 ? copyOptions(args[1], WORKLET_OPTION_KEYS) : undefined;
         } catch (err) {
           // Natively a rejection, not a throw.

@@ -1016,3 +1016,92 @@ test("workers started inside a worker are spoofed whoever made their URL, and lo
     )
   );
 });
+
+test("a URL whose conversion throws leaves the stack the native leaves", async ({
+  context,
+  reference,
+  server,
+}) => {
+  // Each error's stack, as lines: the frames between the page's toString and
+  // the page's call are the browser's own, so their number must match.
+  const stacks = (page: import("@playwright/test").Page) =>
+    page.evaluate(async () => {
+      const bad = () => ({
+        toString() {
+          throw new Error("x");
+        },
+      });
+      const lines = (e: unknown) => String((e as Error).stack).split("\n").length;
+      const out: Record<string, number | string> = {};
+      try {
+        new Worker(bad() as unknown as string);
+        out.worker = "no throw";
+      } catch (e) {
+        out.worker = lines(e);
+      }
+      try {
+        new SharedWorker(bad() as unknown as string);
+        out.sharedWorker = "no throw";
+      } catch (e) {
+        out.sharedWorker = lines(e);
+      }
+      const ctx = new OfflineAudioContext(1, 128, 44100);
+      out.addModule = await ctx.audioWorklet.addModule(bad() as unknown as string).then(
+        () => "resolved",
+        (e: unknown) => lines(e)
+      );
+      // An option getter that throws: one GeoSpoof reads, and (Chromium's
+      // SharedWorker) one the browser reads through GeoSpoof's copy.
+      const blob = URL.createObjectURL(new Blob([""], { type: "text/javascript" }));
+      const throwing = (key: string) =>
+        Object.defineProperty({}, key, {
+          get() {
+            throw new Error("x");
+          },
+        });
+      try {
+        new Worker(blob, throwing("name"));
+        out.workerOption = "no throw";
+      } catch (e) {
+        out.workerOption = lines(e);
+      }
+      try {
+        new SharedWorker(blob, throwing("extendedLifetime"));
+        out.sharedWorkerUnknownOption = "no throw";
+      } catch (e) {
+        out.sharedWorkerUnknownOption = lines(e);
+      }
+      out.addModuleOption = await ctx.audioWorklet
+        .addModule(blob, throwing("credentials") as WorkletOptions)
+        .then(
+          () => "resolved",
+          (e: unknown) => lines(e)
+        );
+      // Inside a worker, GeoSpoof's own frame shows in the stack (docs/API.md); the
+      // String built-in's must not.
+      const code = `const frame = (e) => /\\bat String \\(/.test(String(e.stack)) ? "String frame" : "no String frame";
+        const bad = () => ({ toString() { throw new Error("x"); } });
+        const out = [];
+        try { new Worker(bad()); out.push("no throw"); } catch (e) { out.push(frame(e)); }
+        try { importScripts(bad()); out.push("no throw"); } catch (e) { out.push(frame(e)); }
+        try { new Worker(URL.createObjectURL(new Blob([""])), { name: bad() }); out.push("no throw"); }
+        catch (e) { out.push(frame(e)); }
+        postMessage(out.join(", "));`;
+      const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+      out.nestedWorker = await new Promise<number | string>((r) => {
+        w.onmessage = (e: MessageEvent<number | string>) => r(e.data);
+        w.onerror = () => r("error");
+      });
+      return out;
+    });
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/blank`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const native = await reference.newPage();
+  await native.goto(`${server.origin}/blank`);
+  const expected = await stacks(native);
+  await native.close();
+  expect(await stacks(page)).toEqual(expected);
+});
