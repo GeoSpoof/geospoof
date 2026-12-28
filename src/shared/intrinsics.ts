@@ -157,6 +157,14 @@ export function readBlobUrl(url: string): { text: string; type: string } | null 
     return null;
   }
 }
+export const NativeUint8Array = (
+  typeof Uint8Array === "undefined" ? undefined : Uint8Array
+) as typeof Uint8Array;
+export const NativeTextDecoder = (
+  typeof TextDecoder === "undefined" ? undefined : TextDecoder
+) as typeof TextDecoder;
+export const textDecoderDecode = uncurry(NativeTextDecoder?.prototype, "decode");
+export const StringFromCharCode = String.fromCharCode;
 export const NativeUint32Array = (
   typeof Uint32Array === "undefined" ? undefined : Uint32Array
 ) as typeof Uint32Array;
@@ -507,10 +515,15 @@ export const blobTypeOf = getter<string>(
   typeof Blob === "function" ? Blob.prototype : undefined,
   "type"
 );
-export const urlHref = getter<string>(
-  typeof URL === "function" ? URL.prototype : undefined,
-  "href"
-);
+/**
+ * `URL.prototype.href`'s getter. Looked up the prototype chain: a test
+ * environment's `URL` can be a subclass of the one that defines it.
+ */
+export const urlHref = ((): ((self: unknown) => string) => {
+  let proto: object | null = typeof URL === "function" ? (URL.prototype as object) : null;
+  while (proto !== null && !nativeGetDescriptor(proto, "href")) proto = nativeGetProto(proto);
+  return getter<string>(proto ?? undefined, "href");
+})();
 
 /** The frame's window, read with the native getter captured before the override. */
 export const contentWindowOf = getter<Window | null>(
