@@ -272,6 +272,68 @@ test("javascript: frames placed in shadow trees read the spoofed zone", async ({
   });
 });
 
+test("javascript: frames in shadow trees read the spoofed zone after their host is put back", async ({
+  context,
+  server,
+}) => {
+  // A frame whose host leaves the document loses its window; putting the host
+  // back gives it a new one, and the URL runs again there. Each case reports
+  // twice, once per window, from the URL's own script.
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(async () => {
+    const got = {};
+    addEventListener("message", (e) => {
+      if (e.data && e.data.tag) (got[e.data.tag] = got[e.data.tag] || []).push(e.data.read);
+    });
+    const url = (tag) => "javascript:void(top.postMessage({ tag: '" + tag + "', read: Intl.DateTimeFormat().resolvedOptions().timeZone + ' ' + (new Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000 }, '*'))";
+    const frame = (tag) => {
+      const f = document.createElement("iframe");
+      f.src = url(tag);
+      return f;
+    };
+    const wait = async (tag, n) => {
+      for (let i = 0; i < 60 && (got[tag] || []).length < n; i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    const cases = {
+      closed: (h) => h.attachShadow({ mode: "closed" }).appendChild(frame("closed")),
+      open: (h) => h.attachShadow({ mode: "open" }).appendChild(frame("open")),
+      // The host of the frame's tree is itself in a shadow tree, whose host moves.
+      nested: (h) => {
+        const inner = h.attachShadow({ mode: "closed" }).appendChild(document.createElement("div"));
+        inner.attachShadow({ mode: "closed" }).appendChild(frame("nested"));
+      },
+      // The host's parent leaves and comes back, with the host inside it.
+      viaParent: (h) => h.attachShadow({ mode: "open" }).appendChild(frame("viaParent")),
+      // A shadow root the HTML declares, inside the host.
+      declared: (h) => h.setHTMLUnsafe('<div><template shadowrootmode="open"><iframe src="' + url("declared") + '"></iframe></template></div>'),
+    };
+    for (const [tag, build] of Object.entries(cases)) {
+      const parent = document.body.appendChild(document.createElement("div"));
+      const host = parent.appendChild(document.createElement("div"));
+      build(host);
+      await wait(tag, 1);
+      if (tag === "viaParent") {
+        parent.remove();
+        await new Promise((r) => setTimeout(r, 50));
+        document.body.insertBefore(parent, document.body.firstChild);
+      } else {
+        host.remove();
+        await new Promise((r) => setTimeout(r, 50));
+        document.body.append(host);
+      }
+      await wait(tag, 2);
+    }
+    return got;
+  })()`);
+  expect(seen).toEqual({
+    closed: [OK, OK],
+    open: [OK, OK],
+    nested: [OK, OK],
+    viaParent: [OK, OK],
+    declared: [OK, OK],
+  });
+});
+
 test("a javascript: frame in a closed declarative shadow root", async ({ context, server }) => {
   test.info().annotations.push({
     type: "known limitation",
@@ -386,6 +448,47 @@ test("frames waiting in detached shadow trees don't slow other insertions", asyn
     description: `${none.toFixed(1)} ms with no frames waiting, ${waiting.toFixed(1)} ms with 64`,
   });
   expect(waiting).toBeLessThan(2 * none);
+});
+
+test("frames in the page's shadow trees cost insertions little", async ({ context, server }) => {
+  // Each frame in a shadow tree is looked at once per microtask with an
+  // insertion, a few native reads when nothing changed. 2,000 ordinary
+  // insertions, each in a microtask of its own, timed with no frames and with
+  // 64 in closed shadow roots in the page; best of seven rounds, alternating.
+  // The difference stays under half a microsecond per frame and check (about
+  // 0.07 measured on an M4); work per frame beyond a few reads goes over it.
+  const run = (held: number) => `(async () => {
+    window.__held = window.__held || [];
+    while (window.__held.length < ${held}) {
+      const host = document.body.appendChild(document.createElement("div"));
+      host.attachShadow({ mode: "closed" }).appendChild(document.createElement("iframe"));
+      window.__held.push(host);
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.body.appendChild(document.createElement("div"));
+    const t0 = performance.now();
+    for (let i = 0; i < 2000; i++) {
+      box.appendChild(document.createElement("span"));
+      await null;
+    }
+    const ms = performance.now() - t0;
+    box.remove();
+    return ms;
+  })()`;
+  const pages = [await spoofed(context, server.origin), await spoofed(context, server.origin)];
+  const best = [Infinity, Infinity];
+  for (let i = 0; i < 7; i++) {
+    for (const [k, held] of [0, 64].entries()) {
+      best[k] = Math.min(best[k], await pages[k].evaluate<number>(run(held)));
+    }
+  }
+  const [none, kept] = best;
+  const perFrameUs = ((kept - none) * 1000) / (2000 * 64);
+  test.info().annotations.push({
+    type: "timing",
+    description: `${none.toFixed(1)} ms with no frames, ${kept.toFixed(1)} ms with 64 (${perFrameUs.toFixed(3)} µs per frame and check)`,
+  });
+  expect(perFrameUs).toBeLessThan(0.5);
 });
 
 test("a javascript: frame in a detached closed shadow tree, attached after 70 others", async ({

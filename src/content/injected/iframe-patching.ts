@@ -1013,20 +1013,32 @@ export function scanAndPatchIframes(node: Node): void {
   schedulePendingCheck();
 }
 /**
- * Frames in a shadow tree, seen before they had a window: the tree's host
- * wasn't in the document yet. `querySelectorAll` doesn't reach into shadow
- * trees, so the insertion that later attaches the host can't find them; they're
- * kept and looked at again a microtask after each insertion, once per
- * microtask however many insertions run. A frame outside a shadow tree isn't
- * kept: the scan of the insertion that attaches it finds it. Held weakly and
- * dropped once patched or collected, so the list only holds frames the page
- * itself still holds, without a cap that would drop the oldest.
+ * Frames in shadow trees. `querySelectorAll` doesn't reach into shadow trees,
+ * so an insertion that attaches a host, or an ancestor of one, can't find the
+ * frames inside: one seen before it had a window (the host wasn't in the
+ * document yet), or one that had a window and lost it when the host left the
+ * document, gets a new window from that insertion that no scan sees. So every
+ * frame a scan finds in a shadow tree, with a window or not, is kept and looked
+ * at again a microtask after each insertion, once per microtask however many
+ * insertions run, and its window is patched whenever it is a new one. A frame
+ * outside a shadow tree isn't kept: the scan of the insertion that attaches it
+ * finds it. Held weakly and dropped once collected or found with a new window
+ * outside every shadow tree (an insertion that puts it back in one scans it
+ * there), so the list only holds frames the page itself still holds, without a
+ * cap that would drop the oldest.
  */
 let pendingFrames: Array<WeakRef<Node>> = [];
+/**
+ * Beside each kept frame, the window the check last saw it with, held weakly
+ * so a frame doesn't keep a window it lost alive. A frame whose window is the
+ * one seen last time, or that had none and still has none, costs the check a
+ * few native reads and nothing more.
+ */
+let pendingWindows: Array<WeakRef<Window> | null> = [];
 /** The frames on the list, so a frame scanned again isn't added twice. */
 const pendingSet = new NativeWeakSet<Node>();
 let pendingCheckQueued = false;
-/** Look at the waiting frames a microtask from now; once per microtask, and nothing when none wait. */
+/** Look at the kept frames a microtask from now; once per microtask, and nothing when none are kept. */
 export function schedulePendingCheck(): void {
   if (pendingCheckQueued || pendingFrames.length === 0) return;
   pendingCheckQueued = true;
@@ -1034,38 +1046,51 @@ export function schedulePendingCheck(): void {
 }
 function patchPendingFrames(): void {
   pendingCheckQueued = false;
-  const waiting = pendingFrames;
+  const frames = pendingFrames;
+  const windows = pendingWindows;
   pendingFrames = [];
-  for (let i = 0; i < waiting.length; i++) {
-    const frame = weakRefDeref(waiting[i]);
+  pendingWindows = [];
+  for (let i = 0; i < frames.length; i++) {
+    const frame = weakRefDeref(frames[i]);
     if (!frame) continue;
     const win = contentWindowOf(frame);
-    if (!win) {
-      pendingFrames[pendingFrames.length] = waiting[i];
+    const last = windows[i];
+    if (win ? last !== null && weakRefDeref(last) === win : last === null) {
+      keep(frames[i], last);
       continue;
     }
-    weakSetDelete(pendingSet, frame);
-    patchWindowOf(win);
+    if (!inShadowTree(frame)) {
+      weakSetDelete(pendingSet, frame);
+      continue;
+    }
+    keep(frames[i], win ? new NativeWeakRef(win) : null);
+    // Patched here even when a scan patched it already: `claimRealm` decides.
+    if (win) patchWindowOf(win);
   }
 }
-/** Whether a windowless frame sits in a shadow tree (its root is a shadow root). */
+function keep(frame: WeakRef<Node>, win: WeakRef<Window> | null): void {
+  pendingFrames[pendingFrames.length] = frame;
+  pendingWindows[pendingWindows.length] = win;
+}
+/** Whether a frame sits in a shadow tree (its root is a shadow root). */
 function inShadowTree(frame: Node): boolean {
   try {
-    shadowHostOf(rootNodeOf(frame));
+    const root = rootNodeOf(frame);
+    // Only a fragment can be a shadow root; a connected frame's root is its document.
+    if (nodeTypeOf(root) !== 11) return false;
+    shadowHostOf(root);
     return true;
   } catch {
     return false;
   }
 }
 function patchFrameElement(frame: Node): void {
-  const win = contentWindowOf(frame);
-  if (!win) {
-    if (NativeWeakRef && !weakSetHas(pendingSet, frame) && inShadowTree(frame)) {
-      weakSetAdd(pendingSet, frame);
-      pendingFrames[pendingFrames.length] = new NativeWeakRef(frame);
-    }
-    return;
+  if (NativeWeakRef && !weakSetHas(pendingSet, frame) && inShadowTree(frame)) {
+    weakSetAdd(pendingSet, frame);
+    keep(new NativeWeakRef(frame), null);
   }
+  const win = contentWindowOf(frame);
+  if (!win) return;
   patchWindowOf(win);
   if (__SAFARI__) repatchIfReplaced(frame, win);
 }
