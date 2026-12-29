@@ -195,6 +195,17 @@ function handler(otherOrigin: () => string) {
             `const g3 = document.createElement("iframe"); document.body.append(g3); __g.blank = g3;` +
             `</script></body></html>`
         );
+      case "/document-write":
+        // A page that writes a table one row per document.write while it
+        // parses, with ten frames already in it, and records how long it took.
+        return send(
+          "text/html",
+          `<!doctype html><html><head><title>write</title></head><body>` +
+            `<iframe></iframe>`.repeat(10) +
+            `<table><script>window.__t0 = performance.now();` +
+            `for (let i = 0; i < 20000; i++) document.write("<tr><td>" + i + "</td><td><span>x</span></td></tr>");` +
+            `window.__ms = performance.now() - window.__t0;</script></table></body></html>`
+        );
       case "/forge":
         return send("text/html", FORGE);
       case "/early-worklet":

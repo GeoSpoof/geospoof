@@ -721,7 +721,11 @@ function installIframeOverrides(iframeWindow: Window): void {
     if (__SAFARI__) installPluginFramePatching(iframeWindow);
 
     // ── 7b. Insertion wrappers on the iframe's own realm ───────────────
-    installInsertionWrappers(iframeWindow as Window & typeof globalThis, scanAndPatchIframes);
+    installInsertionWrappers(
+      iframeWindow as Window & typeof globalThis,
+      scanAndPatchIframes,
+      schedulePendingCheck
+    );
 
     // ── 7c. MutationObserver fallback on the iframe's document ─────────
     // Same fallback as the top level — catches anything the wrappers
@@ -973,7 +977,8 @@ let pendingFrames: Array<WeakRef<Node>> = [];
 /** The frames on the list, so a frame scanned again isn't added twice. */
 const pendingSet = new NativeWeakSet<Node>();
 let pendingCheckQueued = false;
-function schedulePendingCheck(): void {
+/** Look at the waiting frames a microtask from now; once per microtask, and nothing when none wait. */
+export function schedulePendingCheck(): void {
   if (pendingCheckQueued || pendingFrames.length === 0) return;
   pendingCheckQueued = true;
   NativeQueueMicrotask(patchPendingFrames);
