@@ -1,10 +1,7 @@
 /**
- * Another GeoSpoof layer can install over the parent's patch of a frame (a
- * frame's first same-origin document after its initial `about:blank` keeps
- * its window), and it patches the frames in it after the parent did. The top
- * window's script patches such a realm again when it reaches it, so the
- * realm's functions are its own, which its `Function.prototype.toString`
- * masks. A `Date` the page put in a frame stays the page's.
+ * The top window's script patches a realm again when it reaches one that
+ * another GeoSpoof layer patched over its patch, so the realm's functions are
+ * its own. A `Date` the page put in a frame stays the page's.
  *
  * The other layer is a second copy of the injected modules loaded as in a
  * frame, as a frame's own scripts are: the same code, none of this copy's

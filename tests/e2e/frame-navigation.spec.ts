@@ -166,11 +166,10 @@ test.describe("with default settings", () => {
     context,
     server,
   }) => {
-    // A frame loaded from a URL keeps its initial about:blank's window, so its
-    // own scripts install over the parent's patch, and they patch the frames
-    // its script makes after the parent did. Read with the top's
-    // Function.prototype.toString, each realm's Date, Intl.DateTimeFormat and
-    // appendChild must be the parent's own: "n" is [native code], "S" source.
+    // A same-origin frame loaded from a URL and the frames its script makes,
+    // read through the getters: with the top's Function.prototype.toString,
+    // each realm's Date, Intl.DateTimeFormat and appendChild must be the
+    // parent's own: "n" is [native code], "S" source.
     const page = await spoofedPage(context, server.origin);
     const seen = await page.evaluate(`(async () => {
       ${HELPERS}

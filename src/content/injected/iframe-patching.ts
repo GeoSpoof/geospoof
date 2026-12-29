@@ -133,15 +133,11 @@ export function patchIframeWindow(iframeWindow: Window): void {
   else if (repatchesOtherLayers) repatchOverOtherLayer(iframeWindow, doc);
 }
 /**
- * Another GeoSpoof layer can install over this script's patch of a realm: a
- * frame's first same-origin document after its initial `about:blank` keeps
- * that window, and its own scripts install over the earlier patch; on Safari,
- * WebKit runs them again in a document the parser gives a new root element.
- * That layer then also patches the frames it reaches after this script did,
- * and its functions aren't this script's, so the top window's
- * `Function.prototype.toString` printed their source. So in the top window,
- * where that `toString` is this script's, a realm whose `Date` is another
- * layer's (`isOtherLayersDate`) is patched again when this script reaches it.
+ * Another GeoSpoof layer can install over this script's patch of a realm (on
+ * Safari, WebKit runs the extension's scripts again in a document the parser
+ * gives a new root element). So in the top window, a realm whose `Date` is
+ * another layer's (`isOtherLayersDate`) is patched again when this script
+ * reaches it, and its functions are this script's again.
  * A `Date` the page put there stays the page's. Frames' own layers never
  * patch over another layer, so two layers don't take turns, and a document is
  * patched again at most once per root element, which bounds the wrappers a
