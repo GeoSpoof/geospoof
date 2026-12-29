@@ -551,6 +551,11 @@ export const defaultViewOf = getter<Window | null>(
   typeof Document === "function" ? Document.prototype : undefined,
   "defaultView"
 );
+/** A document's root element, or null. */
+export const documentElementOf = getter<Element | null>(
+  typeof Document === "function" ? Document.prototype : undefined,
+  "documentElement"
+);
 /**
  * A window's number of child frames, from the native getter: a page can
  * replace `window.length` with a value of its own. Works on any same-origin

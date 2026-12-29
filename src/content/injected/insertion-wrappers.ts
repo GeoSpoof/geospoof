@@ -12,6 +12,8 @@ import {
   ObjectGetOwnPropertyDescriptor,
   childNodesOf,
   defaultViewOf,
+  documentElementOf,
+  NativeQueueMicrotask,
   nativeCall,
   nodeTypeOf,
   parentElementOf,
@@ -172,16 +174,26 @@ function framesChanged(before: Frames | null): boolean {
     return true;
   }
 }
+/** A document's root element, or null when there is none or `doc` isn't a document. */
+function rootOf(doc: unknown): Element | null {
+  try {
+    return documentElementOf(doc);
+  } catch {
+    return null;
+  }
+}
 /**
  * `scan` patches the frames in a node's subtree. `checkPending` looks again at
  * the frames in shadow trees that had no window yet when they were seen: they
  * aren't in the window's frame list, so a call that leaves the list as it was
- * can still have connected one.
+ * can still have connected one. `patchWindow` patches a frame's realm
+ * where it needs it (`patchIframeWindow`).
  */
 export function installInsertionWrappers(
   realm: Window & typeof globalThis,
   scan: (node: Node) => void,
-  checkPending: () => void
+  checkPending: () => void,
+  patchWindow: (win: Window) => void
 ): void {
   const scanEach = (nodes: Node[]): void => {
     for (let i = 0; i < nodes.length; i++) scan(nodes[i]);
@@ -332,16 +344,48 @@ export function installInsertionWrappers(
   // `execCommand` is judged by its effect, not by its command name. The
   // waiting shadow-tree frames are looked at after every call (the scan does
   // that too): the parser can put back an element that holds one.
+  //
+  // Safari: WebKit runs the extension's document_start scripts again in the
+  // same document when the parser makes it a new root element (a write after
+  // `document.open`, or one that opens a closed document, and `close` on an
+  // opened document nothing was written into), and they install over the
+  // parent's patch. So after a call that gave a frame's document a new root
+  // element the parent reaches that frame again, and a microtask later, after
+  // the new layer's own observers have run, the frames in it; each is patched
+  // again if another layer patched over it (`patchIframeWindow`).
   const document = prototypeOf("Document");
+  const repatchIfNewRoot = (self: unknown, root: Element | null): void => {
+    if (rootOf(self) === root) return;
+    try {
+      const win = defaultViewOf(self);
+      if (!win || win === window) return;
+      patchWindow(win);
+      NativeQueueMicrotask(() => {
+        scan(self as Node);
+      });
+    } catch {
+      // Not a document.
+    }
+  };
   each(["write", "writeln", "execCommand"], (name) => {
     wrap(document, name, (native, self, args) => {
+      const root = __SAFARI__ ? rootOf(self) : null;
       const before = framesOf(self);
       const result = callNative<unknown>(native, self, args);
+      if (__SAFARI__) repatchIfNewRoot(self, root);
       if (framesChanged(before)) scan(self as Node);
       else checkPending();
       return result;
     });
   });
+  if (__SAFARI__) {
+    wrap(document, "close", (native, self, args) => {
+      const root = rootOf(self);
+      const result = callNative<unknown>(native, self, args);
+      repatchIfNewRoot(self, root);
+      return result;
+    });
+  }
 
   /**
    * Wrap an HTML-parsing setter. `target` picks what to scan, read before the

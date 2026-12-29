@@ -40,6 +40,7 @@
 
 import {
   NativeQueueMicrotask,
+  NativeWeakMap,
   NativeWeakRef,
   NativeWeakSet,
   weakSetAdd,
@@ -65,6 +66,9 @@ import {
   stringSplit,
   tagNameOf,
   weakMapGet,
+  weakMapHas,
+  weakMapSet,
+  documentElementOf,
   SymbolToPrimitive,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
@@ -101,7 +105,7 @@ import {
   installGetTimezoneOffsetOverrideOn,
   installDateTimeFormatOverridesOn,
 } from "./timezone-overrides";
-import { installDateConstructorOn } from "./date-constructor";
+import { installDateConstructorOn, isOtherLayersDate } from "./date-constructor";
 import { installTemporalOverridesOn } from "./temporal";
 import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -109,23 +113,59 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { installWindowOpenOn } from "./window-open";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
-import { claimRealm } from "./realm-guard";
+import { claimDocument, realmKey } from "./realm-guard";
 
 const logger = createLogger("INJ");
 
 /**
  * Patch a frame's (or an opened window's) realm with this closure's overrides.
  *
- * Once per document (`realm-guard.ts`): a document seen before is left as it is.
+ * Once per document (`realm-guard.ts`): a document seen before is left as it
+ * is, unless another GeoSpoof layer patched over this one since (see below).
  * The patch is single over whatever the realm holds, its own GeoSpoof layer
  * included, because every override here computes local time from this
  * closure's own view. A frame whose document is replaced is patched again.
  */
 export function patchIframeWindow(iframeWindow: Window): void {
-  if (!claimRealm(iframeWindow)) {
-    logger.debug("[patchIframeWindow] document patched before, skipping");
-    return;
+  const doc = realmKey(iframeWindow);
+  if (doc === null) return;
+  if (claimDocument(doc)) patchRealm(iframeWindow);
+  else if (repatchesOtherLayers) repatchOverOtherLayer(iframeWindow, doc);
+}
+/**
+ * Another GeoSpoof layer can install over this script's patch of a realm (on
+ * Safari, WebKit runs the extension's scripts again in a document the parser
+ * gives a new root element). So in the top window, a realm whose `Date` is
+ * another layer's (`isOtherLayersDate`) is patched again when this script
+ * reaches it, and its functions are this script's again.
+ * A `Date` the page put there stays the page's. Frames' own layers never
+ * patch over another layer, so two layers don't take turns, and a document is
+ * patched again at most once per root element, which bounds the wrappers a
+ * realm can collect.
+ */
+const repatchesOtherLayers = window === window.top;
+const repatched = new NativeWeakMap<object, Element | null>();
+function ownDate(win: Window): unknown {
+  try {
+    return ObjectGetOwnPropertyDescriptor(win, "Date")?.value;
+  } catch {
+    return undefined;
   }
+}
+function repatchOverOtherLayer(win: Window, doc: object): void {
+  if (!isOtherLayersDate(ownDate(win))) return;
+  let root: Element | null = null;
+  try {
+    root = documentElementOf(doc);
+  } catch {
+    root = null;
+  }
+  if (weakMapHas(repatched, doc) && weakMapGet(repatched, doc) === root) return;
+  weakMapSet(repatched, doc, root);
+  patchRealm(win);
+}
+/** Install this closure's overrides in `iframeWindow` (claimed by `patchIframeWindow`). */
+function patchRealm(iframeWindow: Window): void {
   // Saved now, while the frame's intrinsics are untouched: `promiseThen` needs
   // it to keep promises in the frame's realm.
   try {
@@ -724,7 +764,8 @@ function installIframeOverrides(iframeWindow: Window): void {
     installInsertionWrappers(
       iframeWindow as Window & typeof globalThis,
       scanAndPatchIframes,
-      schedulePendingCheck
+      schedulePendingCheck,
+      patchIframeWindow
     );
 
     // ── 7c. MutationObserver fallback on the iframe's document ─────────
