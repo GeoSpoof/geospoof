@@ -24,6 +24,7 @@ import { afterDocumentOpen } from "@/shared/document-open";
 import {
   NativeCustomEvent,
   NativeQueueMicrotask,
+  bareObject,
   customEventDetail,
   eventTargetAddEventListener,
   eventTargetDispatchEvent,
@@ -72,6 +73,6 @@ export function requestQueuedSeeds(): void {
 export function announceFetch(url: string): void {
   eventTargetDispatchEvent(
     window,
-    new NativeCustomEvent(channelNames().announce, { detail: { url } })
+    new NativeCustomEvent(channelNames().announce, bareObject({ detail: { url } }))
   );
 }

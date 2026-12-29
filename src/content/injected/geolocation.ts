@@ -18,6 +18,7 @@ import {
   NativeWeakMap,
   ObjectCreate,
   ObjectGetOwnPropertyDescriptor,
+  ObjectDefineProperty,
   ObjectKeys,
   arrayFilter,
   arraySlice,
@@ -1134,9 +1135,16 @@ function buildCoordsJSON(
   const out: Record<string, number | null> = {};
   for (let i = 0; i < order.length; i++) {
     const key = order[i];
-    out[key] = cSlots[key];
+    defineJSONField(out, key, cSlots[key]);
   }
   return out;
+}
+/**
+ * A key of a `toJSON` result, created as the native's are: defined, so a
+ * setter the page put on `Object.prototype` neither runs nor swallows it.
+ */
+function defineJSONField(out: object, key: string, value: unknown): void {
+  ObjectDefineProperty(out, key, { value, writable: true, enumerable: true, configurable: true });
 }
 
 /**
@@ -1176,7 +1184,7 @@ function installPositionToJSON(protoObj: object): void {
       const keys = effectivePositionOrder();
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
-        out[key] = key === "coords" ? coordsJSON : slots.timestamp;
+        defineJSONField(out, key, key === "coords" ? coordsJSON : slots.timestamp);
       }
       return out;
     }

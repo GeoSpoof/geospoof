@@ -635,7 +635,7 @@ function spoofedGetter(name) {
     var t = __receiverTime(this);
     if (t === undefined || t !== t) return __i_call(origGetters[name], this);
     {
-      var opts = { timeZone: __tz_id, hour12: false };
+      var opts = __bare({ timeZone: __tz_id, hour12: false });
       switch(name) {
         case "getHours": opts.hour = "numeric"; break;
         case "getMinutes": opts.minute = "numeric"; break;

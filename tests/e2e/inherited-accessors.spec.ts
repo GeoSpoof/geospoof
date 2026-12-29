@@ -10,13 +10,60 @@
 import { test, expect, SPOOF } from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
 
+/**
+ * Members of the dictionaries GeoSpoof hands to natives or builds itself:
+ * date-time format fields, position JSON keys, observer, listener and event
+ * options, and WebRTC stats address fields.
+ */
+const DICTIONARY_MEMBERS = JSON.stringify([
+  "weekday",
+  "era",
+  "year",
+  "month",
+  "day",
+  "dayPeriod",
+  "hour",
+  "minute",
+  "second",
+  "fractionalSecondDigits",
+  "coords",
+  "timestamp",
+  "latitude",
+  "longitude",
+  "accuracy",
+  "altitude",
+  "altitudeAccuracy",
+  "heading",
+  "speed",
+  "childList",
+  "subtree",
+  "attributes",
+  "attributeFilter",
+  "attributeOldValue",
+  "characterData",
+  "characterDataOldValue",
+  "capture",
+  "once",
+  "passive",
+  "signal",
+  "bubbles",
+  "cancelable",
+  "composed",
+  "url",
+  "address",
+  "ip",
+  "relatedAddress",
+]).slice(1, -1);
 /** Records which accessors each use of a spoofed API reaches. */
 const ACCESSOR_RUN = `async () => {
   const define = Object.defineProperty, bare = (fields) => Object.assign(Object.create(null), fields);
   const names = ["0", "1", "2", "3", "timeZone", "locale", "calendar", "numberingSystem", "hour12",
     "hourCycle", "localeMatcher", "timeZoneName", "toJSON", "type", "endings", "credentials", "name",
     "value", "get", "set", "writable", "enumerable", "configurable", "then", "languages", "baseName",
-    "length", "maximumAge", "timeout", "enableHighAccuracy", "iceServers", "urls", "detail"];
+    "length", "maximumAge", "timeout", "enableHighAccuracy", "iceServers", "urls", "detail",
+    // Date-time fields, position JSON keys, the observer, listener and event
+    // dictionaries, and WebRTC stats address fields.
+    ${DICTIONARY_MEMBERS}];
   const fired = {}, threw = {};
   let label = "", on = false, busy = false;
   const note = (what) => {
@@ -50,8 +97,9 @@ const ACCESSOR_RUN = `async () => {
   traps.push([Array, Symbol.species, Object.getOwnPropertyDescriptor(Array, Symbol.species)]);
   define(Array, Symbol.species, bare({ configurable: true, get() { note("get Array[Symbol.species]"); return Array; } }));
   try {
-    for (const m of ["getHours", "getDate", "getDay", "getTimezoneOffset", "toString", "toDateString", "toTimeString",
-      "toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) await run("Date." + m, () => date[m]());
+    for (const m of ["getHours", "getMinutes", "getSeconds", "getDate", "getDay", "getMonth", "getFullYear",
+      "getTimezoneOffset", "toString", "toDateString", "toTimeString", "toLocaleString", "toLocaleDateString",
+      "toLocaleTimeString"]) await run("Date." + m, () => date[m]());
     await run("toLocaleString(en, options)", () => date.toLocaleString("en", { hour: "numeric" }));
     await run("setHours", () => new Date(2024, 0, 15).setHours(1, 2));
     await run("new Date(y, m, d)", () => new Date(2024, 0, 15).getTime());
@@ -77,6 +125,12 @@ const ACCESSOR_RUN = `async () => {
       const f = document.createElement("iframe"); document.body.append(f);
       return f.contentWindow.Intl.DateTimeFormat().resolvedOptions().timeZone;
     });
+    await run("shadow-root iframe", () => {
+      const host = document.createElement("div");
+      host.attachShadow({ mode: "open" }).append(document.createElement("iframe"));
+      document.body.append(host);
+      return wait(50);
+    });
     await run("innerHTML iframe", () => { const e = document.createElement("div"); document.body.appendChild(e); e.innerHTML = "<iframe></iframe>"; return wait(50); });
     await run("watchPosition", () => new Promise((r) => { const id = navigator.geolocation.watchPosition((p) => { navigator.geolocation.clearWatch(id); p.toJSON(); p.coords.toJSON(); r(); }, r, { maximumAge: 0 }); }));
     await run("permissions.query", () => navigator.permissions.query({ name: "geolocation" }).then((s) => s.state));
@@ -86,6 +140,7 @@ const ACCESSOR_RUN = `async () => {
     await run("RTCPeerConnection", () => { const p = new RTCPeerConnection({ iceServers: [] }); return p.getStats().then(() => p.close()); });
     await run("new Worker(blob:)", () => new Promise((r) => { const w = new Worker(script); w.onmessage = () => { w.terminate(); r(); }; setTimeout(r, 3000); }));
     await run("new Worker(data:)", () => new Promise((r) => { const w = new Worker("data:text/javascript,postMessage(1)"); w.onmessage = () => { w.terminate(); r(); }; setTimeout(r, 3000); }));
+    await run("new Worker(url)", () => new Promise((r) => { const w = new Worker("/worker.js"); w.onmessage = () => { w.terminate(); r(); }; w.onerror = () => r(); setTimeout(r, 3000); }));
     await run("SharedWorker", () => new SharedWorker(script).port.close());
   } finally {
     for (let i = traps.length - 1; i >= 0; i--) {
@@ -103,7 +158,7 @@ const WORKER_ACCESSORS = `
 const define = Object.defineProperty, bare = (fields) => Object.assign(Object.create(null), fields);
 const names = ["0", "1", "2", "3", "timeZone", "locale", "calendar", "numberingSystem", "hour12", "hourCycle",
   "localeMatcher", "timeZoneName", "toJSON", "type", "endings", "credentials", "name", "value", "get", "set",
-  "writable", "enumerable", "configurable", "languages", "baseName", "length"];
+  "writable", "enumerable", "configurable", "languages", "baseName", "length", ${DICTIONARY_MEMBERS}];
 const fired = {};
 let label = "", on = false, busy = false;
 const note = (what) => {
@@ -122,7 +177,8 @@ const trap = (target, key, original) => {
 };
 const date = new Date(2024, 0, 15, 12);
 const uses = {
-  getters: () => [date.getHours(), date.getTimezoneOffset(), date.getDate()],
+  getters: () => [date.getHours(), date.getMinutes(), date.getSeconds(), date.getDate(), date.getDay(),
+    date.getMonth(), date.getFullYear(), date.getTimezoneOffset()],
   strings: () => [date.toString(), date.toTimeString(), date.toDateString()],
   locale: () => [date.toLocaleString(), date.toLocaleDateString(), date.toLocaleTimeString(), date.toLocaleString("en", { hour: "numeric" })],
   setters: () => new Date(2024, 0, 15).setHours(1, 2),

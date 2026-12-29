@@ -78,6 +78,7 @@ import {
   weakMapHas,
   nativeApply,
   nativeConstruct,
+  objectHasOwnProperty,
   promiseThen,
   rtcStatsForEach,
   argAt,
@@ -180,9 +181,11 @@ function scrubLocalCandidateAddresses(report: RTCStatsReport): RTCStatsReport {
       // carry the raw address for reflexive candidates, so strip
       // that too. Leave port alone — port is fingerprint noise but
       // not a geolocation signal.
-      if ("address" in e) e.address = undefined;
-      if ("ip" in e) e.ip = undefined;
-      if ("relatedAddress" in e) e.relatedAddress = undefined;
+      // Own fields only: an absent one would be looked up, and written, on
+      // the prototype chain.
+      if (objectHasOwnProperty(e, "address")) e.address = undefined;
+      if (objectHasOwnProperty(e, "ip")) e.ip = undefined;
+      if (objectHasOwnProperty(e, "relatedAddress")) e.relatedAddress = undefined;
     } catch {
       // Some engines freeze stat entries — if the write throws,
       // fall through. The outer candidate emission was already

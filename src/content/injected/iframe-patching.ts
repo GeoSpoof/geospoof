@@ -52,6 +52,7 @@ import {
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
   addedNodesOf,
+  bareObject,
   contentWindowOf,
   eventTargetAddEventListener,
   eventTargetOf,
@@ -786,10 +787,11 @@ function installIframeOverrides(iframeWindow: Window): void {
       });
       const iframeDoc = iframeWindow.document;
       if (iframeDoc.documentElement) {
-        mutationObserverObserve(iframeObserver, iframeDoc.documentElement, {
-          childList: true,
-          subtree: true,
-        });
+        mutationObserverObserve(
+          iframeObserver,
+          iframeDoc.documentElement,
+          bareObject({ childList: true, subtree: true })
+        );
       } else {
         // documentElement isn't created yet (rare for about:blank; more
         // common when patching happens before DOMContentLoaded). Defer
@@ -799,13 +801,14 @@ function installIframeOverrides(iframeWindow: Window): void {
           "DOMContentLoaded",
           () => {
             if (iframeDoc.documentElement) {
-              mutationObserverObserve(iframeObserver, iframeDoc.documentElement, {
-                childList: true,
-                subtree: true,
-              });
+              mutationObserverObserve(
+                iframeObserver,
+                iframeDoc.documentElement,
+                bareObject({ childList: true, subtree: true })
+              );
             }
           },
-          { once: true }
+          bareObject({ once: true })
         );
       }
     }
@@ -1019,14 +1022,14 @@ export function scanAndPatchIframes(node: Node): void {
  * there), so the list only holds frames the page itself still holds, without a
  * cap that would drop the oldest.
  */
-let pendingFrames: Array<WeakRef<Node>> = [];
+let pendingFrames: Array<WeakRef<Node>> = bareObject([]);
 /**
  * Beside each kept frame, the window the check last saw it with, held weakly
  * so a frame doesn't keep a window it lost alive. A frame whose window is the
  * one seen last time, or that had none and still has none, costs the check a
  * few native reads and nothing more.
  */
-let pendingWindows: Array<WeakRef<Window> | null> = [];
+let pendingWindows: Array<WeakRef<Window> | null> = bareObject([]);
 /** The frames on the list, so a frame scanned again isn't added twice. */
 const pendingSet = new NativeWeakSet<Node>();
 let pendingCheckQueued = false;
@@ -1040,8 +1043,8 @@ function patchPendingFrames(): void {
   pendingCheckQueued = false;
   const frames = pendingFrames;
   const windows = pendingWindows;
-  pendingFrames = [];
-  pendingWindows = [];
+  pendingFrames = bareObject([]);
+  pendingWindows = bareObject([]);
   for (let i = 0; i < frames.length; i++) {
     const frame = weakRefDeref(frames[i]);
     if (!frame) continue;
@@ -1060,6 +1063,8 @@ function patchPendingFrames(): void {
     if (win) patchWindowOf(win);
   }
 }
+// The two lists have no prototype, so a write past their end runs no inherited
+// setter, and stays as cheap as a plain array's.
 function keep(frame: WeakRef<Node>, win: WeakRef<Window> | null): void {
   pendingFrames[pendingFrames.length] = frame;
   pendingWindows[pendingWindows.length] = win;
@@ -1124,7 +1129,7 @@ export function installPluginFramePatching(win: Window): void {
     }
   };
   const listen = (): void =>
-    eventTargetAddEventListener(win.document, "load", onLoad, { capture: true });
+    eventTargetAddEventListener(win.document, "load", onLoad, bareObject({ capture: true }));
   listen();
   // `document.write` after load erases it; add it back (`shared/document-open.ts`).
   if (win === window) afterDocumentOpen(listen);
