@@ -551,11 +551,6 @@ export const defaultViewOf = getter<Window | null>(
   typeof Document === "function" ? Document.prototype : undefined,
   "defaultView"
 );
-/** A node's document (null for a document). */
-export const ownerDocumentOf = getter<Document | null>(
-  typeof Node === "function" ? Node.prototype : undefined,
-  "ownerDocument"
-);
 /** A document's root element, or null. */
 export const documentElementOf = getter<Element | null>(
   typeof Document === "function" ? Document.prototype : undefined,

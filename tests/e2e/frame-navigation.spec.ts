@@ -162,6 +162,49 @@ test.describe("with default settings", () => {
     });
   });
 
+  test("frames a same-origin frame's own script makes are the parent's, through the getters", async ({
+    context,
+    server,
+  }) => {
+    // A frame loaded from a URL keeps its initial about:blank's window, so its
+    // own scripts install over the parent's patch, and they patch the frames
+    // its script makes after the parent did. Read with the top's
+    // Function.prototype.toString, each realm's Date, Intl.DateTimeFormat and
+    // appendChild must be the parent's own: "n" is [native code], "S" source.
+    const page = await spoofedPage(context, server.origin);
+    const seen = await page.evaluate(`(async () => {
+      ${HELPERS}
+      const toString = Function.prototype.toString;
+      const nat = (f) => toString.call(f).includes("[native code]") ? "n" : "S";
+      const st = (w) => nat(w.Date) + nat(w.Intl.DateTimeFormat) + nat(w.Node.prototype.appendChild) + " " + read(w);
+      const f = document.createElement("iframe");
+      f.src = "/grandchildren";
+      const l = loaded(f);
+      document.body.append(f);
+      await l;
+      await sleep(300);
+      const out = {};
+      out.frame = st(f.contentWindow);
+      const g = f.contentWindow.__g;
+      out.blank = st(g.blank.contentWindow);
+      out.javascript = st(g.javascript.contentWindow);
+      out.src = st(g.src.contentWindow);
+      // One its document appends later, read by index.
+      const d = f.contentWindow.document;
+      d.body.append(d.createElement("iframe"));
+      out.appended = st(f.contentWindow[3]);
+      return out;
+    })()`);
+    const native = `nnn ${OK}`;
+    expect(seen).toEqual({
+      frame: native,
+      blank: native,
+      javascript: native,
+      src: native,
+      appended: native,
+    });
+  });
+
   test("no realm is shifted twice, however its frame was made", async ({ context, server }) => {
     const page = await spoofedPage(context, server.origin);
     const sweep = `(async () => {

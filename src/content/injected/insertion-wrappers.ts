@@ -187,7 +187,7 @@ function rootOf(doc: unknown): Element | null {
  * the frames in shadow trees that had no window yet when they were seen: they
  * aren't in the window's frame list, so a call that leaves the list as it was
  * can still have connected one. `patchWindow` patches a frame's realm
- * (`claimRealm` decides whether it needs it).
+ * where it needs it (`patchIframeWindow`).
  */
 export function installInsertionWrappers(
   realm: Window & typeof globalThis,
@@ -349,10 +349,10 @@ export function installInsertionWrappers(
   // same document when the parser makes it a new root element (a write after
   // `document.open`, or one that opens a closed document, and `close` on an
   // opened document nothing was written into), and they install over the
-  // parent's patch. So a call that gave a frame's document a new root element
-  // patches that frame again (`realm-guard.ts`), and a microtask later, after
-  // the new layer's own observers have run, looks at the frames in it again
-  // (`repatchIfReplaced` in `iframe-patching.ts`).
+  // parent's patch. So after a call that gave a frame's document a new root
+  // element the parent reaches that frame again, and a microtask later, after
+  // the new layer's own observers have run, the frames in it; each is patched
+  // again if another layer patched over it (`patchIframeWindow`).
   const document = prototypeOf("Document");
   const repatchIfNewRoot = (self: unknown, root: Element | null): void => {
     if (rootOf(self) === root) return;

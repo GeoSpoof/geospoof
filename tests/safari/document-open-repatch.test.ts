@@ -2,18 +2,45 @@
  * Safari: WebKit runs the extension's document_start scripts again in a
  * frame's document when the parser gives it a new root element (after
  * `document.open`), and they install over the parent's patch. The parent
- * patches such a frame again, and the frames in it, so their functions stay
- * the parent's own (masked by the parent's `Function.prototype.toString`).
- * Elsewhere, a frame's `Date` the page replaced is the page's.
+ * reaches such a frame again after the call that did it and patches it again
+ * when another layer's `Date` is there, so its functions stay the parent's
+ * own (masked by the parent's `Function.prototype.toString`). A document
+ * whose root the page replaced, with no other layer in it, is left as it is,
+ * and a `Date` the page put in a frame stays the page's.
  */
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as state from "@/content/injected/state";
-import { claimRealm } from "@/content/injected/realm-guard";
 import { patchIframeWindow, scanAndPatchIframes } from "@/content/injected/iframe-patching";
 import { installInsertionWrappers } from "@/content/injected/insertion-wrappers";
-
 type Realm = Window & typeof globalThis;
 const isOurs = (f: unknown): boolean => state.overrideRegistry.has(f as never);
+const dateOf = (w: Window): DateConstructor => (w as Realm).Date;
+/** A frame's window without any GeoSpoof getter. */
+// eslint-disable-next-line @typescript-eslint/unbound-method -- a native getter, called with .call
+const nativeContentWindow = Object.getOwnPropertyDescriptor(
+  HTMLIFrameElement.prototype,
+  "contentWindow"
+)!.get!;
+const winOf = (f: HTMLIFrameElement): Window => nativeContentWindow.call(f) as Window;
+/** The `installDateConstructorOn` of a second copy of the modules: another layer's. */
+let otherInstall: (typeof import("@/content/injected/date-constructor"))["installDateConstructorOn"];
+beforeAll(async () => {
+  vi.resetModules();
+  otherInstall = (await import("@/content/injected/date-constructor")).installDateConstructorOn;
+});
+/** Another GeoSpoof layer's `Date` over whatever `win` holds. */
+function layerOver(win: Window): void {
+  const D = dateOf(win);
+  otherInstall({
+    target: win,
+    originalDate: D,
+    functionProto: (win as Realm).Function.prototype,
+    dateUTC: D.UTC as (...args: unknown[]) => number,
+    dateToPrimitive: (
+      D.prototype as unknown as Record<symbol, (this: object, h: string) => unknown>
+    )[Symbol.toPrimitive],
+  });
+}
 /** Give `doc` a new root element, as the parser does after `document.open`. */
 function newRoot(doc: Document): void {
   doc.removeChild(doc.documentElement);
@@ -24,11 +51,6 @@ function frameIn(doc: Document): HTMLIFrameElement {
   (doc.body ?? doc.documentElement).appendChild(f);
   return f;
 }
-/** What another GeoSpoof layer does to a realm: its own functions over ours. */
-function layerOver(win: Window): void {
-  (win as Realm).Date = new Proxy((win as Realm).Date, {});
-}
-
 beforeEach(() => {
   state.setSpoofingEnabled(true);
   state.setTimezoneData({ identifier: "Asia/Tokyo", offset: 540, dstOffset: 0 });
@@ -38,20 +60,8 @@ afterEach(() => {
   state.setSpoofingEnabled(false);
   state.setTimezoneData(null);
 });
-
-describe("Safari: claimRealm", () => {
-  test("claims a document again once it has a new root element", () => {
-    const win = frameIn(document).contentWindow!;
-    expect(claimRealm(win)).toBe(true);
-    expect(claimRealm(win)).toBe(false);
-    newRoot(win.document);
-    expect(claimRealm(win)).toBe(true);
-    expect(claimRealm(win)).toBe(false);
-  });
-});
-
 describe("Safari: a frame whose document gets a new root element", () => {
-  test("write and close patch it again", () => {
+  test("write and close reach it again", () => {
     const patchWindow = vi.fn<(win: Window) => void>();
     // jsdom's `write` doesn't parse after load; a stand-in gives the document a new root.
     const proto = Document.prototype as unknown as Record<string, unknown>;
@@ -79,7 +89,7 @@ describe("Safari: a frame whose document gets a new root element", () => {
         () => {},
         patchWindow
       );
-      const win = frameIn(document).contentWindow!;
+      const win = winOf(frameIn(document));
       Document.prototype.write.call(win.document, "<p>x</p>");
       expect(patchWindow).toHaveBeenCalledWith(win);
       patchWindow.mockClear();
@@ -90,32 +100,59 @@ describe("Safari: a frame whose document gets a new root element", () => {
       proto.close = saved.close;
     }
   });
-
+  test("is patched again when another layer installed over the patch", () => {
+    const win = winOf(frameIn(document));
+    patchIframeWindow(win);
+    newRoot(win.document);
+    layerOver(win);
+    patchIframeWindow(win);
+    expect(isOurs(dateOf(win))).toBe(true);
+  });
+  test("is left as it is when the page gave it the new root", () => {
+    const win = winOf(frameIn(document));
+    patchIframeWindow(win);
+    const first = dateOf(win);
+    newRoot(win.document);
+    patchIframeWindow(win);
+    expect(dateOf(win)).toBe(first);
+  });
   test("a frame in it that another layer patched over is patched again", () => {
-    const holder = frameIn(document).contentWindow!;
+    const holder = winOf(frameIn(document));
     patchIframeWindow(holder);
     newRoot(holder.document);
     patchIframeWindow(holder);
     const frame = frameIn(holder.document);
     scanAndPatchIframes(frame);
-    expect(isOurs((frame.contentWindow as Realm).Date)).toBe(true);
-    layerOver(frame.contentWindow!);
+    expect(isOurs(dateOf(winOf(frame)))).toBe(true);
+    layerOver(winOf(frame));
     scanAndPatchIframes(holder.document);
-    expect(isOurs((frame.contentWindow as Realm).Date)).toBe(true);
-    // Reaching it through the getter does the same.
-    layerOver(frame.contentWindow!);
-    void frame.contentWindow;
-    expect(isOurs((frame.contentWindow as Realm).Date)).toBe(true);
+    expect(isOurs(dateOf(winOf(frame)))).toBe(true);
   });
-
-  test("in a frame patched once, the page's own Date is kept", () => {
-    const holder = frameIn(document).contentWindow!;
-    patchIframeWindow(holder);
-    const frame = frameIn(holder.document);
-    scanAndPatchIframes(frame);
-    const mine = new Proxy((frame.contentWindow as Realm).Date, {});
-    (frame.contentWindow as Realm).Date = mine;
-    scanAndPatchIframes(holder.document);
-    expect((frame.contentWindow as Realm).Date).toBe(mine);
-  });
+});
+describe("Safari: a Date the page put in a frame stays the page's", () => {
+  const pageDates: Record<string, (w: Realm) => unknown> = {
+    proxy: (w) => new w.Proxy(w.Date, {}),
+    subclass: (w) =>
+      (w as unknown as { eval: (s: string) => unknown }).eval("(class extends Date {})"),
+  };
+  for (const [name, make] of Object.entries(pageDates)) {
+    for (const holderPatches of [1, 2]) {
+      test(`${name}, in a holder patched ${holderPatches === 1 ? "once" : "for two documents"}`, () => {
+        const holder = winOf(frameIn(document));
+        patchIframeWindow(holder);
+        if (holderPatches === 2) {
+          newRoot(holder.document);
+          patchIframeWindow(holder);
+        }
+        const frame = frameIn(holder.document);
+        scanAndPatchIframes(frame);
+        const win = winOf(frame) as Realm;
+        const mine = make(win);
+        (win as unknown as Record<string, unknown>).Date = mine;
+        scanAndPatchIframes(holder.document);
+        void frame.contentWindow;
+        expect(dateOf(win)).toBe(mine);
+      });
+    }
+  }
 });

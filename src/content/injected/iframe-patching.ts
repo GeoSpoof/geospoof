@@ -66,9 +66,9 @@ import {
   stringSplit,
   tagNameOf,
   weakMapGet,
+  weakMapHas,
   weakMapSet,
-  defaultViewOf,
-  ownerDocumentOf,
+  documentElementOf,
   SymbolToPrimitive,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
@@ -105,7 +105,7 @@ import {
   installGetTimezoneOffsetOverrideOn,
   installDateTimeFormatOverridesOn,
 } from "./timezone-overrides";
-import { installDateConstructorOn } from "./date-constructor";
+import { installDateConstructorOn, isOtherLayersDate } from "./date-constructor";
 import { installTemporalOverridesOn } from "./temporal";
 import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -113,44 +113,42 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { installWindowOpenOn } from "./window-open";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
-import { claimRealm, realmKey } from "./realm-guard";
+import { claimDocument, realmKey } from "./realm-guard";
 
 const logger = createLogger("INJ");
 
 /**
  * Patch a frame's (or an opened window's) realm with this closure's overrides.
  *
- * Once per document (`realm-guard.ts`): a document seen before is left as it is.
+ * Once per document (`realm-guard.ts`): a document seen before is left as it
+ * is, unless another GeoSpoof layer patched over this one since (see below).
  * The patch is single over whatever the realm holds, its own GeoSpoof layer
  * included, because every override here computes local time from this
  * closure's own view. A frame whose document is replaced is patched again.
  */
 export function patchIframeWindow(iframeWindow: Window): void {
-  if (!claimRealm(iframeWindow)) {
-    logger.debug("[patchIframeWindow] document patched before, skipping");
-    return;
-  }
-  if (__SAFARI__) {
-    if (weakSetHas(patchedWindows, iframeWindow)) weakSetAdd(layeredWindows, iframeWindow);
-    else weakSetAdd(patchedWindows, iframeWindow);
-  }
-  patchRealm(iframeWindow);
-  if (__SAFARI__) weakMapSet(dateLeft, iframeWindow, ownDate(iframeWindow));
+  const doc = realmKey(iframeWindow);
+  if (doc === null) return;
+  if (claimDocument(doc)) patchRealm(iframeWindow);
+  else if (repatchesOtherLayers) repatchOverOtherLayer(iframeWindow, doc);
 }
 /**
- * Safari. A window this script patched more than once, its document given a
- * new root element in between (`realm-guard.ts`), holds another GeoSpoof
- * layer over the first patch, and that layer patches the frames in it too:
- * from inside calls that pass through this script's wrappers (it took them for
- * the natives when it loaded), and from its own observers, which run after
- * the insertion. Either can come after this script's patch of a frame, so a
- * frame in such a window whose `Date` is no longer the one this script's
- * patch left there is patched again whenever this script reaches it. Nowhere
- * else: a page that replaced a frame's `Date` keeps its own.
+ * Another GeoSpoof layer can install over this script's patch of a realm: a
+ * frame's first same-origin document after its initial `about:blank` keeps
+ * that window, and its own scripts install over the earlier patch; on Safari,
+ * WebKit runs them again in a document the parser gives a new root element.
+ * That layer then also patches the frames it reaches after this script did,
+ * and its functions aren't this script's, so the top window's
+ * `Function.prototype.toString` printed their source. So in the top window,
+ * where that `toString` is this script's, a realm whose `Date` is another
+ * layer's (`isOtherLayersDate`) is patched again when this script reaches it.
+ * A `Date` the page put there stays the page's. Frames' own layers never
+ * patch over another layer, so two layers don't take turns, and a document is
+ * patched again at most once per root element, which bounds the wrappers a
+ * realm can collect.
  */
-const patchedWindows = new NativeWeakSet<Window>();
-const layeredWindows = new NativeWeakSet<Window>();
-const dateLeft = new NativeWeakMap<Window, unknown>();
+const repatchesOtherLayers = window === window.top;
+const repatched = new NativeWeakMap<object, Element | null>();
 function ownDate(win: Window): unknown {
   try {
     return ObjectGetOwnPropertyDescriptor(win, "Date")?.value;
@@ -158,19 +156,17 @@ function ownDate(win: Window): unknown {
     return undefined;
   }
 }
-/** Safari: patch `win`, the window of the frame element `frame`, again if a layer patched it over this script. */
-function repatchIfReplaced(frame: Node, win: Window): void {
+function repatchOverOtherLayer(win: Window, doc: object): void {
+  if (!isOtherLayersDate(ownDate(win))) return;
+  let root: Element | null = null;
   try {
-    const doc = ownerDocumentOf(frame);
-    const parent = doc ? defaultViewOf(doc) : null;
-    if (!parent || !weakSetHas(layeredWindows, parent)) return;
-    const left = weakMapGet(dateLeft, win);
-    if (left === undefined || ownDate(win) === left || realmKey(win) === null) return;
-    patchRealm(win);
-    weakMapSet(dateLeft, win, ownDate(win));
+    root = documentElementOf(doc);
   } catch {
-    // cross-origin or gone
+    root = null;
   }
+  if (weakMapHas(repatched, doc) && weakMapGet(repatched, doc) === root) return;
+  weakMapSet(repatched, doc, root);
+  patchRealm(win);
 }
 /** Install this closure's overrides in `iframeWindow` (claimed by `patchIframeWindow`). */
 function patchRealm(iframeWindow: Window): void {
@@ -1090,9 +1086,7 @@ function patchFrameElement(frame: Node): void {
     keep(new NativeWeakRef(frame), null);
   }
   const win = contentWindowOf(frame);
-  if (!win) return;
-  patchWindowOf(win);
-  if (__SAFARI__) repatchIfReplaced(frame, win);
+  if (win) patchWindowOf(win);
 }
 function patchWindowOf(win: Window): void {
   try {
@@ -1179,7 +1173,6 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
         if (win) {
           try {
             patch(win);
-            if (__SAFARI__) repatchIfReplaced(this, win);
           } catch {
             // Ignore cross-origin errors
           }
@@ -1203,7 +1196,6 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
         if (win) {
           try {
             patch(win);
-            if (__SAFARI__) repatchIfReplaced(this, win);
           } catch {
             // Ignore cross-origin errors
           }
