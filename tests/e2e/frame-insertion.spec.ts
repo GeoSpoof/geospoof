@@ -411,3 +411,89 @@ test("a javascript: frame in a detached closed shadow tree, attached after 70 ot
   })()`);
   expect(seen).toBe(OK);
 });
+test("many document.write calls cost about what they cost without the extension", async ({
+  context,
+  reference,
+  server,
+}) => {
+  // 20,000 writes, once by a page while it parses and once into a frame's
+  // document from its parent, each with ten frames already in the document.
+  // Best of five rounds, alternating with the same page in a browser without
+  // the extension; within three times its time.
+  const intoFrame = `(() => {
+    const f = document.body.appendChild(document.createElement("iframe"));
+    const d = f.contentDocument;
+    d.open();
+    d.write("${"<iframe></iframe>".repeat(10)}<table>");
+    const t0 = performance.now();
+    for (let i = 0; i < 20000; i++) d.write("<tr><td>" + i + "</td><td><span>x</span></td></tr>");
+    const ms = performance.now() - t0;
+    d.close();
+    f.remove();
+    return ms;
+  })()`;
+  const pages = [await spoofed(context, server.origin), await reference.newPage()];
+  const best = { parse: [Infinity, Infinity], frame: [Infinity, Infinity] };
+  for (let i = 0; i < 5; i++) {
+    for (const [k, page] of pages.entries()) {
+      await page.goto(`${server.origin}/document-write?${i}`);
+      best.parse[k] = Math.min(best.parse[k], await page.evaluate<number>("window.__ms"));
+      await page.goto(`${server.origin}/blank?${i}`);
+      best.frame[k] = Math.min(best.frame[k], await page.evaluate<number>(intoFrame));
+    }
+  }
+  await pages[1].close();
+  test.info().annotations.push({
+    type: "timing",
+    description:
+      `while parsing ${best.parse[0].toFixed(1)} ms (${best.parse[1].toFixed(1)} without), ` +
+      `into a frame ${best.frame[0].toFixed(1)} ms (${best.frame[1].toFixed(1)} without)`,
+  });
+  expect(best.parse[0]).toBeLessThan(3 * best.parse[1]);
+  expect(best.frame[0]).toBeLessThan(3 * best.frame[1]);
+});
+test("frames that document.write and execCommand make read the spoofed zone", async ({
+  context,
+  server,
+}) => {
+  const page = await spoofed(context, server.origin);
+  // Each returns the new frame's window, read by its name: a named window is
+  // a property of its parent no getter of GeoSpoof's sees. `d` is a fresh
+  // frame's document holding one frame, `edit` a focused editable div.
+  const z = `<iframe name="z"></iframe>`;
+  const ways: Record<string, string> = {
+    writeln: `d.open(); d.writeln('${z}'); d.close(); return d.defaultView.z;`,
+    afterRows: `d.open(); for (let i = 0; i < 100; i++) d.write('<p>' + i + '</p>'); d.write('${z}'); d.close(); return d.defaultView.z;`,
+    // The write opens the closed document: its one frame is replaced by another.
+    replacing: `d.write('${z}'); d.close(); return d.defaultView.z;`,
+    execCommandObject: `document.execCommand(new String('insertHTML'), false, '${z}'); return frames.z;`,
+    // A selected frame, with another after it, is replaced by a new one: the
+    // number of frames stays the same.
+    execCommandReplacing: `edit.appendChild(document.createElement('iframe')); edit.after(document.createElement('iframe')); const r = document.createRange(); r.selectNode(edit.firstChild); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('insertHTML', false, '${z}'); return frames.z;`,
+  };
+  // The zone, and whether the parent patched the frame: unpatched, the
+  // frame's own overrides print their source through the parent's toString.
+  const seen = await page.evaluate(`(async () => {
+    const zone = ${READ_FN};
+    const toString = Function.prototype.toString;
+    const read = (w) => zone(w) + ([w.Date, w.Intl.DateTimeFormat].every((f) => toString.call(f).includes("[native code]")) ? "" : " source");
+    const out = {};
+    for (const [name, code] of Object.entries(${JSON.stringify(ways)})) {
+      document.body.replaceChildren();
+      const holder = document.body.appendChild(document.createElement("iframe"));
+      const d = holder.contentDocument;
+      d.body.appendChild(d.createElement("iframe"));
+      const edit = document.body.appendChild(document.createElement("div"));
+      edit.contentEditable = "true";
+      edit.focus();
+      try {
+        const w = new Function("d", "edit", code)(d, edit);
+        out[name] = w ? read(w) : "no frame";
+      } catch (e) {
+        out[name] = "error " + e.message;
+      }
+    }
+    return out;
+  })()`);
+  expect(seen).toEqual(Object.fromEntries(Object.keys(ways).map((name) => [name, OK])));
+});
