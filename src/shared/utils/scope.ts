@@ -646,7 +646,11 @@ export function computeEffectiveEnabled(args: {
 
   // A `blob:` page with an opaque origin, such as a sandboxed frame's pop-up,
   // names no site. Scripts run in it, so it's spoofed wherever that needs no
-  // site: not in allowlist mode, which spoofs only the sites listed.
+  // site: not in allowlist mode, which spoofs only the sites listed. In
+  // denylist mode too when its opener is denylisted, on purpose: which site
+  // made it is unknowable without tracking openers, and real values given to
+  // a pop-up no site can be named for would reach every site that isn't
+  // denylisted (docs/API.md).
   if (topLevelUrl.startsWith("blob:null/")) {
     return effectiveMode !== "allowlist";
   }
