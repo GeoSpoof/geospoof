@@ -262,17 +262,21 @@ Cross-origin iframes throw `SecurityError` on any access and are silently skippe
 
 Wrapped to synchronously scan inserted subtrees for iframes and patch them before the next line of JavaScript executes. A `MutationObserver` on `document.documentElement` catches anything missed by the wrappers.
 
-| API                                       | Override Behavior                                |
-| ----------------------------------------- | ------------------------------------------------ |
-| `Node.prototype.appendChild`              | Calls original, then scans inserted node         |
-| `Node.prototype.insertBefore`             | Calls original, then scans inserted node         |
-| `Node.prototype.replaceChild`             | Calls original, then scans inserted node         |
-| `Element.prototype.append`                | Calls original, then scans inserted nodes        |
-| `Element.prototype.prepend`               | Calls original, then scans inserted nodes        |
-| `Element.prototype.replaceWith`           | Calls original, then scans inserted nodes        |
-| `Element.prototype.insertAdjacentElement` | Calls original, then scans inserted element      |
-| `Element.prototype.insertAdjacentHTML`    | Calls original, then scans parent subtree        |
-| `Element.prototype.innerHTML` (setter)    | Calls original setter, then scans target subtree |
+| API                                       | Override Behavior                                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| `Node.prototype.appendChild`              | Calls original, then scans inserted node                               |
+| `Node.prototype.insertBefore`             | Calls original, then scans inserted node                               |
+| `Node.prototype.replaceChild`             | Calls original, then scans inserted node                               |
+| `Element.prototype.append`                | Calls original, then scans inserted nodes                              |
+| `Element.prototype.prepend`               | Calls original, then scans inserted nodes                              |
+| `Element.prototype.replaceWith`           | Calls original, then scans inserted nodes                              |
+| `Element.prototype.insertAdjacentElement` | Calls original, then scans inserted element                            |
+| `Element.prototype.insertAdjacentHTML`    | Calls original, then scans parent subtree                              |
+| `Element.prototype.innerHTML` (setter)    | Calls original setter, then scans target subtree                       |
+| `Document.prototype.write`, `writeln`     | Calls original, then scans the document if its window's frames changed |
+| `Document.prototype.execCommand`          | Calls original, then scans the document if its window's frames changed |
+
+`write`, `writeln` and `execCommand` compare the document's window's frame count and its last frame before and after the call, read with the native `length` getter. Every engine lists a window's frames in the order they were made, so a frame the call made, a frame it replaced or one the parser moved, changes one of the two. Scanning the whole document on every call made a page that writes one table row per `document.write` take quadratic time (20,000 writes: 2.2 s against 17 ms without the extension in Chromium); they now cost about twice what they cost without it. `execCommand` is judged by that effect, whatever command it was given. Frames in shadow trees aren't in a window's frame list, so the frames there still waiting for a window are looked at again after every call, as after any other insertion.
 
 ## Opaque frames and early seeds
 
@@ -564,7 +568,7 @@ Anti-fingerprinting infrastructure. Key exports:
 
 ### `blob:` pages
 
-A top-level `blob:` page made by an http(s) site runs with that site's origin, so it is judged as that site's root URL (`pageUrlForScope`) for protection, Filters and per-site locations. Path-scoped entries don't match it. A page can send itself to a `blob:` URL with no click, so treating these as restricted gave any page the real location and time zone. The tab's URL is hidden from the background there (`blob:` matches no host permission), so it asks the top frame's content script (`tabPageUrl`). A `blob:null/` page (one with an opaque origin, such as a sandboxed frame's pop-up) names no site, so it's protected with the main location unless Filters is in Allowlist mode. `blob:` URLs from extension origins stay restricted.
+A top-level `blob:` page made by an http(s) site runs with that site's origin, so it is judged as that site's root URL (`pageUrlForScope`) for protection, Filters and per-site locations. Path-scoped entries don't match it. A page can send itself to a `blob:` URL with no click, so treating these as restricted gave any page the real location and time zone. The tab's URL is hidden from the background there (`blob:` matches no host permission), so it asks the top frame's content script (`tabPageUrl`). A `blob:null/` page (one with an opaque origin, such as a sandboxed frame's pop-up) names no site, so it's protected with the main location unless Filters is in Allowlist mode. That holds in Denylist mode even when the page that opened it is on the Denylist, and when that page has a per-site location the pop-up still gets the main location. Its URL doesn't say which site made it, and knowing would mean tracking every pop-up's opener. A pop-up that can't be traced to a site can't be given real values for one site's sake: those values would then reach every site that isn't on the Denylist. `blob:` URLs from extension origins stay restricted.
 
 ### Windows the page opens
 
