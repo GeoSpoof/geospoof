@@ -277,16 +277,20 @@ test.describe("early protection off", () => {
     const seen = await page.evaluate(`(() => {
       ${HELPERS}
       const fields = (s) => { const m = /(\\d+)\\/(\\d+)\\/(\\d+) (\\d+):(\\d+)/.exec(s || ""); return m ? m.slice(1).join() : s; };
-      const top = fields(document.lastModified);
       const bad = [];
       for (let i = 0; i < 50; i++) {
+        // The top page's time before and after, to the minute: the minute can
+        // turn between the reads, a zone or an hour can't.
+        const before = fields(document.lastModified);
         const f = document.createElement("iframe");
         document.body.appendChild(f);
         const w = frames[frames.length - 1];
         const r = read(w);
         const h = new w.Date(${TOKYO_NOON}).getHours();
         const lm = fields(w.document.lastModified);
-        if (r !== "${OK}" || h !== 12 || lm !== top) bad.push(i + ": " + r + " h" + h + " " + lm + " vs " + top);
+        const after = fields(document.lastModified);
+        if (r !== "${OK}" || h !== 12 || (lm !== before && lm !== after))
+          bad.push(i + ": " + r + " h" + h + " " + lm + " vs " + before + " / " + after);
       }
       const p = window.open();
       const popup = read(p);

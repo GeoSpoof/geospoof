@@ -636,8 +636,12 @@ test("many document.write calls cost about what they cost without the extension"
 }) => {
   // 20,000 writes, once by a page while it parses and once into a frame's
   // document from its parent, each with ten frames already in the document.
-  // Best of five rounds, alternating with the same page in a browser without
-  // the extension; within three times its time.
+  // Best of nine rounds, alternating with the same page in a browser without
+  // the extension, each browser going first in every other round; within three
+  // times its time. Measured on CI with best of five rounds and a fixed order:
+  // 1.4-2.8x while parsing, 2.0-2.2x into a frame, and one 3.3x failure; before
+  // #386 it was over 100x, which takes this test about a minute to fail.
+  test.setTimeout(150_000);
   const intoFrame = `(() => {
     const f = document.body.appendChild(document.createElement("iframe"));
     const d = f.contentDocument;
@@ -652,8 +656,9 @@ test("many document.write calls cost about what they cost without the extension"
   })()`;
   const pages = [await spoofed(context, server.origin), await reference.newPage()];
   const best = { parse: [Infinity, Infinity], frame: [Infinity, Infinity] };
-  for (let i = 0; i < 5; i++) {
-    for (const [k, page] of pages.entries()) {
+  for (let i = 0; i < 9; i++) {
+    for (const k of i % 2 ? [1, 0] : [0, 1]) {
+      const page = pages[k];
       await page.goto(`${server.origin}/document-write?${i}`);
       best.parse[k] = Math.min(best.parse[k], await page.evaluate<number>("window.__ms"));
       await page.goto(`${server.origin}/blank?${i}`);
