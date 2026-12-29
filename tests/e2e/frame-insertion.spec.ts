@@ -455,8 +455,10 @@ test("frames in the page's shadow trees cost insertions little", async ({ contex
   // insertion, a few native reads when nothing changed. 2,000 ordinary
   // insertions, each in a microtask of its own, timed with no frames and with
   // 64 in closed shadow roots in the page; best of seven rounds, alternating.
-  // The difference stays under half a microsecond per frame and check (about
-  // 0.07 measured on an M4); work per frame beyond a few reads goes over it.
+  // The difference stays under half a microsecond per frame and check:
+  // measured 0.07 on an M4 and 0.2 on CI. A patch attempt per frame and check
+  // measured 0.14 on the M4, so the bound catches work of a larger order, such
+  // as scanning each frame's document, not every extra read.
   const run = (held: number) => `(async () => {
     window.__held = window.__held || [];
     while (window.__held.length < ${held}) {
