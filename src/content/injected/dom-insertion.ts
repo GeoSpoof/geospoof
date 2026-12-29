@@ -7,7 +7,7 @@
  * synchronously; the observer catches what the HTML parser inserts.
  */
 import { NativeMutationObserver, addedNodesOf, mutationObserverObserve } from "@/shared/intrinsics";
-import { scanAndPatchIframes, schedulePendingCheck } from "./iframe-patching";
+import { patchIframeWindow, scanAndPatchIframes, schedulePendingCheck } from "./iframe-patching";
 import { installInsertionWrappers } from "./insertion-wrappers";
 
 /**
@@ -15,7 +15,7 @@ import { installInsertionWrappers } from "./insertion-wrappers";
  * Called by index.ts during initialization.
  */
 export function installDomInsertionWrapping(): void {
-  installInsertionWrappers(window, scanAndPatchIframes, schedulePendingCheck);
+  installInsertionWrappers(window, scanAndPatchIframes, schedulePendingCheck, patchIframeWindow);
 
   // Fallback: MutationObserver for edge cases (e.g., iframes created by
   // browser internals or patterns we haven't wrapped).

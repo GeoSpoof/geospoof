@@ -512,6 +512,14 @@ export const shadowRootOf = getter<ShadowRoot | null>(
   typeof Element === "function" ? Element.prototype : undefined,
   "shadowRoot"
 );
+/**
+ * Whether a shadow root is copied with its host (`clonable`), or `undefined`
+ * where the engine has no such flag.
+ */
+export const shadowRootClonableOf = getter<boolean>(
+  typeof ShadowRoot === "function" ? ShadowRoot.prototype : undefined,
+  "clonable"
+) as ((root: unknown) => boolean) | undefined;
 /** A node's root: its document, a shadow root, or the top of a detached tree. */
 export const rootNodeOf = uncurry(
   typeof Node === "function" ? Node.prototype : undefined,
@@ -542,6 +550,11 @@ export const addedNodesOf = getter<NodeList>(
 export const defaultViewOf = getter<Window | null>(
   typeof Document === "function" ? Document.prototype : undefined,
   "defaultView"
+);
+/** A document's root element, or null. */
+export const documentElementOf = getter<Element | null>(
+  typeof Document === "function" ? Document.prototype : undefined,
+  "documentElement"
 );
 /**
  * A window's number of child frames, from the native getter: a page can

@@ -39,7 +39,10 @@ export function realmKey(win: Window): object | null {
  */
 export function claimRealm(win: Window): boolean {
   const key = realmKey(win);
-  if (key === null) return false;
+  return key !== null && claimDocument(key);
+}
+/** `claimRealm` for a window whose key (`realmKey`) the caller read already. */
+export function claimDocument(key: object): boolean {
   if (weakSetHas(decided, key)) return false;
   weakSetAdd(decided, key);
   return true;

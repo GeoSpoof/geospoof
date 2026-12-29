@@ -14,7 +14,7 @@ describe("document.write, writeln and execCommand", () => {
       return false;
     };
     const { installInsertionWrappers } = await import("@/content/injected/insertion-wrappers");
-    installInsertionWrappers(window, scan, checkPending);
+    installInsertionWrappers(window, scan, checkPending, () => {});
   });
   beforeEach(() => {
     scan.mockClear();

@@ -12,11 +12,14 @@ import {
   ObjectGetOwnPropertyDescriptor,
   childNodesOf,
   defaultViewOf,
+  documentElementOf,
+  NativeQueueMicrotask,
   nativeCall,
   nodeTypeOf,
   parentElementOf,
   parentNodeOf,
   queryAll,
+  shadowRootClonableOf,
   shadowRootOf,
   windowLengthOf,
 } from "@/shared/intrinsics";
@@ -85,10 +88,50 @@ function scanOpenShadowRoots(root: Node, scan: (node: Node) => void): void {
       shadow = null;
     }
     if (shadow) {
+      noteShadowRoot(shadow);
       scan(shadow);
       scanOpenShadowRoots(shadow, scan);
     }
   }
+}
+
+/**
+ * Whether a shadow root that is copied with its host has been seen, in any
+ * realm this script patched: one `attachShadow` made, or one a wrapped parser
+ * declared. Until then copies aren't walked: walking every copy's elements
+ * made deep copies about twice as slow. A root the page's own HTML declares
+ * isn't seen (docs/API.md Known Limitations #4, declarative shadow roots).
+ */
+let clonableRootSeen = false;
+function noteShadowRoot(root: unknown): void {
+  if (clonableRootSeen) return;
+  try {
+    clonableRootSeen = shadowRootClonableOf ? shadowRootClonableOf(root) === true : true;
+  } catch {
+    // Not a shadow root.
+  }
+}
+
+/**
+ * Scan the open shadow roots a copy holds, its own included: `cloneNode`,
+ * `importNode` and `Range.cloneContents` copy a host's clonable shadow root,
+ * frames and all, and no insertion sees into it later. The frames found there
+ * have no window yet, so they're kept and patched once an insertion gives them
+ * one.
+ */
+function scanCopiedShadowRoots(copy: unknown, scan: (node: Node) => void): void {
+  if (!clonableRootSeen || typeof copy !== "object" || copy === null) return;
+  let own: ShadowRoot | null = null;
+  try {
+    own = nodeTypeOf(copy) === 1 ? shadowRootOf(copy) : null;
+  } catch {
+    return;
+  }
+  if (own) {
+    scan(own);
+    scanOpenShadowRoots(own, scan);
+  }
+  scanOpenShadowRoots(copy as Node, scan);
 }
 
 /** A document's window, its number of frames and its last frame, before a call. */
@@ -131,16 +174,26 @@ function framesChanged(before: Frames | null): boolean {
     return true;
   }
 }
+/** A document's root element, or null when there is none or `doc` isn't a document. */
+function rootOf(doc: unknown): Element | null {
+  try {
+    return documentElementOf(doc);
+  } catch {
+    return null;
+  }
+}
 /**
  * `scan` patches the frames in a node's subtree. `checkPending` looks again at
  * the frames in shadow trees that had no window yet when they were seen: they
  * aren't in the window's frame list, so a call that leaves the list as it was
- * can still have connected one.
+ * can still have connected one. `patchWindow` patches a frame's realm
+ * where it needs it (`patchIframeWindow`).
  */
 export function installInsertionWrappers(
   realm: Window & typeof globalThis,
   scan: (node: Node) => void,
-  checkPending: () => void
+  checkPending: () => void,
+  patchWindow: (win: Window) => void
 ): void {
   const scanEach = (nodes: Node[]): void => {
     for (let i = 0; i < nodes.length; i++) scan(nodes[i]);
@@ -197,6 +250,24 @@ export function installInsertionWrappers(
   const range = prototypeOf("Range");
   inserting(range, "insertNode", () => 1);
   inserting(range, "surroundContents", () => 1);
+
+  // Copies, which can hold copied shadow roots (`scanCopiedShadowRoots`).
+  const copying = (proto: object | undefined, name: string): void => {
+    wrap(proto, name, (native, self, args) => {
+      const copy = callNative<unknown>(native, self, args);
+      scanCopiedShadowRoots(copy, scan);
+      return copy;
+    });
+  };
+  // The shadow roots copies can carry: noted as they're made.
+  wrap(prototypeOf("Element"), "attachShadow", (native, self, args) => {
+    const root = callNative<unknown>(native, self, args);
+    noteShadowRoot(root);
+    return root;
+  });
+  copying(node, "cloneNode");
+  copying(prototypeOf("Document"), "importNode");
+  copying(range, "cloneContents");
 
   const element = prototypeOf("Element");
   wrap(element, "insertAdjacentElement", (native, self, args) => {
@@ -273,16 +344,48 @@ export function installInsertionWrappers(
   // `execCommand` is judged by its effect, not by its command name. The
   // waiting shadow-tree frames are looked at after every call (the scan does
   // that too): the parser can put back an element that holds one.
+  //
+  // Safari: WebKit runs the extension's document_start scripts again in the
+  // same document when the parser makes it a new root element (a write after
+  // `document.open`, or one that opens a closed document, and `close` on an
+  // opened document nothing was written into), and they install over the
+  // parent's patch. So after a call that gave a frame's document a new root
+  // element the parent reaches that frame again, and a microtask later, after
+  // the new layer's own observers have run, the frames in it; each is patched
+  // again if another layer patched over it (`patchIframeWindow`).
   const document = prototypeOf("Document");
+  const repatchIfNewRoot = (self: unknown, root: Element | null): void => {
+    if (rootOf(self) === root) return;
+    try {
+      const win = defaultViewOf(self);
+      if (!win || win === window) return;
+      patchWindow(win);
+      NativeQueueMicrotask(() => {
+        scan(self as Node);
+      });
+    } catch {
+      // Not a document.
+    }
+  };
   each(["write", "writeln", "execCommand"], (name) => {
     wrap(document, name, (native, self, args) => {
+      const root = __SAFARI__ ? rootOf(self) : null;
       const before = framesOf(self);
       const result = callNative<unknown>(native, self, args);
+      if (__SAFARI__) repatchIfNewRoot(self, root);
       if (framesChanged(before)) scan(self as Node);
       else checkPending();
       return result;
     });
   });
+  if (__SAFARI__) {
+    wrap(document, "close", (native, self, args) => {
+      const root = rootOf(self);
+      const result = callNative<unknown>(native, self, args);
+      repatchIfNewRoot(self, root);
+      return result;
+    });
+  }
 
   /**
    * Wrap an HTML-parsing setter. `target` picks what to scan, read before the

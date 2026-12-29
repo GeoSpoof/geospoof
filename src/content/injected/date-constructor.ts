@@ -42,6 +42,7 @@ import {
   ArrayIsArray,
   arraySlice,
   NativeIsNaN,
+  NativeWeakSet,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectGetPrototypeOf,
@@ -52,6 +53,8 @@ import {
   nativeBind,
   nativeCall,
   nativeConstruct,
+  weakSetAdd,
+  weakSetHas,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import {
@@ -59,6 +62,7 @@ import {
   OriginalDateParse as CapturedOriginalDateParse,
   OriginalDateUTC,
   originalDateToPrimitive,
+  originalFunctionToString,
   spoofingEnabled,
   timezoneData,
 } from "./state";
@@ -119,6 +123,28 @@ function raiseOnStandIn(o: object, value: unknown, fail: (stand: object) => unkn
   throw new TypeError("Cannot convert object to primitive value");
 }
 
+/** Every `Date` this script installed, in any realm. */
+const ownDates = new NativeWeakSet<object>();
+/** The first of them, and its source text once read: the same for every GeoSpoof layer's `Date`. */
+let firstOwnDate: AnyFunction | null = null;
+let ownDateSource: string | null = null;
+/**
+ * Whether `fn` is another GeoSpoof layer's `Date`: one this script didn't
+ * install, with the source text of the one it does (the same code, run by
+ * another copy of this script). The source is read with the native
+ * `Function.prototype.toString`, which calls nothing of the page's. A `Date`
+ * the page made, a `Proxy` or a subclass of any `Date` included, has other
+ * source text.
+ */
+export function isOtherLayersDate(fn: unknown): boolean {
+  if (typeof fn !== "function" || weakSetHas(ownDates, fn) || firstOwnDate === null) return false;
+  try {
+    ownDateSource ??= nativeCall<[], string>(originalFunctionToString, firstOwnDate);
+    return nativeCall<[], string>(originalFunctionToString, fn) === ownDateSource;
+  } catch {
+    return false;
+  }
+}
 /** A GeoSpoof function that returns an object, for the native to reject. */
 const returnsObject = (): object => ObjectCreate(null) as object;
 
@@ -383,6 +409,8 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
   // `functionProto` is what mirrorConstructorShape just set (the native Date's
   // [[Prototype]]); kept explicit for callers that pass it.
   ObjectSetPrototypeOf(DateOverride, functionProto);
+  weakSetAdd(ownDates, DateOverride);
+  firstOwnDate ??= DateOverride as AnyFunction;
   // Replace the realm's Date constructor
   (target as unknown as Record<string, unknown>).Date = DateOverride as unknown;
   // Register overrides for toString masking
