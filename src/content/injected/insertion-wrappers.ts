@@ -131,9 +131,16 @@ function framesChanged(before: Frames | null): boolean {
     return true;
   }
 }
+/**
+ * `scan` patches the frames in a node's subtree. `checkPending` looks again at
+ * the frames in shadow trees that had no window yet when they were seen: they
+ * aren't in the window's frame list, so a call that leaves the list as it was
+ * can still have connected one.
+ */
 export function installInsertionWrappers(
   realm: Window & typeof globalThis,
-  scan: (node: Node) => void
+  scan: (node: Node) => void,
+  checkPending: () => void
 ): void {
   const scanEach = (nodes: Node[]): void => {
     for (let i = 0; i < nodes.length; i++) scan(nodes[i]);
@@ -263,13 +270,16 @@ export function installInsertionWrappers(
   // The parser, which writes anywhere in the document, and editing commands.
   // Scanning a whole document after each call made many calls quadratic, so
   // the document is scanned only when its frames changed (`framesOf`).
-  // `execCommand` is judged by its effect, not by its command name.
+  // `execCommand` is judged by its effect, not by its command name. The
+  // waiting shadow-tree frames are looked at after every call (the scan does
+  // that too): the parser can put back an element that holds one.
   const document = prototypeOf("Document");
   each(["write", "writeln", "execCommand"], (name) => {
     wrap(document, name, (native, self, args) => {
       const before = framesOf(self);
       const result = callNative<unknown>(native, self, args);
       if (framesChanged(before)) scan(self as Node);
+      else checkPending();
       return result;
     });
   });
