@@ -18,11 +18,22 @@
  * new document's own scripts then install over the parent's earlier patch in
  * that same window, so the parent patches it again when it next reaches it.
  */
-import { NativeWeakSet, weakSetAdd, weakSetHas } from "@/shared/intrinsics";
-
-/** Documents patched already. */
-const decided = new NativeWeakSet<object>();
-
+import {
+  NativeWeakMap,
+  documentElementOf,
+  weakMapGet,
+  weakMapHas,
+  weakMapSet,
+} from "@/shared/intrinsics";
+/**
+ * Documents patched already, each with its root element when it was patched.
+ * WebKit runs the document_start scripts again in the same document whenever
+ * the parser makes a new root element (after `document.open`, or a write that
+ * opens a closed document), and they install over the parent's patch. So on
+ * Safari a document with a new root element is patched again; elsewhere the
+ * document alone decides.
+ */
+const decided = new NativeWeakMap<object, Element | null>();
 /** The key: the window's current document, or null (cross-origin, gone). */
 export function realmKey(win: Window): object | null {
   try {
@@ -32,15 +43,23 @@ export function realmKey(win: Window): object | null {
     return null;
   }
 }
-
+function rootOf(doc: object): Element | null {
+  try {
+    return documentElementOf(doc);
+  } catch {
+    return null;
+  }
+}
 /**
  * Whether the parent should patch `win` now: true the first time its
- * document is seen; false for a document seen before, or a cross-origin one.
+ * document is seen (on Safari, its document with this root element); false
+ * for one seen before, or a cross-origin one.
  */
 export function claimRealm(win: Window): boolean {
   const key = realmKey(win);
   if (key === null) return false;
-  if (weakSetHas(decided, key)) return false;
-  weakSetAdd(decided, key);
+  const root = __SAFARI__ ? rootOf(key) : null;
+  if (weakMapHas(decided, key) && (!__SAFARI__ || weakMapGet(decided, key) === root)) return false;
+  weakMapSet(decided, key, root);
   return true;
 }

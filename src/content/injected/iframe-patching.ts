@@ -40,6 +40,7 @@
 
 import {
   NativeQueueMicrotask,
+  NativeWeakMap,
   NativeWeakRef,
   NativeWeakSet,
   weakSetAdd,
@@ -65,6 +66,9 @@ import {
   stringSplit,
   tagNameOf,
   weakMapGet,
+  weakMapSet,
+  defaultViewOf,
+  ownerDocumentOf,
   SymbolToPrimitive,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
@@ -109,7 +113,7 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { installWindowOpenOn } from "./window-open";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
-import { claimRealm } from "./realm-guard";
+import { claimRealm, realmKey } from "./realm-guard";
 
 const logger = createLogger("INJ");
 
@@ -126,6 +130,50 @@ export function patchIframeWindow(iframeWindow: Window): void {
     logger.debug("[patchIframeWindow] document patched before, skipping");
     return;
   }
+  if (__SAFARI__) {
+    if (weakSetHas(patchedWindows, iframeWindow)) weakSetAdd(layeredWindows, iframeWindow);
+    else weakSetAdd(patchedWindows, iframeWindow);
+  }
+  patchRealm(iframeWindow);
+  if (__SAFARI__) weakMapSet(dateLeft, iframeWindow, ownDate(iframeWindow));
+}
+/**
+ * Safari. A window this script patched more than once, its document given a
+ * new root element in between (`realm-guard.ts`), holds another GeoSpoof
+ * layer over the first patch, and that layer patches the frames in it too:
+ * from inside calls that pass through this script's wrappers (it took them for
+ * the natives when it loaded), and from its own observers, which run after
+ * the insertion. Either can come after this script's patch of a frame, so a
+ * frame in such a window whose `Date` is no longer the one this script's
+ * patch left there is patched again whenever this script reaches it. Nowhere
+ * else: a page that replaced a frame's `Date` keeps its own.
+ */
+const patchedWindows = new NativeWeakSet<Window>();
+const layeredWindows = new NativeWeakSet<Window>();
+const dateLeft = new NativeWeakMap<Window, unknown>();
+function ownDate(win: Window): unknown {
+  try {
+    return ObjectGetOwnPropertyDescriptor(win, "Date")?.value;
+  } catch {
+    return undefined;
+  }
+}
+/** Safari: patch `win`, the window of the frame element `frame`, again if a layer patched it over this script. */
+function repatchIfReplaced(frame: Node, win: Window): void {
+  try {
+    const doc = ownerDocumentOf(frame);
+    const parent = doc ? defaultViewOf(doc) : null;
+    if (!parent || !weakSetHas(layeredWindows, parent)) return;
+    const left = weakMapGet(dateLeft, win);
+    if (left === undefined || ownDate(win) === left || realmKey(win) === null) return;
+    patchRealm(win);
+    weakMapSet(dateLeft, win, ownDate(win));
+  } catch {
+    // cross-origin or gone
+  }
+}
+/** Install this closure's overrides in `iframeWindow` (claimed by `patchIframeWindow`). */
+function patchRealm(iframeWindow: Window): void {
   // Saved now, while the frame's intrinsics are untouched: `promiseThen` needs
   // it to keep promises in the frame's realm.
   try {
@@ -724,7 +772,8 @@ function installIframeOverrides(iframeWindow: Window): void {
     installInsertionWrappers(
       iframeWindow as Window & typeof globalThis,
       scanAndPatchIframes,
-      schedulePendingCheck
+      schedulePendingCheck,
+      patchIframeWindow
     );
 
     // ── 7c. MutationObserver fallback on the iframe's document ─────────
@@ -1018,6 +1067,7 @@ function patchFrameElement(frame: Node): void {
     return;
   }
   patchWindowOf(win);
+  if (__SAFARI__) repatchIfReplaced(frame, win);
 }
 function patchWindowOf(win: Window): void {
   try {
@@ -1104,6 +1154,7 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
         if (win) {
           try {
             patch(win);
+            if (__SAFARI__) repatchIfReplaced(this, win);
           } catch {
             // Ignore cross-origin errors
           }
@@ -1127,6 +1178,7 @@ function installFrameAccessors(proto: object, patch: (win: Window) => void): voi
         if (win) {
           try {
             patch(win);
+            if (__SAFARI__) repatchIfReplaced(this, win);
           } catch {
             // Ignore cross-origin errors
           }
