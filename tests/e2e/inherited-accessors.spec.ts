@@ -37,6 +37,8 @@ const ACCESSOR_RUN = `async () => {
     label = name; on = true;
     try { const v = fn(); if (v && typeof v.then === "function") await v; }
     catch (e) { threw[name] = String(e && e.message); }
+    // What the browser does later for this call (a frame's load) counts here too.
+    await new Promise((r) => setTimeout(r, 150));
     on = false;
   };
   const date = new Date(2024, 0, 15, 12);

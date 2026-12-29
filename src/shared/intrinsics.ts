@@ -354,12 +354,19 @@ export function argAt(list: ArrayLike<unknown>, index: number): unknown {
   return index < list.length ? list[index] : undefined;
 }
 
+const ArrayOf = Array.of;
+
 /**
  * `Array.prototype.slice` without its `constructor` and `Symbol.species`
  * lookups, which the page can turn into getters handed the array. The copy is
- * dense: a hole reads as `undefined`.
+ * dense: a hole reads as `undefined`. A whole copy is `Array.of` applied to
+ * the list, which reads only its length and indexes and defines the new
+ * array's own.
  */
 export function arraySlice<T>(self: ArrayLike<T>, start?: number, end?: number): T[] {
+  if (start === undefined && end === undefined) {
+    return reflectApply(ArrayOf, undefined, self as unknown as unknown[]) as T[];
+  }
   const length = self.length;
   let from =
     start === undefined ? 0 : start < 0 ? MathMax(length + start, 0) : MathMin(start, length);

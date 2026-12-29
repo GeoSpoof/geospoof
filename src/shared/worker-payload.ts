@@ -171,10 +171,10 @@ function __i_push(list, value) {
   __i_slot.value = undefined;
   return list.length;
 }
+// Array.of applied to the list reads only its length and indexes.
+var __i_arrayOf = Array.of;
 function __i_slice(list) {
-  var out = [];
-  for (var i = 0; i < list.length; i++) __i_push(out, list[i]);
-  return out;
+  return __i_apply(__i_arrayOf, undefined, list);
 }
 function __i_arg(list, i) {
   return i < list.length ? list[i] : undefined;
