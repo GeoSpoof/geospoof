@@ -334,6 +334,83 @@ test("javascript: frames in shadow trees read the spoofed zone after their host 
   });
 });
 
+test("javascript: frames in copied open shadow trees read the spoofed zone", async ({
+  context,
+  server,
+}) => {
+  // A clonable shadow root is copied with its host, frames included, and no
+  // insertion sees into the copy. Each case puts the copy in the page; the
+  // frame reports from the URL's own script.
+  const page = await spoofed(context, server.origin);
+  const seen = await page.evaluate(`(async () => {
+    const got = {};
+    addEventListener("message", (e) => {
+      if (e.data && e.data.tag) (got[e.data.tag] = got[e.data.tag] || []).push(e.data.read);
+    });
+    const url = (tag) => "javascript:void(top.postMessage({ tag: '" + tag + "', read: Intl.DateTimeFormat().resolvedOptions().timeZone + ' ' + (new Date(2024, 0, 15, 12).getTime() - ${TOKYO_NOON}) / 60000 }, '*'))";
+    const host = (tag) => {
+      const h = document.createElement("div");
+      const f = document.createElement("iframe");
+      f.src = url(tag);
+      h.attachShadow({ mode: "open", clonable: true }).appendChild(f);
+      return h;
+    };
+    const wait = async (tag) => {
+      for (let i = 0; i < 40 && !got[tag]; i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    const cases = {
+      // First, so no root made with attachShadow has been seen yet: one the HTML declares.
+      declared: () => {
+        const d = document.createElement("div");
+        d.setHTMLUnsafe('<div><template shadowrootmode="open" shadowrootclonable><iframe src="' + url("declared") + '"></iframe></template></div>');
+        return d.firstChild.cloneNode(true);
+      },
+      cloneNode: () => host("cloneNode").cloneNode(true),
+      shallow: () => host("shallow").cloneNode(false),
+      importNode: () => document.importNode(host("importNode"), true),
+      // The host is inside what's copied.
+      inside: () => {
+        const d = document.createElement("div");
+        d.append(host("inside"));
+        return d.cloneNode(true);
+      },
+      // The host is in another host's clonable shadow root.
+      nested: () => {
+        const outer = document.createElement("div");
+        outer.attachShadow({ mode: "open", clonable: true }).append(host("nested"));
+        return outer.cloneNode(true);
+      },
+      template: () => {
+        const t = document.createElement("template");
+        t.content.append(host("template"));
+        return document.importNode(t.content, true);
+      },
+      cloneContents: () => {
+        const d = document.createElement("div");
+        d.append(host("cloneContents"));
+        const r = document.createRange();
+        r.selectNodeContents(d);
+        return r.cloneContents();
+      },
+    };
+    for (const [tag, copy] of Object.entries(cases)) {
+      document.body.append(copy());
+      await wait(tag);
+    }
+    return got;
+  })()`);
+  expect(seen).toEqual({
+    declared: [OK],
+    cloneNode: [OK],
+    shallow: [OK],
+    importNode: [OK],
+    inside: [OK],
+    nested: [OK],
+    template: [OK],
+    cloneContents: [OK],
+  });
+});
+
 test("a javascript: frame in a closed declarative shadow root", async ({ context, server }) => {
   test.info().annotations.push({
     type: "known limitation",
@@ -491,6 +568,42 @@ test("frames in the page's shadow trees cost insertions little", async ({ contex
     description: `${none.toFixed(1)} ms with no frames, ${kept.toFixed(1)} ms with 64 (${perFrameUs.toFixed(3)} µs per frame and check)`,
   });
   expect(perFrameUs).toBeLessThan(0.5);
+});
+
+test("copying nodes costs about what it costs without the extension", async ({
+  context,
+  reference,
+  server,
+}) => {
+  // 2,000 deep copies of a 60-element subtree, with cloneNode and importNode,
+  // in a page that has made no shadow root a copy would carry, timed in a
+  // browser without the extension too; best of seven rounds, alternating
+  // which goes first, within 1.5 times. Walking every copy's elements made them
+  // 1.8-1.9x.
+  const run = `(() => {
+    const src = document.createElement("div");
+    src.innerHTML = "<ul>" + "<li><a href='#'>x</a><span>y</span></li>".repeat(20) + "</ul>";
+    const t0 = performance.now();
+    for (let i = 0; i < 1000; i++) {
+      src.cloneNode(true);
+      document.importNode(src, true);
+    }
+    return performance.now() - t0;
+  })()`;
+  const pages = [await spoofed(context, server.origin), await reference.newPage()];
+  await pages[1].goto(`${server.origin}/blank`);
+  const best = [Infinity, Infinity];
+  for (let i = 0; i < 7; i++) {
+    for (const k of i % 2 ? [1, 0] : [0, 1]) {
+      best[k] = Math.min(best[k], await pages[k].evaluate<number>(run));
+    }
+  }
+  await pages[1].close();
+  test.info().annotations.push({
+    type: "timing",
+    description: `${best[0].toFixed(1)} ms (${best[1].toFixed(1)} without)`,
+  });
+  expect(best[0]).toBeLessThan(1.5 * best[1]);
 });
 
 test("a javascript: frame in a detached closed shadow tree, attached after 70 others", async ({

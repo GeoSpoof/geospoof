@@ -118,7 +118,8 @@ export const ODD_CALLS = `async () => {
     [Element.prototype, "replaceChildren"], [Element.prototype, "moveBefore"], [CharacterData.prototype, "after"],
     [Document.prototype, "append"], [DocumentFragment.prototype, "replaceChildren"], [Range.prototype, "insertNode"],
     [Range.prototype, "surroundContents"], [Element.prototype, "setHTMLUnsafe"], [ShadowRoot.prototype, "setHTMLUnsafe"],
-    [Document.prototype, "write"], [Document.prototype, "execCommand"]]) {
+    [Document.prototype, "write"], [Document.prototype, "execCommand"], [Node.prototype, "cloneNode"],
+    [Document.prototype, "importNode"], [Range.prototype, "cloneContents"], [Element.prototype, "attachShadow"]]) {
     const fn = proto[m];
     if (!fn) continue;
     const key = proto[Symbol.toStringTag] + "." + m;
@@ -126,6 +127,10 @@ export const ODD_CALLS = `async () => {
     add(key + " wrong this", () => fn.call({}, el()));
     add(key + " symbol", () => fn.call(proto === Range.prototype ? document.createRange() : el(), Symbol()));
   }
+  add("attachShadow()", () => el().attachShadow());
+  add("attachShadow(bad mode)", () => el().attachShadow({ mode: "x" }));
+  add("attachShadow twice", () => { const d = el(); d.attachShadow({ mode: "open" }); d.attachShadow({ mode: "open" }); });
+  add("attachShadow on <a>", () => document.createElement("a").attachShadow({ mode: "open" }));
   add("append(fragment)", () => { const f = new DocumentFragment(); f.append(el()); el().append(f); return f.childNodes.length; });
   add("outerHTML without parent", () => { el().outerHTML = "<i></i>"; });
   add("outerHTML wrong this", () => Object.getOwnPropertyDescriptor(Element.prototype, "outerHTML").set.call({}, ""));
