@@ -1,11 +1,8 @@
 /**
  * A page can put getters and setters on `Object.prototype` and
  * `Array.prototype` for names the browser reads or writes only when an object
- * lacks them. GeoSpoof's own reads, writes and serialisation must reach none of
- * them: each would be a call the browser alone never makes, and a setter that
- * swallows a write, or a getter that throws, would change what GeoSpoof
- * computes. Every API below fires exactly the accessors it fires in the same
- * browser with no extension.
+ * lacks them. Every API below, and the work GeoSpoof does for it, fires exactly
+ * the accessors it fires in the same browser with no extension.
  */
 import { test, expect, SPOOF } from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
