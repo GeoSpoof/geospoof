@@ -90,6 +90,8 @@ function agreeNames(): ChannelNames {
     if (node.nodeType !== Node.COMMENT_NODE) continue;
     const data = (node as Comment).data;
     if (data.indexOf(CHANNEL_MARK) !== 0) continue;
+    // Runs before any page script (see `channelNames`), so nothing here is the page's.
+    // eslint-disable-next-line no-restricted-syntax
     const [settings, announce, seed] = data.slice(CHANNEL_MARK.length).split(" ");
     if (!settings || !announce || !seed) continue;
     // Both scripts have the names now, and nothing else reads the comment (the

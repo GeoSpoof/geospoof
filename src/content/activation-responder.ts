@@ -5,6 +5,7 @@ import {
   makeActivationReady,
   type ActivationReadyMessage,
 } from "@/shared/activation-protocol";
+import { regExpTest } from "@/shared/intrinsics";
 
 /** Both hosts are first-party; the AppLink helper currently uses the www host. */
 export const ACTIVATION_ORIGINS = new Set(["https://geospoof.com", "https://www.geospoof.com"]);
@@ -51,7 +52,7 @@ export function isActivationPage(
     isTopFrame &&
     (ACTIVATION_ORIGINS.has(origin) ||
       (allowDevelopmentOrigins && isDevelopmentActivationOrigin(origin))) &&
-    ACTIVATION_PATH_PATTERN.test(pathname)
+    regExpTest(ACTIVATION_PATH_PATTERN, pathname)
   );
 }
 
@@ -96,7 +97,7 @@ export function installActivationResponder(
   const isTopFrame = window.top === window;
 
   if (!isActivationPage(pageOrigin, pagePathname, isTopFrame, allowDevelopmentOrigins)) {
-    if (isTopFrame && ACTIVATION_PATH_PATTERN.test(pagePathname)) {
+    if (isTopFrame && regExpTest(ACTIVATION_PATH_PATTERN, pagePathname)) {
       debug(`Activation responder blocked for untrusted origin: ${pageOrigin}`);
     }
     return () => {};
