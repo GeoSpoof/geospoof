@@ -956,3 +956,30 @@ describe("worker payload SPOOF_CORE — the browser's answer only where it has n
     expect(run(`String(new Date(NaN).getTimezoneOffset())`)).toBe("NaN");
   });
 });
+describe("worker payload SPOOF_CORE — the worker's own RegExp and String methods", () => {
+  it("replacing them changes no date the payload parses or builds", () => {
+    const realm = spoofedDateInRealm("Asia/Tokyo");
+    const read = `[Date.parse("2024-01-15T12:00:00Z"), Date.parse("2024-01-15"),
+      Date.parse("2024-01-15T12:00:00"), Date.parse("Mon, 15 Jan 2024 12:00:00 GMT"),
+      new Date(2024, 0, 15).getTime(), new Date(2024, 0, 15, 12).getTimezoneOffset()].join("|")`;
+    const before = realm.evalInRealm<string>(`((Date) => ${read})(self.Date)`);
+    const after = realm.evalInRealm<string>(`((Date) => {
+      RegExp.prototype.exec = () => null;
+      RegExp.prototype.test = () => false;
+      RegExp.prototype[Symbol.split] = RegExp.prototype[Symbol.replace] = () => "page";
+      String.prototype[Symbol.split] = String.prototype[Symbol.replace] = () => "page";
+      return ${read};
+    })(self.Date)`);
+    expect(before).toBe(
+      [
+        Date.UTC(2024, 0, 15, 12),
+        Date.UTC(2024, 0, 15),
+        Date.UTC(2024, 0, 15, 3),
+        Date.UTC(2024, 0, 15, 12),
+        Date.UTC(2024, 0, 14, 15),
+        -540,
+      ].join("|")
+    );
+    expect(after).toBe(before);
+  });
+});

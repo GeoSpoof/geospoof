@@ -463,6 +463,149 @@ for (const kind of ["blob", "data"] as const) {
   });
 }
 
+/**
+ * The extension's own string and pattern work must not go through the
+ * page-replaceable RegExp and String protocol methods or the Array iterator:
+ * whatever a page puts there changes nothing the extension computes, and is
+ * never called from the extension's frames.
+ */
+const PATTERN_READ = `async () => {
+  const worker = await new Promise((resolve) => {
+    const code = "postMessage([Intl.DateTimeFormat().resolvedOptions().timeZone, new Date(2024, 0, 15).getTimezoneOffset()])";
+    const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+    w.onmessage = (e) => { resolve(e.data[0] + " " + e.data[1]); w.terminate(); };
+    w.onerror = () => resolve("error");
+    setTimeout(() => resolve("no answer"), 3000);
+  });
+  return {
+    offset: new Date(2024, 0, 15, 12).getTimezoneOffset(),
+    local: new Date(2024, 0, 15).getTime(),
+    hours: new Date(Date.UTC(2024, 0, 15, 3)).getHours(),
+    string: new Date(Date.UTC(2024, 0, 15, 3)).toString(),
+    parse: Date.parse("2024-01-15T12:00:00"),
+    parseZ: Date.parse("2024-01-15T12:00:00Z"),
+    parseDate: Date.parse("2024-01-15"),
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    worker,
+  };
+}`;
+const PATTERN_TRICKS = `async (mode) => {
+  const read = ${PATTERN_READ};
+  const before = await read();
+  const calls = [];
+  const undo = [];
+  const stackOf = () => new Error().stack || "";
+  const note = (name) => { if (stackOf().includes("-extension://")) calls.push(name); };
+  const put = (target, key, value) => {
+    undo.push([target, key, Object.getOwnPropertyDescriptor(target, key)]);
+    Object.defineProperty(target, key, { configurable: true, writable: true, value });
+  };
+  const putGetter = (target, key, name) => {
+    const d = Object.getOwnPropertyDescriptor(target, key);
+    undo.push([target, key, d]);
+    Object.defineProperty(target, key, { configurable: true, get() { note(name); return Reflect.apply(d.get, this, []); } });
+  };
+  const recorder = (target, key, name) => {
+    const original = target[key];
+    put(target, key, function (...args) { note(name); return Reflect.apply(original, this, args); });
+  };
+  // Absent natively: a string's own protocol method, called with the pattern as this.
+  const stringRecorder = (key, native, name) => {
+    put(String.prototype, key, function (subject, ...args) {
+      note(name);
+      const d = Object.getOwnPropertyDescriptor(String.prototype, key);
+      delete String.prototype[key];
+      try { return Reflect.apply(native, String(subject), [String(this), args[0]]); }
+      finally { Object.defineProperty(String.prototype, key, d); }
+    });
+  };
+  const iteratorProto = Object.getPrototypeOf([][Symbol.iterator]());
+  let after;
+  try {
+    if (mode === "exec returns null") {
+      put(RegExp.prototype, "exec", function () { note("RegExp exec"); return null; });
+    } else {
+      recorder(RegExp.prototype, "exec", "RegExp exec");
+      recorder(RegExp.prototype, "test", "RegExp test");
+      for (const s of ["match", "matchAll", "replace", "search", "split"])
+        recorder(RegExp.prototype, Symbol[s], "RegExp @@" + s);
+      for (const f of ["flags", "global", "sticky", "unicode", "source"])
+        putGetter(RegExp.prototype, f, "RegExp " + f);
+      stringRecorder(Symbol.replace, String.prototype.replace, "String @@replace");
+      stringRecorder(Symbol.split, String.prototype.split, "String @@split");
+      stringRecorder(Symbol.match, String.prototype.match, "String @@match");
+      recorder(Array.prototype, Symbol.iterator, "Array @@iterator");
+      recorder(iteratorProto, "next", "ArrayIterator next");
+    }
+    after = await read();
+  } finally {
+    for (let i = undo.length - 1; i >= 0; i--) {
+      const [target, key, d] = undo[i];
+      if (d) Object.defineProperty(target, key, d); else delete target[key];
+    }
+  }
+  return { before, after, calls: [...new Set(calls)] };
+}`;
+/** A worker's own replaced exec changes nothing the payload computes there. */
+const WORKER_PATTERN_TRICK = `
+const read = () => [Intl.DateTimeFormat().resolvedOptions().timeZone,
+  new Date(2024, 0, 15, 12).getTimezoneOffset(), new Date(2024, 0, 15).getTime(),
+  Date.parse("2024-01-15T12:00:00"), Date.parse("2024-01-15T12:00:00Z"), Date.parse("2024-01-15"),
+  new Date(Date.UTC(2024, 0, 15, 3)).toString()].join("|");
+const before = read();
+RegExp.prototype.exec = () => null;
+postMessage([before, read()]);
+`;
+for (const mode of ["exec returns null", "recording protocol methods"] as const) {
+  test(`string and pattern helpers hold when a page replaces RegExp and iterator methods (${mode})`, async ({
+    context,
+    server,
+  }) => {
+    const page = await context.newPage();
+    await spoofedPage(page, server.origin);
+    const result = await page.evaluate<{
+      before: Record<string, unknown>;
+      after: Record<string, unknown>;
+      calls: string[];
+    }>(`(${PATTERN_TRICKS})(${JSON.stringify(mode)})`);
+    expect(result.before).toMatchObject({
+      offset: SPOOF.getTimezoneOffset,
+      local: Date.UTC(2024, 0, 14, 15),
+      hours: 12,
+      parse: Date.UTC(2024, 0, 15, 3),
+      parseZ: Date.UTC(2024, 0, 15, 12),
+      parseDate: Date.UTC(2024, 0, 15),
+      zone: SPOOF.timezone.identifier,
+      worker: `${SPOOF.timezone.identifier} ${SPOOF.getTimezoneOffset}`,
+    });
+    expect(result.after).toEqual(result.before);
+    expect(result.calls).toEqual([]);
+  });
+}
+test("a worker's replaced exec changes nothing the payload computes", async ({
+  context,
+  server,
+}) => {
+  const page = await context.newPage();
+  await spoofedPage(page, server.origin);
+  const [before, after] = await page.evaluate(
+    (code) =>
+      new Promise<string[]>((resolve) => {
+        const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+        w.onmessage = (e) => resolve(e.data as string[]);
+      }),
+    WORKER_PATTERN_TRICK
+  );
+  expect(before.split("|").slice(0, 6)).toEqual([
+    SPOOF.timezone.identifier,
+    String(SPOOF.getTimezoneOffset),
+    String(Date.UTC(2024, 0, 14, 15)),
+    String(Date.UTC(2024, 0, 15, 3)),
+    String(Date.UTC(2024, 0, 15, 12)),
+    String(Date.UTC(2024, 0, 15)),
+  ]);
+  expect(after).toBe(before);
+});
 // The wrappers attach a rejection scrub to promises they return. A node the page
 // gave a `then` isn't one, and comes back from `appendChild` as it went in.
 test("appending a node that has a then method returns the node", async ({ context, server }) => {
