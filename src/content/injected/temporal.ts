@@ -14,7 +14,7 @@
  *     implementation and cannot drift apart.
  */
 
-import { ObjectGetOwnPropertyDescriptor, nativeBind, nativeCall } from "@/shared/intrinsics";
+import { ObjectGetOwnPropertyDescriptor, nativeBind, nativeCall, argAt } from "@/shared/intrinsics";
 import { brandErrorPrototype, isBrandError } from "./date-receiver";
 import { spoofingEnabled, timezoneData } from "./state";
 import { installOverride, installScrubbedAccessor } from "./function-masking";
@@ -63,11 +63,11 @@ function installToLocaleStringOverrides(temporalNs: object): void {
           nativeCall(brand, this);
         } catch (e) {
           if (!isBrandError(e, brandError)) throw e;
-          return nativeCall(native, this, args[0], args[1]);
+          return nativeCall(native, this, argAt(args, 0), argAt(args, 1));
         }
       }
-      const locales = args[0] as string | string[] | undefined;
-      const options = args[1];
+      const locales = argAt(args, 0) as string | string[] | undefined;
+      const options = argAt(args, 1);
       // The native throws for null options; merging them would hide that.
       if (options === null) return nativeCall(native, this, locales, options);
       // Locales first, then options: the order the native reads them in.

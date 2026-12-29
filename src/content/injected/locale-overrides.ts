@@ -51,6 +51,7 @@ import {
   nativeConstruct,
   weakMapGet,
   weakMapSet,
+  argAt,
 } from "@/shared/intrinsics";
 import { spoofingEnabled, localeData } from "./state";
 import {
@@ -277,10 +278,11 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
     // `mirrorConstructorShape`; issue #295 verification, P3).
     const Override = {
       [name]: function (this: unknown): object {
+        // Read past the end, an index comes from Object.prototype (argAt).
         // eslint-disable-next-line prefer-rest-params
-        const locales: unknown = arguments[0];
+        const locales: unknown = argAt(arguments, 0);
         // eslint-disable-next-line prefer-rest-params
-        const options: unknown = arguments[1];
+        const options: unknown = argAt(arguments, 1);
         // Without `new`, the others throw: let the native do it (#311).
         if (!new.target && !callableWithoutNew) {
           try {
@@ -495,7 +497,7 @@ function patchLocaleMethod(
             return nativeApply(native, this, args);
           }
         }
-        const locales = args[localesArgIndex];
+        const locales = argAt(args, localesArgIndex);
         if (activeTag() === null || (kind === "array" && locales !== undefined)) {
           // Each element's own toLocaleString reads a given list itself.
           return nativeApply(native, this, args);

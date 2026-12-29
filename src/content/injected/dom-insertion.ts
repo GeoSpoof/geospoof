@@ -6,7 +6,12 @@
  * async and fires too late. `insertion-wrappers.ts` scans for frames
  * synchronously; the observer catches what the HTML parser inserts.
  */
-import { NativeMutationObserver, addedNodesOf, mutationObserverObserve } from "@/shared/intrinsics";
+import {
+  NativeMutationObserver,
+  addedNodesOf,
+  bareObject,
+  mutationObserverObserve,
+} from "@/shared/intrinsics";
 import { patchIframeWindow, scanAndPatchIframes, schedulePendingCheck } from "./iframe-patching";
 import { installInsertionWrappers } from "./insertion-wrappers";
 
@@ -31,9 +36,10 @@ export function installDomInsertionWrapping(): void {
   });
 
   if (document.documentElement) {
-    mutationObserverObserve(iframeObserver, document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
+    mutationObserverObserve(
+      iframeObserver,
+      document.documentElement,
+      bareObject({ childList: true, subtree: true })
+    );
   }
 }

@@ -197,10 +197,6 @@ export const arrayEvery = uncurry(Array.prototype, "every") as unknown as <T>(
   self: ReadonlyArray<T>,
   test: (value: T, index: number) => unknown
 ) => boolean;
-export const arrayFilter = uncurry(Array.prototype, "filter") as unknown as <T>(
-  self: ReadonlyArray<T>,
-  keep: (value: T, index: number) => unknown
-) => T[];
 export const arrayFind = uncurry(Array.prototype, "find") as unknown as <T>(
   self: ReadonlyArray<T>,
   match: (value: T, index: number) => unknown
@@ -209,11 +205,6 @@ export const arrayJoin = uncurry(Array.prototype, "join") as unknown as (
   self: ReadonlyArray<unknown>,
   separator?: string
 ) => string;
-export const arraySlice = uncurry(Array.prototype, "slice") as unknown as <T>(
-  self: ArrayLike<T>,
-  start?: number,
-  end?: number
-) => T[];
 export const dateGetTime = uncurry(Date.prototype, "getTime");
 export const dateGetUTCDate = uncurry(Date.prototype, "getUTCDate");
 export const dateGetUTCDay = uncurry(Date.prototype, "getUTCDay");
@@ -352,6 +343,73 @@ export function ObjectDefineProperty<T>(
   descriptor: PropertyDescriptor & ThisType<unknown>
 ): T {
   return nativeDefine(target, key, bare(descriptor));
+}
+
+/**
+ * `list[index]`, or `undefined` past its end without a lookup: an index
+ * `arguments` or an array lacks is read from `Object.prototype` and
+ * `Array.prototype`, where the page can put a getter.
+ */
+export function argAt(list: ArrayLike<unknown>, index: number): unknown {
+  return index < list.length ? list[index] : undefined;
+}
+
+const ArrayOf = Array.of;
+
+/**
+ * `Array.prototype.slice` without its `constructor` and `Symbol.species`
+ * lookups, which the page can turn into getters handed the array. The copy is
+ * dense: a hole reads as `undefined`. A whole copy is `Array.of` applied to
+ * the list, which reads only its length and indexes and defines the new
+ * array's own.
+ */
+export function arraySlice<T>(self: ArrayLike<T>, start?: number, end?: number): T[] {
+  if (start === undefined && end === undefined) {
+    return reflectApply(ArrayOf, undefined, self as unknown as unknown[]) as T[];
+  }
+  const length = self.length;
+  let from =
+    start === undefined ? 0 : start < 0 ? MathMax(length + start, 0) : MathMin(start, length);
+  const to = end === undefined ? length : end < 0 ? MathMax(length + end, 0) : MathMin(end, length);
+  const out: T[] = [];
+  for (; from < to; from++) arrayPush(out, self[from]);
+  return out;
+}
+
+/** `Array.prototype.filter` without its `constructor` and `Symbol.species` lookups. */
+export function arrayFilter<T>(
+  self: ReadonlyArray<T>,
+  keep: (value: T, index: number) => unknown
+): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < self.length; i++) if (keep(self[i], i)) arrayPush(out, self[i]);
+  return out;
+}
+
+/**
+ * JSON for plain data (objects, arrays, primitives) without `toJSON`
+ * lookups: `JSON.stringify` looks `toJSON` up on every object and array it
+ * serialises, and the page can put one on `Object.prototype`. This copies the
+ * data into objects and arrays with no prototype first.
+ */
+export function bareJSON(value: unknown): string {
+  return JSONStringify(bareCopy(value));
+}
+function bareCopy(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (ArrayIsArray(value)) {
+    const list = value as unknown[];
+    const out: unknown[] = [];
+    for (let i = 0; i < list.length; i++) arrayPush(out, bareCopy(list[i]));
+    nativeSetProto(out, null);
+    return out;
+  }
+  const out = nativeCreate(null) as Record<string, unknown>;
+  const keys = ObjectKeys(value);
+  for (let i = 0; i < keys.length; i++) {
+    out[keys[i]] = bareCopy((value as Record<string, unknown>)[keys[i]]);
+  }
+  return out;
 }
 
 /** `array.push(value)` that never runs an inherited index setter. */
@@ -596,7 +654,9 @@ export function queryAll(node: Node, selector: string): ArrayLike<Element> {
  * native looks up the fields it lacks, and a page getter there is handed the
  * object, real time zone and all.
  */
-export function bareObject(object: Intl.DateTimeFormatOptions): Intl.DateTimeFormatOptions {
+export function bareObject(object: Intl.DateTimeFormatOptions): Intl.DateTimeFormatOptions;
+export function bareObject<T extends object>(object: T): T;
+export function bareObject(object: object): object {
   nativeSetProto(object, null);
   return object;
 }

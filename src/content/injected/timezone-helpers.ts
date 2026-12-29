@@ -174,9 +174,12 @@ function formatterFor(
 ): Intl.DateTimeFormat {
   let formatter = mapGet(cache, timezoneId);
   if (!formatter) {
-    options.timeZone = timezoneId;
+    // Off Object.prototype before the write: an assignment to an object that
+    // inherits from it runs a page setter for `timeZone`.
+    const bare = bareObject(options);
+    bare.timeZone = timezoneId;
     // Throws for a zone the engine doesn't have, so nothing bad is kept.
-    formatter = new OriginalDateTimeFormat("en-US", bareObject(options));
+    formatter = new OriginalDateTimeFormat("en-US", bare);
     mapSet(cache, timezoneId, formatter);
   }
   return formatter;

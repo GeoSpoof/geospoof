@@ -27,6 +27,7 @@ import {
   nativeConstruct,
   stringToLowerCase,
   weakSetAdd,
+  argAt,
 } from "@/shared/intrinsics";
 import {
   spoofingEnabled,
@@ -174,10 +175,11 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
     const dtfKey = NativeDateTimeFormat.name;
     const DateTimeFormatOverride = {
       [dtfKey]: function (this: Intl.DateTimeFormat | void): Intl.DateTimeFormat {
+        // Read past the end, an index comes from Object.prototype (argAt).
         // eslint-disable-next-line prefer-rest-params
-        const locales: unknown = arguments[0];
+        const locales: unknown = argAt(arguments, 0);
         // eslint-disable-next-line prefer-rest-params
-        const options = arguments[1] as unknown;
+        const options = argAt(arguments, 1);
         // Honor new.target so `class X extends Intl.DateTimeFormat {}` and
         // `Reflect.construct` preserve the subclass prototype (native fidelity).
         // For the ordinary `new Intl.DateTimeFormat()` case new.target is this

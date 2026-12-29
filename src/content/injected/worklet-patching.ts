@@ -61,6 +61,8 @@ import {
   stringIndexOf,
   stringSlice,
   stringToLowerCase,
+  argAt,
+  bareObject,
 } from "@/shared/intrinsics";
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
@@ -208,12 +210,13 @@ function composeWorkletModule(
     const type = javaScriptBlobType(original);
     if (type === null) return null;
     const payloadUrl = nativeCreateObjectURL(
-      new NativeBlob(sequenceOf<BlobPart>([payload]), { type: MODULE_TYPE })
+      new NativeBlob(sequenceOf<BlobPart>([payload]), bareObject({ type: MODULE_TYPE }))
     );
     const composedUrl = nativeCreateObjectURL(
-      new NativeBlob(sequenceOf<BlobPart>([`import ${JSONStringify(payloadUrl)};\n`, original]), {
-        type,
-      })
+      new NativeBlob(
+        sequenceOf<BlobPart>([`import ${JSONStringify(payloadUrl)};\n`, original]),
+        bareObject({ type })
+      )
     );
     return {
       url: composedUrl,
@@ -260,7 +263,7 @@ export function patchedModuleWorkerUrl(
       const type = javaScriptBlobType(original);
       if (type === null) return null;
       return nativeCreateObjectURL(
-        new NativeBlob(sequenceOf<BlobPart>([payload, original]), { type })
+        new NativeBlob(sequenceOf<BlobPart>([payload, original]), bareObject({ type }))
       );
     }
     if (scheme === "data") {
@@ -272,7 +275,7 @@ export function patchedModuleWorkerUrl(
       // worker URL: a blob: URL instead.
       if (composed.length <= MAX_DATA_URL) return composed;
       return nativeCreateObjectURL(
-        new NativeBlob(sequenceOf<BlobPart>([payload + source]), { type: MODULE_TYPE })
+        new NativeBlob(sequenceOf<BlobPart>([payload + source]), bareObject({ type: MODULE_TYPE }))
       );
     }
   } catch (err) {
@@ -356,7 +359,7 @@ export function installWorkletPatchingOn(
         // it again could name a different module. The options are read next,
         // once ({@link copyOptions}). A missing or primitive argument goes
         // through as it is, and throws as it would.
-        const moduleURL = args[0];
+        const moduleURL = argAt(args, 0);
         const isObject =
           (typeof moduleURL === "object" && moduleURL !== null) || typeof moduleURL === "function";
         if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);

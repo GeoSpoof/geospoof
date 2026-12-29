@@ -23,7 +23,7 @@
  * non-strict-mode behaviours.
  */
 
-import { JSONStringify, stringReplace } from "@/shared/intrinsics";
+import { JSONStringify, bareJSON, stringReplace } from "@/shared/intrinsics";
 import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 
 /**
@@ -56,7 +56,6 @@ var __i_globalMap = typeof Map === "undefined" ? undefined : Map;
 var __i_call = __uncurry(Function.prototype.call);
 var __i_mapSet = __uncurry(Map.prototype.set);
 var __i_mapGet = __uncurry(Map.prototype.get);
-var __i_slice = __uncurry(Array.prototype.slice);
 var __i_apply = Reflect.apply;
 var __i_objectToString = __uncurry(Object.prototype.toString);
 var __i_globalNumber = typeof Number === "undefined" ? undefined : Number;
@@ -100,7 +99,6 @@ var __i_symbolToPrimitive = Symbol.toPrimitive;
 var __i_dateToPrimitive = Date.prototype[Symbol.toPrimitive];
 var __i_typeErrorProto = TypeError.prototype;
 var __i_objectFreeze = Object.freeze;
-var __i_push = __uncurry(Array.prototype.push);
 var __i_globalURL = typeof URL === "undefined" ? undefined : URL;
 var __i_mapDelete = __uncurry(Map.prototype.delete);
 var __i_jsonStringify = JSON.stringify;
@@ -120,10 +118,10 @@ function __i_stringReplace(text, pattern, replacer) {
 function __i_stringSplit(text, separator) {
   var out = [], from = 0, at;
   while ((at = __i_stringIndexOf(text, separator, from)) !== -1) {
-    __define(out, out.length, { value: __i_stringSubstring(text, from, at), writable: true, enumerable: true, configurable: true });
+    __i_push(out, __i_stringSubstring(text, from, at));
     from = at + separator.length;
   }
-  __define(out, out.length, { value: __i_stringSubstring(text, from), writable: true, enumerable: true, configurable: true });
+  __i_push(out, __i_stringSubstring(text, from));
   return out;
 }
 // A sequence a native converts (new Blob(parts)) through its own iterator, not
@@ -158,6 +156,28 @@ function __define(target, key, source) {
     if (__i_hasOwn(source, __i_fields[i])) bare[__i_fields[i]] = source[__i_fields[i]];
   }
   return __i_nativeDefine(target, key, bare);
+}
+// Arrays copied and grown by defining their own indexes: Array.prototype.slice
+// looks up constructor and Symbol.species, push and an index write run a page
+// setter for the index, and an index read past the end is a lookup on
+// Array.prototype and Object.prototype, where the page can put getters.
+var __i_slot = __i_create(null);
+__i_slot.writable = true;
+__i_slot.enumerable = true;
+__i_slot.configurable = true;
+function __i_push(list, value) {
+  __i_slot.value = value;
+  __i_nativeDefine(list, list.length, __i_slot);
+  __i_slot.value = undefined;
+  return list.length;
+}
+// Array.of applied to the list reads only its length and indexes.
+var __i_arrayOf = Array.of;
+function __i_slice(list) {
+  return __i_apply(__i_arrayOf, undefined, list);
+}
+function __i_arg(list, i) {
+  return i < list.length ? list[i] : undefined;
 }
 // A native reads the options an object lacks from Object.prototype, and a page
 // getter there is handed the object, real time zone and all.
@@ -453,15 +473,15 @@ function SpoofedDTF() {
   // prototype; when called without new (DateTimeFormat() still returns an
   // instance) fall back to the native constructor as the target.
   var nt = new.target || OrigDTF;
-  var opts = args[1];
+  var opts = __i_arg(args, 1);
   // Inject the spoofed locale in this same wrapper so resolvedOptions() reports
   // a coherent {locale, timeZone} pair and everything ICU derives from the
   // locale matches the tag we claim. No-op when locale spoofing is off, and an
   // explicit caller locale always wins.
   // The native throws for null options; merging them would hide that.
-  if (opts === null) return __i_construct(OrigDTF, [args[0], opts], nt);
+  if (opts === null) return __i_construct(OrigDTF, [__i_arg(args, 0), opts], nt);
   // Locales first, then options: the order the native reads them in.
-  var loc = __locales(args[0]);
+  var loc = __locales(__i_arg(args, 0));
   var zoned = __zoned(opts, __tz_id);
   var instance = __i_construct(OrigDTF, [loc.locales, zoned.options], nt);
   if (zoned.explicit) __i_weakSetAdd(explicitTzInstances, instance);
@@ -555,32 +575,32 @@ function __dateReadsNoArguments(d) {
 var spoofedTLS = __nativeMethod(function toLocaleString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
-  if (args[1] === null) return __i_call(origTLS, this, args[0], null);
-  if (__dateReadsNoArguments(this)) return __i_call(origTLS, this, args[0], args[1]);
+  if (__i_arg(args, 1) === null) return __i_call(origTLS, this, __i_arg(args, 0), null);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLS, this, __i_arg(args, 0), __i_arg(args, 1));
   // No locale asked for means the Reported Language, as on the page. Locales
   // first, then options (read once): the order the native reads them in.
-  var loc = __localeOr(args[0]);
-  return __i_call(origTLS, this, loc, __zoned(args[1], __tz_id).options);
+  var loc = __localeOr(__i_arg(args, 0));
+  return __i_call(origTLS, this, loc, __zoned(__i_arg(args, 1), __tz_id).options);
 }, "toLocaleString", 0);
 var spoofedTLDS = __nativeMethod(function toLocaleDateString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
-  if (args[1] === null) return __i_call(origTLDS, this, args[0], null);
-  if (__dateReadsNoArguments(this)) return __i_call(origTLDS, this, args[0], args[1]);
+  if (__i_arg(args, 1) === null) return __i_call(origTLDS, this, __i_arg(args, 0), null);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLDS, this, __i_arg(args, 0), __i_arg(args, 1));
   // No locale asked for means the Reported Language, as on the page. Locales
   // first, then options (read once): the order the native reads them in.
-  var loc = __localeOr(args[0]);
-  return __i_call(origTLDS, this, loc, __zoned(args[1], __tz_id).options);
+  var loc = __localeOr(__i_arg(args, 0));
+  return __i_call(origTLDS, this, loc, __zoned(__i_arg(args, 1), __tz_id).options);
 }, "toLocaleDateString", 0);
 var spoofedTLTS = __nativeMethod(function toLocaleTimeString() {
   var args = __i_slice(arguments);
   // The native throws for null options.
-  if (args[1] === null) return __i_call(origTLTS, this, args[0], null);
-  if (__dateReadsNoArguments(this)) return __i_call(origTLTS, this, args[0], args[1]);
+  if (__i_arg(args, 1) === null) return __i_call(origTLTS, this, __i_arg(args, 0), null);
+  if (__dateReadsNoArguments(this)) return __i_call(origTLTS, this, __i_arg(args, 0), __i_arg(args, 1));
   // No locale asked for means the Reported Language, as on the page. Locales
   // first, then options (read once): the order the native reads them in.
-  var loc = __localeOr(args[0]);
-  return __i_call(origTLTS, this, loc, __zoned(args[1], __tz_id).options);
+  var loc = __localeOr(__i_arg(args, 0));
+  return __i_call(origTLTS, this, loc, __zoned(__i_arg(args, 1), __tz_id).options);
 }, "toLocaleTimeString", 0);
 Date.prototype.toLocaleString = spoofedTLS;
 Date.prototype.toLocaleDateString = spoofedTLDS;
@@ -615,7 +635,7 @@ function spoofedGetter(name) {
     var t = __receiverTime(this);
     if (t === undefined || t !== t) return __i_call(origGetters[name], this);
     {
-      var opts = { timeZone: __tz_id, hour12: false };
+      var opts = __bare({ timeZone: __tz_id, hour12: false });
       switch(name) {
         case "getHours": opts.hour = "numeric"; break;
         case "getMinutes": opts.minute = "numeric"; break;
@@ -1202,13 +1222,13 @@ if (typeof Temporal !== "undefined" && Temporal && Temporal.Now) {
             try { __i_call(brand, this); }
             catch (e) {
               if (!__isBrandError(e, brandError)) throw e;
-              return __i_call(native, this, args[0], args[1]);
+              return __i_call(native, this, __i_arg(args, 0), __i_arg(args, 1));
             }
           }
-          var options = args[1];
-          if (options === null) return __i_call(native, this, args[0], null);
+          var options = __i_arg(args, 1);
+          if (options === null) return __i_call(native, this, __i_arg(args, 0), null);
           // Locales first, then options (read once): the native's order.
-          var loc = __localeOr(args[0]);
+          var loc = __localeOr(__i_arg(args, 0));
           if (name === "Instant") options = __zoned(options, __tz_id).options;
           return __i_call(native, this, loc, options);
         }, "toLocaleString", 0),
@@ -1326,10 +1346,10 @@ if (__locale && __locale.tag) {
             // read once; see __snapshotLocales); an explicit request goes to the
             // native as the copy that was read. Nothing is retried: an error
             // from the page's arguments reaches the page as natively.
-            var loc = __locales(arguments[0]);
+            var loc = __locales(__i_arg(arguments, 0));
             // Note the injected tag so resolvedOptions() reports it verbatim
             // instead of the engine's per-service truncation.
-            return __noteLocale(__i_construct(Native, [loc.locales, arguments[1]], nt), loc.injected);
+            return __noteLocale(__i_construct(Native, [loc.locales, __i_arg(arguments, 1)], nt), loc.injected);
           }
           __register(SpoofedIntlCtor, name);
           try {
@@ -1416,13 +1436,11 @@ if (__locale && __locale.tag) {
             }
           }
           var args = __i_slice(arguments);
-          var locales = args[localesIndex];
+          var locales = __i_arg(args, localesIndex);
           // Array.prototype.toLocaleString hands a given list to each element's
           // own toLocaleString, which reads it itself.
           if (kind === "array" && locales !== undefined) return __i_apply(native, this, args);
-          while (args.length <= localesIndex) {
-            __define(args, args.length, { value: undefined, writable: true, enumerable: true, configurable: true });
-          }
+          while (args.length <= localesIndex) __i_push(args, undefined);
           var receiver = this;
           if (kind === "string") {
             // The native converts this (and localeCompare its first argument)
@@ -1562,7 +1580,7 @@ export function buildWorkerSpoofCore(
       );
   }
   if (locale) {
-    const localeJson = JSONStringify(locale);
+    const localeJson = bareJSON(locale);
     out += "\n" + stringReplace(SPOOF_LOCALE_CORE, "__SPOOF_LOCALE__", () => localeJson);
   }
 

@@ -11,6 +11,7 @@
 import {
   isNativePromise,
   NativeError,
+  ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
@@ -595,20 +596,23 @@ export function installScrubbedAccessor(
   accessors: { get?: AnyFunction; set?: AnyFunction }
 ): void {
   const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
-  const descriptor: PropertyDescriptor = {
-    configurable: originalDescriptor?.configurable ?? true,
-    enumerable: originalDescriptor?.enumerable ?? true,
-  };
-  if (accessors.get) {
-    const wrappedGet = stripConstruct(accessors.get);
+  // No prototype, here and in what is read from `accessors`: a field an object
+  // lacks is read from Object.prototype, and written through a page setter there.
+  const descriptor = ObjectCreate(null) as PropertyDescriptor;
+  descriptor.configurable = originalDescriptor?.configurable ?? true;
+  descriptor.enumerable = originalDescriptor?.enumerable ?? true;
+  const get = objectHasOwnProperty(accessors, "get") ? accessors.get : undefined;
+  const set = objectHasOwnProperty(accessors, "set") ? accessors.set : undefined;
+  if (get) {
+    const wrappedGet = stripConstruct(get);
     // The MASK name drops the `get ` prefix on engines whose native accessors do
     // (SpiderMonkey); the `.name` keeps it on every engine. See accessorMaskName.
     registerOverride(wrappedGet, accessorMaskName("get", prop));
     disguiseAsNative(wrappedGet, `get ${prop}`, 0);
     descriptor.get = wrappedGet as () => unknown;
   }
-  if (accessors.set) {
-    const wrappedSet = stripConstruct(accessors.set);
+  if (set) {
+    const wrappedSet = stripConstruct(set);
     registerOverride(wrappedSet, accessorMaskName("set", prop));
     disguiseAsNative(wrappedSet, `set ${prop}`, 1);
     descriptor.set = wrappedSet as (value: unknown) => void;
