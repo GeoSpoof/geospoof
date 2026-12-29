@@ -12,15 +12,12 @@ import {
   NativeMap,
   NativeObject,
   NativeQueueMicrotask,
-  NativeSet,
   NativeSetTimeout,
   NativeString,
   NativeWeakMap,
   ObjectCreate,
   ObjectGetOwnPropertyDescriptor,
   ObjectDefineProperty,
-  ObjectKeys,
-  arrayFilter,
   arraySlice,
   mapDelete,
   mapGet,
@@ -31,7 +28,6 @@ import {
   nativeCall,
   numberToFixed,
   numberToString,
-  setHas,
   stringIndexOf,
   weakMapGet,
   weakMapSet,
@@ -473,7 +469,7 @@ function readPositionOptions(
  *
  * Shared via module state (same for every realm): `spoofingEnabled`,
  * `spoofedLocation`, `settingsReceived`, `preserveGeolocationPrompt`,
- * `whenSettings`, and `sampleNativeToJsonOrder`. The `maximumAge` cache and
+ * and `whenSettings`. The `maximumAge` cache and
  * watch bookkeeping are per-override-set (closed over below) — native-correct,
  * since the top frame and an iframe are separate browsing contexts with
  * independent caches.
@@ -599,11 +595,9 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
   ): void => {
     logger.debug("getCurrentPosition: preserve-prompt mode, calling real API for native prompt");
     realm.origGetCurrentPosition(
-      (realPosition) => {
-        // We momentarily hold a genuine native position — learn the engine's
-        // true toJSON key order from it before discarding, then hand back
-        // spoofed coords.
-        sampleNativeToJsonOrder(realPosition);
+      () => {
+        // The real position is never read: nothing of the page's can be
+        // handed it. The spoofed one goes back instead.
         const position = realm.buildPosition();
         rememberPosition(position);
         logger.debug("getCurrentPosition: prompt granted, substituting spoofed coords");
@@ -789,9 +783,8 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
     }
     logger.debug("watchPosition: preserve-prompt mode, delegating to real API");
     return realm.origWatchPosition(
-      (realPosition) => {
+      () => {
         if (!spoofingEnabled || !spoofedLocation) return;
-        sampleNativeToJsonOrder(realPosition);
         // Detached delivery — no wrapper frame of ours on the stack.
         deliverToCallback(successCallback, realm.buildPosition() as GeolocationPosition);
       },
@@ -1035,8 +1028,7 @@ function installPositionAccessors(proto: object): void {
  *     are byte-identical in attribute order).
  *
  * Each build ships to exactly one engine family, so a compile-time constant is
- * correct and has zero runtime cost or detection surface. It is also the
- * fallback for the runtime-sampled order (see `sampleNativeToJsonOrder`).
+ * correct and has zero runtime cost or detection surface.
  *
  * Sources (the `[Default] object toJSON()` serializer walks IDL attribute
  * order):
@@ -1058,74 +1050,6 @@ const COORDS_JSON_ORDER: ReadonlyArray<keyof CoordsSlots> = __CHROMIUM__
 const POSITION_JSON_ORDER: ReadonlyArray<keyof PositionSlots> = __CHROMIUM__
   ? ["timestamp", "coords"]
   : ["coords", "timestamp"];
-
-/**
- * Runtime-learned native key orders. Populated by `sampleNativeToJsonOrder`
- * the first time we hold a genuine browser-allocated position (preserve-prompt
- * mode calls the real API). When set, they take precedence over the hardcoded
- * build-flag defaults — so if an engine ever changes its serializer order, a
- * preserve-prompt user's spoofed output tracks it automatically. `null` until
- * sampled, which is the common case (default prompt-free mode never sees a real
- * position), and then the verified defaults apply.
- */
-let sampledCoordsOrder: ReadonlyArray<keyof CoordsSlots> | null = null;
-let sampledPositionOrder: ReadonlyArray<keyof PositionSlots> | null = null;
-
-/** The coords key order to emit: runtime-sampled if known, else the default. */
-function effectiveCoordsOrder(): ReadonlyArray<keyof CoordsSlots> {
-  return sampledCoordsOrder ?? COORDS_JSON_ORDER;
-}
-
-/** The position key order to emit: runtime-sampled if known, else the default. */
-function effectivePositionOrder(): ReadonlyArray<keyof PositionSlots> {
-  return sampledPositionOrder ?? POSITION_JSON_ORDER;
-}
-
-/**
- * Learn the engine's true `toJSON()` key order from a genuine, browser-
- * allocated `GeolocationPosition` (available only in preserve-prompt mode,
- * where we call the real geolocation API). Calling `.toJSON()` on a real
- * instance routes through our prototype override, which delegates non-spoofed
- * instances to the native serializer — so the returned key order is the true
- * native order for this exact engine build. We cache it once; failures are
- * swallowed and simply leave the verified hardcoded defaults in place.
- */
-function sampleNativeToJsonOrder(realPosition: GeolocationPosition): void {
-  try {
-    const coordKeys = new NativeSet<string>([
-      "accuracy",
-      "altitude",
-      "altitudeAccuracy",
-      "heading",
-      "latitude",
-      "longitude",
-      "speed",
-    ]);
-    const withToJson = realPosition as unknown as { toJSON?: () => unknown };
-    if (sampledPositionOrder === null && typeof withToJson.toJSON === "function") {
-      const posJson = withToJson.toJSON();
-      if (posJson && typeof posJson === "object") {
-        const keys = arrayFilter(
-          ObjectKeys(posJson as Record<string, unknown>),
-          (k) => k === "coords" || k === "timestamp"
-        );
-        if (keys.length === 2) sampledPositionOrder = keys as Array<keyof PositionSlots>;
-      }
-    }
-    const coords = realPosition.coords as unknown as { toJSON?: () => unknown };
-    if (sampledCoordsOrder === null && coords && typeof coords.toJSON === "function") {
-      const cJson = coords.toJSON();
-      if (cJson && typeof cJson === "object") {
-        const keys = arrayFilter(ObjectKeys(cJson as Record<string, unknown>), (k) =>
-          setHas(coordKeys, k)
-        );
-        if (keys.length === coordKeys.size) sampledCoordsOrder = keys as Array<keyof CoordsSlots>;
-      }
-    }
-  } catch {
-    // Sampling is best-effort; the hardcoded defaults remain in effect.
-  }
-}
 
 /** Build the coords JSON object with keys inserted in native order. */
 function buildCoordsJSON(
@@ -1176,12 +1100,12 @@ function installPositionToJSON(protoObj: object): void {
     if (slots) {
       const cSlots = weakMapGet(coordsSlots, slots.coords);
       const coordsJSON: unknown = cSlots
-        ? buildCoordsJSON(cSlots, effectiveCoordsOrder())
+        ? buildCoordsJSON(cSlots, COORDS_JSON_ORDER)
         : slots.coords;
       // Assemble the position object with keys in native order (engine-specific
       // — Blink emits `timestamp` before `coords`; Gecko/WebKit the reverse).
       const out: Record<string, unknown> = {};
-      const keys = effectivePositionOrder();
+      const keys = POSITION_JSON_ORDER;
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         defineJSONField(out, key, key === "coords" ? coordsJSON : slots.timestamp);
@@ -1218,7 +1142,7 @@ function installCoordsToJSON(protoObj: object): void {
   function spoofedToJSON(this: object): unknown {
     const slots = weakMapGet(coordsSlots, this);
     if (slots) {
-      return buildCoordsJSON(slots, effectiveCoordsOrder());
+      return buildCoordsJSON(slots, COORDS_JSON_ORDER);
     }
     if (typeof originalToJSON === "function") {
       return nativeCall(originalToJSON, this);
