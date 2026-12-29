@@ -56,6 +56,11 @@ const INSERTING = [
 ];
 
 /**
+ * Copy shadow roots the browser marks clonable, frames included, which no
+ * insertion sees into later: wrapped to scan the copy's shadow roots.
+ */
+const COPYING = ["Node.cloneNode", "Document.importNode", "Range.cloneContents"];
+/**
  * Insert only later, from a stream's writes after the call has returned: the
  * MutationObserver fallback and the frames' own scripts cover them.
  */
@@ -64,7 +69,7 @@ const LATER = /^(Element|ShadowRoot|CharacterData)\.stream[A-Za-z]*HTML(Unsafe)?
 /** Can't put a node into a document: they read, create detached nodes, remove, or set text. */
 const NOT_INSERTING = new Set(
   (
-    "Node.nodeValue Node.textContent Node.cloneNode Node.compareDocumentPosition Node.contains " +
+    "Node.nodeValue Node.textContent Node.compareDocumentPosition Node.contains " +
     "Node.getRootNode Node.hasChildNodes Node.isDefaultNamespace Node.isEqualNode Node.isSameNode " +
     "Node.lookupNamespaceURI Node.lookupPrefix Node.normalize Node.removeChild " +
     "Element.id Element.className Element.classList Element.slot Element.part Element.scrollTop " +
@@ -99,7 +104,7 @@ const NOT_INSERTING = new Set(
     "Document.getElementById Document.getElementsByClassName Document.getElementsByName " +
     "Document.getElementsByTagName Document.getElementsByTagNameNS Document.getSelection " +
     "Document.hasFocus Document.hasStorageAccess Document.hasUnpartitionedCookieAccess " +
-    "Document.importNode Document.queryCommandEnabled Document.queryCommandIndeterm " +
+    "Document.queryCommandEnabled Document.queryCommandIndeterm " +
     "Document.queryCommandState Document.queryCommandSupported Document.queryCommandValue " +
     "Document.querySelector Document.querySelectorAll Document.releaseEvents " +
     "Document.requestStorageAccess Document.startViewTransition Document.webkitCancelFullScreen " +
@@ -108,7 +113,7 @@ const NOT_INSERTING = new Set(
     "ShadowRoot.fullscreenElement ShadowRoot.adoptedStyleSheets ShadowRoot.elementFromPoint " +
     "ShadowRoot.elementsFromPoint ShadowRoot.getAnimations ShadowRoot.getHTML ShadowRoot.getSelection " +
     "ShadowRoot.referenceTarget " +
-    "Range.cloneContents Range.cloneRange Range.collapse Range.compareBoundaryPoints Range.comparePoint " +
+    "Range.cloneRange Range.collapse Range.compareBoundaryPoints Range.comparePoint " +
     "Range.createContextualFragment Range.deleteContents Range.detach Range.expand Range.extractContents " +
     "Range.getBoundingClientRect Range.getClientRects Range.intersectsNode Range.isPointInRange " +
     "Range.selectNode Range.selectNodeContents Range.setEnd Range.setEndAfter Range.setEndBefore " +
@@ -167,7 +172,7 @@ test("every insertion method the browser has is wrapped or classified", async ({
     }
     return out;
   });
-  const inserting = new Set(INSERTING);
+  const inserting = new Set([...INSERTING, ...COPYING]);
   const unclassified = names.filter(
     (n) => !inserting.has(n) && !NOT_INSERTING.has(n) && !LATER.test(n)
   );
@@ -175,5 +180,5 @@ test("every insertion method the browser has is wrapped or classified", async ({
   const unwrapped = names
     .filter((n) => inserting.has(n))
     .filter((n) => !WRAPPERS.includes(`"${n.slice(n.indexOf(".") + 1)}"`));
-  expect(unwrapped, "inserting names insertion-wrappers.ts doesn't wrap").toEqual([]);
+  expect(unwrapped, "inserting or copying names insertion-wrappers.ts doesn't wrap").toEqual([]);
 });

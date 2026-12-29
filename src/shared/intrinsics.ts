@@ -512,6 +512,14 @@ export const shadowRootOf = getter<ShadowRoot | null>(
   typeof Element === "function" ? Element.prototype : undefined,
   "shadowRoot"
 );
+/**
+ * Whether a shadow root is copied with its host (`clonable`), or `undefined`
+ * where the engine has no such flag.
+ */
+export const shadowRootClonableOf = getter<boolean>(
+  typeof ShadowRoot === "function" ? ShadowRoot.prototype : undefined,
+  "clonable"
+) as ((root: unknown) => boolean) | undefined;
 /** A node's root: its document, a shadow root, or the top of a detached tree. */
 export const rootNodeOf = uncurry(
   typeof Node === "function" ? Node.prototype : undefined,

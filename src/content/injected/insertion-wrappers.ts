@@ -17,6 +17,7 @@ import {
   parentElementOf,
   parentNodeOf,
   queryAll,
+  shadowRootClonableOf,
   shadowRootOf,
   windowLengthOf,
 } from "@/shared/intrinsics";
@@ -85,10 +86,50 @@ function scanOpenShadowRoots(root: Node, scan: (node: Node) => void): void {
       shadow = null;
     }
     if (shadow) {
+      noteShadowRoot(shadow);
       scan(shadow);
       scanOpenShadowRoots(shadow, scan);
     }
   }
+}
+
+/**
+ * Whether a shadow root that is copied with its host has been seen, in any
+ * realm this script patched: one `attachShadow` made, or one a wrapped parser
+ * declared. Until then copies aren't walked: walking every copy's elements
+ * made deep copies about twice as slow. A root the page's own HTML declares
+ * isn't seen (docs/API.md Known Limitations #4, declarative shadow roots).
+ */
+let clonableRootSeen = false;
+function noteShadowRoot(root: unknown): void {
+  if (clonableRootSeen) return;
+  try {
+    clonableRootSeen = shadowRootClonableOf ? shadowRootClonableOf(root) === true : true;
+  } catch {
+    // Not a shadow root.
+  }
+}
+
+/**
+ * Scan the open shadow roots a copy holds, its own included: `cloneNode`,
+ * `importNode` and `Range.cloneContents` copy a host's clonable shadow root,
+ * frames and all, and no insertion sees into it later. The frames found there
+ * have no window yet, so they're kept and patched once an insertion gives them
+ * one.
+ */
+function scanCopiedShadowRoots(copy: unknown, scan: (node: Node) => void): void {
+  if (!clonableRootSeen || typeof copy !== "object" || copy === null) return;
+  let own: ShadowRoot | null = null;
+  try {
+    own = nodeTypeOf(copy) === 1 ? shadowRootOf(copy) : null;
+  } catch {
+    return;
+  }
+  if (own) {
+    scan(own);
+    scanOpenShadowRoots(own, scan);
+  }
+  scanOpenShadowRoots(copy as Node, scan);
 }
 
 /** A document's window, its number of frames and its last frame, before a call. */
@@ -197,6 +238,24 @@ export function installInsertionWrappers(
   const range = prototypeOf("Range");
   inserting(range, "insertNode", () => 1);
   inserting(range, "surroundContents", () => 1);
+
+  // Copies, which can hold copied shadow roots (`scanCopiedShadowRoots`).
+  const copying = (proto: object | undefined, name: string): void => {
+    wrap(proto, name, (native, self, args) => {
+      const copy = callNative<unknown>(native, self, args);
+      scanCopiedShadowRoots(copy, scan);
+      return copy;
+    });
+  };
+  // The shadow roots copies can carry: noted as they're made.
+  wrap(prototypeOf("Element"), "attachShadow", (native, self, args) => {
+    const root = callNative<unknown>(native, self, args);
+    noteShadowRoot(root);
+    return root;
+  });
+  copying(node, "cloneNode");
+  copying(prototypeOf("Document"), "importNode");
+  copying(range, "cloneContents");
 
   const element = prototypeOf("Element");
   wrap(element, "insertAdjacentElement", (native, self, args) => {
