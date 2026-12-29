@@ -22,6 +22,7 @@ import {
   shadowRootClonableOf,
   shadowRootOf,
   windowLengthOf,
+  argAt,
 } from "@/shared/intrinsics";
 import {
   accessorMaskName,
@@ -275,7 +276,7 @@ export function installInsertionWrappers(
   const element = prototypeOf("Element");
   wrap(element, "insertAdjacentElement", (native, self, args) => {
     const result = callNative<unknown>(native, self, args);
-    scan(args[1] as Node);
+    scan(argAt(args, 1) as Node);
     return result;
   });
   wrap(element, "insertAdjacentHTML", (native, self, args) => {

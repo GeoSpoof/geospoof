@@ -34,6 +34,7 @@ import {
   stringIndexOf,
   weakMapGet,
   weakMapSet,
+  argAt,
 } from "@/shared/intrinsics";
 import type { SpoofedLocation, SpoofedGeolocationPosition } from "./types";
 import {
@@ -402,8 +403,8 @@ export function reproduceNativeGeoError(
   args: IArguments
 ): void {
   const argv = arraySlice(args as unknown as unknown[]);
-  if (typeof argv[0] === "function") argv[0] = GEO_NOOP;
-  if (typeof argv[1] === "function") argv[1] = GEO_NOOP;
+  if (typeof argAt(argv, 0) === "function") argv[0] = GEO_NOOP;
+  if (typeof argAt(argv, 1) === "function") argv[1] = GEO_NOOP;
   try {
     nativeApply(nativeMethod, self, argv);
   } catch (err) {
@@ -418,34 +419,42 @@ function toNumber(value: unknown): number {
 }
 
 /**
- * The native methods convert `maximumAge` and `timeout` to numbers before doing
- * anything, and throw when one can't be. Do the same. A Symbol or BigInt can
- * never convert, so the native can be given it to throw its own message without
+ * The page's options, read once, in the order WebIDL reads the dictionary
+ * (`enableHighAccuracy`, `maximumAge`, `timeout`), each converted as it is read,
+ * into an object with no prototype that everything after this uses, the native
+ * included. The native converts `maximumAge` and `timeout` to numbers before
+ * doing anything, and throws when one can't be: a Symbol or BigInt never
+ * converts, so the native is given it to throw its own message without
  * starting a real request.
  */
-function throwForBadOptions(
+function readPositionOptions(
   self: unknown,
   nativeMethod: NativeGeoMethod,
   options: PositionOptions | null | undefined
-): void {
-  if (options === null || options === undefined) return;
+): PositionOptions | undefined {
+  if (options === null || options === undefined) return undefined;
   const members = options as Record<string, unknown>;
+  const copy = ObjectCreate(null) as Record<string, unknown>;
+  const highAccuracy = members.enableHighAccuracy;
+  if (highAccuracy !== undefined) copy.enableHighAccuracy = !!highAccuracy;
   for (let i = 0; i < 2; i++) {
     const name = i === 0 ? "maximumAge" : "timeout";
     const value = members[name];
     if (value === undefined) continue;
     if (typeof value === "symbol" || typeof value === "bigint") {
+      const bad = ObjectCreate(null) as Record<string, unknown>;
+      bad[name] = value;
       try {
-        nativeApply(nativeMethod, self, [GEO_NOOP, GEO_NOOP, { [name]: value }]);
+        nativeApply(nativeMethod, self, [GEO_NOOP, GEO_NOOP, bad]);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;
       }
     }
-    toNumber(value);
+    copy[name] = toNumber(value);
   }
+  return copy;
 }
-
 /**
  * The realm-specific dependencies a set of geolocation overrides needs. The
  * top-level realm and each same-origin iframe realm supply their own, so the
@@ -617,7 +626,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       reproduceNativeGeoError(this, realm.nativeGetCurrentPosition, arguments);
       return;
     }
-    throwForBadOptions(this, realm.nativeGetCurrentPosition, options);
+    options = readPositionOptions(this, realm.nativeGetCurrentPosition, options);
     if (realm.policyDenies === true) {
       realm.origGetCurrentPosition(successCallback, errorCallback, options);
       return;
@@ -725,7 +734,7 @@ export function buildGeolocationOverrides(realm: GeolocationOverrideRealm): Geol
       // invalid input); this return only satisfies the number return type.
       return 0;
     }
-    throwForBadOptions(this, realm.nativeWatchPosition, options);
+    options = readPositionOptions(this, realm.nativeWatchPosition, options);
     if (realm.policyDenies === true) {
       return realm.origWatchPosition(successCallback, errorCallback, options);
     }

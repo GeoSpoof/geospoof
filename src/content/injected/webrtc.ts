@@ -80,6 +80,7 @@ import {
   nativeConstruct,
   promiseThen,
   rtcStatsForEach,
+  argAt,
 } from "@/shared/intrinsics";
 import { OriginalRTCPeerConnection, webrtcProtectionEnabled, overrideRegistry } from "./state";
 import {
@@ -237,8 +238,9 @@ export function buildRTCPeerConnectionWrapper(
         );
       }
       let ctorArgs = args;
-      if (webrtcProtectionEnabled && isDictionary(args[0])) {
-        const configuration = args[0];
+      const first = argAt(args, 0);
+      if (webrtcProtectionEnabled && isDictionary(first)) {
+        const configuration = first;
         const blocked = buildBlockingConfig(configuration);
         logger.debug(
           "[webrtc] RTCPeerConnection constructed with protection active — ICE gathering will produce zero candidates",
@@ -290,7 +292,7 @@ function installRTCSetConfigurationOverride(proto: RTCPeerConnection): void {
     proto,
     "setConfiguration",
     function (this: RTCPeerConnection, ...args: unknown[]): unknown {
-      const configuration = args[0];
+      const configuration = argAt(args, 0);
       // With no argument too: the default policy is "all". Anything else that
       // isn't a dictionary goes to the native, which throws for it.
       return nativeApply(
