@@ -148,6 +148,17 @@ export default [
           selector: ":matches(CallExpression, NewExpression, ArrayExpression) > SpreadElement",
           message: "Spread runs the page-replaceable array iterator; use arraySlice or a loop.",
         },
+        {
+          selector:
+            "CallExpression > MemberExpression.callee[property.name=/^(exec|test|match|matchAll|replace|replaceAll|search|split)$/]",
+          message:
+            "These run the page-replaceable exec and Symbol methods; use regExpExec, regExpTest, stringMatch, stringReplace or stringSplit from @/shared/intrinsics.",
+        },
+        {
+          selector: "NewExpression[callee.name=/^(NativeBlob|Blob)$/] > ArrayExpression",
+          message:
+            "A sequence argument runs the page-replaceable array iterator; wrap it in sequenceOf from @/shared/intrinsics.",
+        },
       ],
     },
   },

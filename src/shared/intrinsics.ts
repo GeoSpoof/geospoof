@@ -56,7 +56,6 @@ export const nativeBind = bound(functionCall, functionBind) as {
 export const nativeApply = Reflect.apply;
 export const nativeConstruct = Reflect.construct;
 
-export const ArrayFrom = Array.from;
 export const ArrayIsArray = Array.isArray;
 export const DateNow = Date.now;
 export const DateUTC = Date.UTC;
@@ -272,7 +271,6 @@ export const mutationObserverObserve = uncurry(
 export const numberToFixed = uncurry(Number.prototype, "toFixed");
 export const numberToString = uncurry(Number.prototype, "toString");
 export const regExpExec = uncurry(RegExp.prototype, "exec");
-export const regExpTest = uncurry(RegExp.prototype, "test");
 export const setHas = uncurry(Set.prototype, "has") as unknown as <K>(
   self: ReadonlySet<K>,
   value: K
@@ -281,22 +279,8 @@ export const stringCharAt = uncurry(String.prototype, "charAt");
 export const stringCharCodeAt = uncurry(String.prototype, "charCodeAt");
 export const stringIncludes = uncurry(String.prototype, "includes");
 export const stringIndexOf = uncurry(String.prototype, "indexOf");
-export const stringMatch = uncurry(String.prototype, "match") as unknown as (
-  self: string,
-  pattern: string | RegExp
-) => RegExpMatchArray | null;
 export const stringPadStart = uncurry(String.prototype, "padStart");
-export const stringReplace = uncurry(String.prototype, "replace") as unknown as (
-  self: string,
-  pattern: string | RegExp,
-  replacement: string | ((match: string, ...groups: any[]) => string)
-) => string;
 export const stringSlice = uncurry(String.prototype, "slice");
-export const stringSplit = uncurry(String.prototype, "split") as unknown as (
-  self: string,
-  separator: string | RegExp,
-  limit?: number
-) => string[];
 export const stringStartsWith = uncurry(String.prototype, "startsWith");
 export const stringSubstring = uncurry(String.prototype, "substring");
 export const stringToLowerCase = uncurry(String.prototype, "toLowerCase");
@@ -615,4 +599,107 @@ export function queryAll(node: Node, selector: string): ArrayLike<Element> {
 export function bareObject(object: Intl.DateTimeFormatOptions): Intl.DateTimeFormatOptions {
   nativeSetProto(object, null);
   return object;
+}
+
+// ── Strings and patterns, on the builtin exec only ───────────────────
+//
+// `RegExp.prototype.test`, `String.prototype.match`, `replace` and `split` look
+// methods up when they run: `exec`, the pattern's `Symbol.match`, `replace` or
+// `split` (a string pattern's too), and the flag getters. These use only the
+// `exec` captured above, which reads the pattern's own `lastIndex` and its
+// internal flags, and `indexOf` and `slice` for string patterns.
+
+const regExpGlobalOf = getter<boolean>(RegExp.prototype, "global");
+
+/** Whether `pattern` matches `text`, searching from the start. */
+export function regExpTest(pattern: RegExp, text: string): boolean {
+  pattern.lastIndex = 0;
+  return regExpExec(pattern, text) !== null;
+}
+
+/** `pattern`'s first match in `text`, searching from the start, as `exec` gives it. */
+export function stringMatch(text: string, pattern: RegExp): RegExpExecArray | null {
+  pattern.lastIndex = 0;
+  return regExpExec(pattern, text);
+}
+
+type Replacer = (match: string, ...rest: any[]) => string;
+
+/**
+ * `text.replace(pattern, replacer)`: a string pattern's first occurrence, a
+ * pattern's first match, or every match of a pattern with the `g` flag. The
+ * replacer gets what the native passes it: the match, the groups, the index
+ * and `text`.
+ */
+export function stringReplace(text: string, pattern: string | RegExp, replacer: Replacer): string {
+  if (typeof pattern === "string") {
+    const at = stringIndexOf(text, pattern);
+    if (at === -1) return text;
+    return (
+      stringSlice(text, 0, at) +
+      NativeString(replacer(pattern, at, text)) +
+      stringSlice(text, at + pattern.length)
+    );
+  }
+  const all = regExpGlobalOf(pattern);
+  let out = "";
+  let from = 0;
+  pattern.lastIndex = 0;
+  for (;;) {
+    const match = regExpExec(pattern, text);
+    if (match === null) break;
+    const found = match[0];
+    const at = match.index;
+    const args: unknown[] = [];
+    for (let i = 0; i < match.length; i++) arrayPush(args, match[i]);
+    arrayPush(args, at);
+    arrayPush(args, text);
+    out +=
+      stringSlice(text, from, at) + NativeString(reflectApply(replacer as AnyFn, undefined, args));
+    from = at + found.length;
+    if (!all) break;
+    if (found === "") pattern.lastIndex = from + 1;
+  }
+  return out + stringSlice(text, from);
+}
+
+/** `text.split(separator, limit)` for a string separator. */
+export function stringSplit(text: string, separator: string, limit?: number): string[] {
+  const out: string[] = [];
+  const max = limit === undefined ? 4294967295 : limit >>> 0;
+  if (max === 0) return out;
+  if (separator === "") {
+    for (let i = 0; i < text.length && out.length < max; i++) arrayPush(out, stringCharAt(text, i));
+    return out;
+  }
+  let from = 0;
+  for (;;) {
+    const at = stringIndexOf(text, separator, from);
+    if (at === -1) break;
+    arrayPush(out, stringSlice(text, from, at));
+    if (out.length === max) return out;
+    from = at + separator.length;
+  }
+  arrayPush(out, stringSlice(text, from));
+  return out;
+}
+
+const SymbolIterator: typeof Symbol.iterator = Symbol.iterator;
+
+/**
+ * `parts` as an iterable of its own, for a native that takes a sequence
+ * (`new Blob(parts)`). WebIDL converts an array through `Symbol.iterator` and
+ * the array iterator's `next`, which the page can replace. This object has no
+ * prototype and its own iterator, so the conversion runs only these.
+ */
+export function sequenceOf<T>(parts: T[]): T[] {
+  const sequence = nativeCreate(null) as Record<PropertyKey, unknown>;
+  sequence[SymbolIterator] = () => {
+    let i = 0;
+    const iterator = nativeCreate(null) as Record<string, unknown>;
+    iterator.next = () =>
+      i < parts.length ? { done: false, value: parts[i++] } : { done: true, value: undefined };
+    return iterator;
+  };
+  return sequence as unknown as T[];
 }

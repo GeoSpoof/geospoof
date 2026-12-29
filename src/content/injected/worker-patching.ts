@@ -86,6 +86,7 @@ import {
   weakMapGet,
   weakMapSet,
   readBlobUrl,
+  sequenceOf,
   NativeWeakRef,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
@@ -464,7 +465,7 @@ function blobFor(url: string): Blob | null {
   if (!stringStartsWith(url, "blob:")) return null;
   const read = readBlobUrl(url);
   // The served type is the blob's own, which a module worker's check needs.
-  return read ? new NativeBlob([read.text], { type: read.type }) : null;
+  return read ? new NativeBlob(sequenceOf<BlobPart>([read.text]), { type: read.type }) : null;
 }
 
 /**
@@ -798,7 +799,7 @@ function nestedBlobFor(url) {
       // when this worker made the URL, or else read from it.
       var origBlob = nestedBlobFor(href);
       if (!origBlob) return null;
-      var blob = new __i_globalBlob([buildNestedPayload(href) + "\\n", origBlob], { type: "application/javascript" });
+      var blob = new __i_globalBlob(__i_sequence([buildNestedPayload(href) + "\\n", origBlob]), { type: "application/javascript" });
       return __i_createObjectURL(blob);
     }
     if (__gsSelfIsData) {
@@ -810,7 +811,7 @@ function nestedBlobFor(url) {
     }
     var decoded = __gsDecodeData(href);
     if (decoded === null) return __gsUnloadableData;
-    var newBlob = new __i_globalBlob([buildNestedPayload(__gsSelfHref) + "\\n" + decoded], { type: "application/javascript" });
+    var newBlob = new __i_globalBlob(__i_sequence([buildNestedPayload(__gsSelfHref) + "\\n" + decoded]), { type: "application/javascript" });
     return __i_createObjectURL(newBlob);
   }
 
@@ -826,7 +827,7 @@ function nestedBlobFor(url) {
       var moduleType = moduleBlob ? blobTypeOf(moduleBlob) : null;
       if (!moduleBlob || typeof moduleType !== "string" || !isJavaScriptMimeType(moduleType)) return null;
       return __i_createObjectURL(new __i_globalBlob(
-        [buildNestedPayload(href) + "\\n", moduleBlob], { type: moduleType }));
+        __i_sequence([buildNestedPayload(href) + "\\n", moduleBlob]), { type: moduleType }));
     }
     var moduleComma = __i_stringIndexOf(href, ",");
     if (moduleComma === -1 || !isJavaScriptMimeType(__i_stringSubstring(href, 5, moduleComma))) return null;
@@ -840,7 +841,7 @@ function nestedBlobFor(url) {
     var moduleSource = __gsDecodeData(href);
     if (moduleSource === null) return __gsUnloadableData;
     return __i_createObjectURL(new __i_globalBlob(
-      [modulePayload + "\\n" + moduleSource], { type: "text/javascript" }));
+      __i_sequence([modulePayload + "\\n" + moduleSource]), { type: "text/javascript" }));
   }
 
   var spoofedNestedWorker = function Worker(url, opts) {
@@ -966,7 +967,7 @@ function generateInlineWorkerPayload(originalScriptUrl: string): string {
  */
 function createPatchedBlobUrl(source: string, payload: string): string {
   const combined = payload + "\n" + source;
-  const blob = new NativeBlob([combined], { type: "application/javascript" });
+  const blob = new NativeBlob(sequenceOf<BlobPart>([combined]), { type: "application/javascript" });
   return nativeCreateObjectURL(blob);
 }
 
@@ -982,7 +983,7 @@ function createPatchedBlobUrl(source: string, payload: string): string {
 function createInlinedBlobWorkerUrl(originalBlobUrl: string, payload: string): string | null {
   const originalBlob = blobFor(originalBlobUrl);
   if (!originalBlob) return null;
-  const patchedBlob = new NativeBlob([payload + "\n", originalBlob], {
+  const patchedBlob = new NativeBlob(sequenceOf<BlobPart>([payload + "\n", originalBlob]), {
     type: "application/javascript",
   });
   return nativeCreateObjectURL(patchedBlob);

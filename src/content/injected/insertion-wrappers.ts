@@ -7,9 +7,9 @@
  * method left out here is a frame with the real time zone and position.
  */
 import {
-  ArrayFrom,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
+  arrayPush,
   childNodesOf,
   defaultViewOf,
   documentElementOf,
@@ -50,9 +50,12 @@ function insertedNodes(args: ArrayLike<unknown>, count: number): Node[] {
     const node = args[i];
     if (typeof node !== "object" || node === null) continue;
     try {
-      const nodes =
-        nodeTypeOf(node) === 11 ? ArrayFrom(childNodesOf(node as Node)) : [node as Node];
-      for (let j = 0; j < nodes.length; j++) out[out.length] = nodes[j];
+      if (nodeTypeOf(node) !== 11) {
+        arrayPush(out, node as Node);
+        continue;
+      }
+      const nodes = childNodesOf(node);
+      for (let j = 0; j < nodes.length; j++) arrayPush(out, nodes[j]);
     } catch {
       // Not a Node; the native rejects it.
     }

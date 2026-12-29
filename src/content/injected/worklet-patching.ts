@@ -56,6 +56,7 @@ import {
   nativeBind,
   nativeCreateObjectURL,
   promiseThen,
+  sequenceOf,
   stringCharCodeAt,
   stringIndexOf,
   stringSlice,
@@ -206,9 +207,13 @@ function composeWorkletModule(
     if (!original) return null;
     const type = javaScriptBlobType(original);
     if (type === null) return null;
-    const payloadUrl = nativeCreateObjectURL(new NativeBlob([payload], { type: MODULE_TYPE }));
+    const payloadUrl = nativeCreateObjectURL(
+      new NativeBlob(sequenceOf<BlobPart>([payload]), { type: MODULE_TYPE })
+    );
     const composedUrl = nativeCreateObjectURL(
-      new NativeBlob([`import ${JSONStringify(payloadUrl)};\n`, original], { type })
+      new NativeBlob(sequenceOf<BlobPart>([`import ${JSONStringify(payloadUrl)};\n`, original]), {
+        type,
+      })
     );
     return {
       url: composedUrl,
@@ -254,7 +259,9 @@ export function patchedModuleWorkerUrl(
       if (!original) return null;
       const type = javaScriptBlobType(original);
       if (type === null) return null;
-      return nativeCreateObjectURL(new NativeBlob([payload, original], { type }));
+      return nativeCreateObjectURL(
+        new NativeBlob(sequenceOf<BlobPart>([payload, original]), { type })
+      );
     }
     if (scheme === "data") {
       if (!isJavaScriptDataUrl(url)) return null;
@@ -264,7 +271,9 @@ export function patchedModuleWorkerUrl(
       // Percent-encoded, so its parsed length is its length. Too long for a
       // worker URL: a blob: URL instead.
       if (composed.length <= MAX_DATA_URL) return composed;
-      return nativeCreateObjectURL(new NativeBlob([payload + source], { type: MODULE_TYPE }));
+      return nativeCreateObjectURL(
+        new NativeBlob(sequenceOf<BlobPart>([payload + source]), { type: MODULE_TYPE })
+      );
     }
   } catch (err) {
     logger.debug("[worklet-patching] module worker compose failed:", err);

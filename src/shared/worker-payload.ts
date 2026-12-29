@@ -54,7 +54,6 @@ export const SPOOF_MASK_HELPERS = `
 var __uncurry = Function.prototype.bind.bind(Function.prototype.call);
 var __i_globalMap = typeof Map === "undefined" ? undefined : Map;
 var __i_call = __uncurry(Function.prototype.call);
-var __i_stringSplit = __uncurry(String.prototype.split);
 var __i_mapSet = __uncurry(Map.prototype.set);
 var __i_mapGet = __uncurry(Map.prototype.get);
 var __i_slice = __uncurry(Array.prototype.slice);
@@ -80,7 +79,6 @@ var __i_stringPadStart = __uncurry(String.prototype.padStart);
 var __i_globalIsNaN = typeof isNaN === "undefined" ? undefined : isNaN;
 var __i_dateGetTime = __uncurry(Date.prototype.getTime);
 var __i_stringTrim = __uncurry(String.prototype.trim);
-var __i_regExpTest = __uncurry(RegExp.prototype.test);
 var __i_mathRound = Math.round;
 var __i_objectGetOwnPropertyNames = Object.getOwnPropertyNames;
 var __i_objectSetPrototypeOf = Object.setPrototypeOf;
@@ -106,7 +104,42 @@ var __i_push = __uncurry(Array.prototype.push);
 var __i_globalURL = typeof URL === "undefined" ? undefined : URL;
 var __i_mapDelete = __uncurry(Map.prototype.delete);
 var __i_jsonStringify = JSON.stringify;
-var __i_stringReplace = __uncurry(String.prototype.replace);
+// String.prototype.split, replace and RegExp.prototype.test look up the
+// pattern's exec and Symbol methods when they run, which the worker's code can
+// replace. These use only the exec captured above, indexOf and substring.
+function __i_regExpTest(pattern, text) {
+  pattern.lastIndex = 0;
+  return __i_regExpExec(pattern, text) !== null;
+}
+// A string pattern's first occurrence.
+function __i_stringReplace(text, pattern, replacer) {
+  var at = __i_stringIndexOf(text, pattern);
+  if (at === -1) return text;
+  return __i_stringSubstring(text, 0, at) + replacer(pattern, at, text) + __i_stringSubstring(text, at + pattern.length);
+}
+function __i_stringSplit(text, separator) {
+  var out = [], from = 0, at;
+  while ((at = __i_stringIndexOf(text, separator, from)) !== -1) {
+    __define(out, out.length, { value: __i_stringSubstring(text, from, at), writable: true, enumerable: true, configurable: true });
+    from = at + separator.length;
+  }
+  __define(out, out.length, { value: __i_stringSubstring(text, from), writable: true, enumerable: true, configurable: true });
+  return out;
+}
+// A sequence a native converts (new Blob(parts)) through its own iterator, not
+// Array.prototype[Symbol.iterator] and the array iterator's next.
+var __i_symbolIterator = Symbol.iterator;
+function __i_sequence(parts) {
+  var sequence = __i_create(null);
+  sequence[__i_symbolIterator] = function() {
+    var i = 0, iterator = __i_create(null);
+    iterator.next = function() {
+      return i < parts.length ? { done: false, value: parts[i++] } : { done: true, value: undefined };
+    };
+    return iterator;
+  };
+  return sequence;
+}
 var __i_stringIndexOf = __uncurry(String.prototype.indexOf);
 var __i_globalBlob = typeof Blob === "undefined" ? undefined : Blob;
 var __i_createObjectURL = typeof URL === "function" && URL.createObjectURL && URL.createObjectURL.bind(URL);
