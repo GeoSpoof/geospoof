@@ -3,39 +3,54 @@
  * XSLT / EXSLT date-time override.
  *
  * EXSLT's `date:date-time()` (`http://exslt.org/dates-and-times`) returns the
- * CURRENT date-time as an ISO 8601 string carrying the REAL system UTC offset,
- * e.g. `"2026-06-17T23:13:38.058-04:00"`. It's computed inside the engine's
- * native XSLT processor (libxslt on Gecko), so it bypasses every
- * `Date` / `Intl` / `Temporal` override — exactly the ground-truth surface
- * arkenfox's TZP uses to catch incomplete timezone spoofing.
+ * current date-time carrying the system UTC offset, e.g.
+ * `"2026-06-17T23:13:38.058-04:00"`. The engine's XSLT processor computes it in
+ * C++, below every `Date` / `Intl` / `Temporal` override, and a stylesheet can
+ * take the value apart, so the result of a transform can't be repaired
+ * afterwards.
  *
- * We can't reach into libxslt, but the result is delivered back through the
- * JS `XSLTProcessor` API. So we wrap `transformToFragment` and
- * `transformToDocument`, walk the produced text nodes, and rewrite any
- * ISO datetime that is within a few seconds of "now" — i.e. a freshly emitted
- * `date:date-time()` value — into the equivalent instant rendered in the
- * spoofed timezone. The tight "is it now?" gate means we never touch
- * legitimate datetimes that happen to appear in transformed content.
+ * So the stylesheet itself asks for the spoofed time. `importStylesheet` is
+ * recorded; at each transform, when spoofing is on and the stylesheet calls
+ * `date:date-time()`, a copy of it with each call replaced by the spoofed
+ * instant (`xslt-date-rewrite.ts`) is compiled into a second native processor,
+ * given the page's parameters, and that processor runs the transform. The copy
+ * is taken from the stylesheet as it is at that moment, as the engine itself
+ * recompiles a stylesheet whose tree changed. Anything that fails on that path
+ * falls back to the page's own processor, so a transform never fails because of
+ * GeoSpoof. Stylesheets without the call run on the page's processor untouched.
  *
- * EXSLT is Gecko-only in practice (Chromium/WebKit don't ship the date
- * extension), so on other engines the wrapper finds nothing to rewrite and is
- * a harmless passthrough. Firefox is winding XSLT down behind
- * `dom.xslt.enabled` (FF151+); when it's off, `XSLTProcessor` still exists but
- * produces no EXSLT date, so this stays a no-op there too.
+ * EXSLT dates are Gecko-only in practice (Chromium has no `XSLTProcessor`, and
+ * WebKit has no EXSLT dates), so elsewhere nothing is rewritten.
  */
 
 import {
-  MathAbs,
-  MathFloor,
-  MathRound,
-  NativeString,
-  NumberIsFinite,
+  ArrayIsArray,
+  NativeWeakMap,
+  argAt,
+  arrayPush,
+  NativeDOMParser,
   dateGetTime,
-  regExpTest,
-  stringIndexOf,
-  stringPadStart,
-  stringReplace,
+  documentElementOf,
+  domParserParseFromString,
+  firstChildOf,
+  nativeConstruct,
+  nextSiblingOf,
+  nodeCloneNode,
+  nodeTypeOf,
+  parentNodeOf,
+  previousSiblingOf,
+  sequenceOf,
+  textContentOf,
+  weakMapGet,
+  weakMapSet,
 } from "@/shared/intrinsics";
+import {
+  EXSLT_DATES_NS,
+  XSLT_NS,
+  formatExsltDateTime,
+  rewriteStylesheetTree,
+  stylesheetCallsDateTime,
+} from "@/shared/xslt-date-rewrite";
 import { OriginalDate, spoofingEnabled, timezoneData } from "./state";
 import { getIntlBasedOffset, resolvePartsForDate } from "./timezone-helpers";
 import { callNative, installOverride } from "./function-masking";
@@ -43,87 +58,57 @@ import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
 
-/**
- * How close to the real current instant an ISO datetime must be for us to
- * treat it as a freshly minted `date:date-time()` value worth rewriting.
- * `date:date-time()` is always "now"; the slack only absorbs clock drift
- * between the transform running and our post-processing.
- */
-const NOW_THRESHOLD_MS = 10_000;
+/** Each processor's imported stylesheet node, until `reset()`. */
+const stylesheets = new NativeWeakMap<object, Node | undefined>();
+/** The parameter names each processor was given, as the native converted them. */
+const parameterNames = new NativeWeakMap<object, string[][]>();
+/** Whether the engine has `date:date-time()`, once asked. */
+let dateTimeSupported: boolean | undefined;
 
-/**
- * Matches ISO 8601 datetimes that carry an explicit offset (or Z), with an
- * optional fractional-seconds part. Only offset-bearing datetimes are EXSLT
- * date-time candidates; bare local datetimes can't leak a zone.
- */
-const ISO_DATETIME = /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})/g;
-
-function pad2(n: number): string {
-  return stringPadStart(NativeString(n), 2, "0");
-}
-
-/** Format an offset (minutes east of UTC) as an ISO `±HH:MM` string. */
-function isoOffset(offsetMinutes: number): string {
-  const sign = offsetMinutes >= 0 ? "+" : "-";
-  const abs = MathAbs(offsetMinutes);
-  const hours = MathFloor(abs / 60);
-  const minutes = MathRound(abs % 60);
-  return `${sign}${pad2(hours)}:${pad2(minutes)}`;
+/** `date:date-time()` for the current instant in the spoofed zone, or null. */
+function spoofedNow(): string | null {
+  if (!timezoneData) return null;
+  const now = new OriginalDate();
+  const parts = resolvePartsForDate(now, timezoneData.identifier);
+  if (!parts) return null;
+  const epoch = dateGetTime(now);
+  return formatExsltDateTime({
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hour: parts.hour,
+    minute: parts.minute,
+    second: parts.second,
+    millisecond: ((epoch % 1000) + 1000) % 1000,
+    offsetMinutes: getIntlBasedOffset(now, timezoneData.identifier, timezoneData.offset),
+  });
 }
 
 /**
- * Rewrite a single ISO datetime string into the spoofed timezone, but only
- * when it represents the current instant (a `date:date-time()` value).
- * Returns the original string unchanged otherwise.
+ * A deep copy of `node` that keeps its ancestors (their namespace declarations
+ * and the document's base URI): the tree above it is copied too, down to the
+ * document or to the element just below a fragment or shadow root.
  */
-function rewriteIsoDatetime(match: string, fractional: string | undefined): string {
-  if (!timezoneData) return match;
-
-  // Parse the full ISO string (with its real offset) to an absolute instant.
-  const instant = new OriginalDate(match);
-  const epoch = dateGetTime(instant);
-  if (!NumberIsFinite(epoch)) return match;
-
-  // Gate: only rewrite values that are "now". Legitimate content datetimes
-  // are astronomically unlikely to sit within 10s of the current instant AND
-  // carry an offset, so this avoids corrupting real transformed data.
-  if (MathAbs(epoch - dateGetTime(new OriginalDate())) > NOW_THRESHOLD_MS) {
-    return match;
+function copyInContext(node: Node): Node {
+  let top = node;
+  let parent = parentNodeOf(top);
+  while (parent !== null && nodeTypeOf(parent) !== 11) {
+    top = parent;
+    parent = parentNodeOf(top);
   }
-
-  const parts = resolvePartsForDate(instant, timezoneData.identifier);
-  if (!parts) return match;
-
-  const spoofedOffset = getIntlBasedOffset(instant, timezoneData.identifier, timezoneData.offset);
-
-  // Milliseconds are timezone-independent, so preserve the original fractional
-  // part verbatim rather than recomputing it.
-  const frac = fractional ?? "";
-  return (
-    `${stringPadStart(NativeString(parts.year), 4, "0")}-${pad2(parts.month)}-${pad2(parts.day)}` +
-    `T${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}${frac}` +
-    isoOffset(spoofedOffset)
-  );
-}
-
-/** Walk a transform result's text nodes and rewrite any EXSLT "now" datetimes. */
-function rewriteResultDates(node: Node): void {
-  if (node.nodeType === 3 /* TEXT_NODE */) {
-    const text = node.nodeValue;
-    if (text && stringIndexOf(text, "T") !== -1) {
-      ISO_DATETIME.lastIndex = 0;
-      if (regExpTest(ISO_DATETIME, text)) {
-        ISO_DATETIME.lastIndex = 0;
-        node.nodeValue = stringReplace(text, ISO_DATETIME, (m, _y, _mo, _d, _h, _mi, _s, frac) =>
-          rewriteIsoDatetime(m, frac as string | undefined)
-        );
-      }
-    }
-    return;
+  const path: number[] = [];
+  for (let at: Node = node; at !== top; at = parentNodeOf(at) as Node) {
+    let index = 0;
+    for (let s = previousSiblingOf(at); s !== null; s = previousSiblingOf(s)) index++;
+    arrayPush(path, index);
   }
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    rewriteResultDates(child);
+  let copy: Node = nodeCloneNode(top, true);
+  for (let k = path.length - 1; k >= 0; k--) {
+    let child = firstChildOf(copy) as Node;
+    for (let i = path[k]; i > 0; i--) child = nextSiblingOf(child) as Node;
+    copy = child;
   }
+  return copy;
 }
 
 /**
@@ -150,22 +135,149 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
     const proto = ProcessorCtor?.prototype;
     if (!proto) return;
 
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- detached, re-bound via .call(this)
+    /* eslint-disable @typescript-eslint/unbound-method -- detached, re-bound via callNative */
+    const originalImportStylesheet = proto.importStylesheet;
+    const originalReset = proto.reset;
+    const originalSetParameter = proto.setParameter;
+    const originalGetParameter = proto.getParameter;
     const originalTransformToFragment = proto.transformToFragment;
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- detached, re-bound via .call(this)
     const originalTransformToDocument = proto.transformToDocument;
+    /* eslint-enable @typescript-eslint/unbound-method */
+
+    /**
+     * Whether this engine has `date:date-time()` (Firefox does, WebKit
+     * doesn't): asked once, the first time a stylesheet calls it. Where it
+     * doesn't, the stylesheet stays as written, so it fails as it does natively.
+     */
+    const engineHasDateTime = (): boolean => {
+      if (dateTimeSupported === undefined) {
+        dateTimeSupported = false;
+        try {
+          const probe = domParserParseFromString(
+            new NativeDOMParser(),
+            `<xsl:stylesheet version="1.0" xmlns:xsl="${XSLT_NS}" xmlns:date="${EXSLT_DATES_NS}">` +
+              `<xsl:template match="/"><r><xsl:value-of select="date:date-time()"/></r></xsl:template>` +
+              `</xsl:stylesheet>`,
+            "text/xml"
+          );
+          const processor = nativeConstruct(ProcessorCtor, []);
+          callNative(originalImportStylesheet, processor, [probe]);
+          const result = callNative<Document | null>(originalTransformToDocument, processor, [
+            probe,
+          ]);
+          const root = result ? documentElementOf(result) : null;
+          const text = root ? textContentOf(root) : null;
+          dateTimeSupported = text !== null && text.length > 0;
+        } catch {
+          // No processor, or no such function.
+        }
+      }
+      return dateTimeSupported;
+    };
+
+    /**
+     * A processor that runs `page`'s transform with the spoofed time, or null
+     * when the page's own processor can run it as it is.
+     */
+    const spoofingProcessor = (page: unknown): XSLTProcessor | null => {
+      if (!spoofingEnabled || !timezoneData) return null;
+      const style = weakMapGet(stylesheets, page as object);
+      if (style === undefined || !stylesheetCallsDateTime(style)) return null;
+      if (!engineHasDateTime()) return null;
+      const now = spoofedNow();
+      if (now === null) return null;
+      const copy = copyInContext(style);
+      rewriteStylesheetTree(copy, now);
+      const processor = nativeConstruct(ProcessorCtor, []);
+      callNative(originalImportStylesheet, processor, [copy]);
+      const names = weakMapGet(parameterNames, page as object);
+      if (names !== undefined) {
+        for (let i = 0; i < names.length; i++) {
+          const value: unknown = callNative(originalGetParameter, page, [names[i][0], names[i][1]]);
+          if (value === null || value === undefined) continue;
+          callNative(originalSetParameter, processor, [
+            names[i][0],
+            names[i][1],
+            ArrayIsArray(value) ? sequenceOf(value) : value,
+          ]);
+        }
+      }
+      return processor;
+    };
+
+    /** The transform `original` on the spoofing processor, else on the page's. */
+    const transform = <R>(
+      original: (...args: never[]) => unknown,
+      page: unknown,
+      args: IArguments
+    ): R => {
+      let processor: XSLTProcessor | null = null;
+      try {
+        processor = spoofingProcessor(page);
+      } catch (err) {
+        logger.debug("XSLT stylesheet rewrite failed:", err);
+      }
+      if (processor !== null) {
+        try {
+          return callNative<R>(original, processor, args);
+        } catch {
+          // The page's processor below gives the page its own result or error.
+        }
+      }
+      return callNative<R>(original, page, args);
+    };
+
+    installOverride(proto, "importStylesheet", function (this: XSLTProcessor, _style: Node): void {
+      callNative<void>(originalImportStylesheet, this, arguments);
+      weakMapSet(stylesheets, this, argAt(arguments, 0) as Node);
+    });
+
+    installOverride(proto, "reset", function (this: XSLTProcessor): void {
+      callNative<void>(originalReset, this, arguments);
+      weakMapSet(stylesheets, this, undefined);
+      weakMapSet(parameterNames, this, undefined as unknown as string[][]);
+    });
+
+    installOverride(
+      proto,
+      "setParameter",
+      function (this: XSLTProcessor, _namespaceURI: string, _localName: string, _value: unknown) {
+        if (arguments.length < 3) return callNative<void>(originalSetParameter, this, arguments);
+        // The receiver is checked before the arguments are converted, as the
+        // native does: this throws only for something that isn't a processor.
+        try {
+          callNative(originalGetParameter, this, ["", ""]);
+        } catch {
+          return callNative<void>(originalSetParameter, this, arguments);
+        }
+        // Converted once, here, as WebIDL would (null namespace is ""), so the
+        // names can be given to the spoofing processor without converting the
+        // page's values again.
+        const ns = argAt(arguments, 0);
+        const namespaceURI = ns === null ? "" : `${ns as string}`;
+        const localName = `${argAt(arguments, 1) as string}`;
+        callNative<void>(originalSetParameter, this, [
+          namespaceURI,
+          localName,
+          argAt(arguments, 2),
+        ]);
+        let names = weakMapGet(parameterNames, this);
+        if (names === undefined) {
+          names = [];
+          weakMapSet(parameterNames, this, names);
+        }
+        for (let i = 0; i < names.length; i++) {
+          if (names[i][0] === namespaceURI && names[i][1] === localName) return;
+        }
+        arrayPush(names, [namespaceURI, localName]);
+      }
+    );
 
     installOverride(
       proto,
       "transformToFragment",
       function (this: XSLTProcessor, _source: Node, _output: Document): DocumentFragment {
-        const result = callNative<DocumentFragment>(originalTransformToFragment, this, arguments);
-        try {
-          if (spoofingEnabled && timezoneData && result) rewriteResultDates(result);
-        } catch (err) {
-          logger.warn("transformToFragment EXSLT rewrite failed:", err);
-        }
-        return result;
+        return transform<DocumentFragment>(originalTransformToFragment, this, arguments);
       }
     );
 
@@ -173,13 +285,7 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
       proto,
       "transformToDocument",
       function (this: XSLTProcessor, _source: Node): Document {
-        const result = callNative<Document>(originalTransformToDocument, this, arguments);
-        try {
-          if (spoofingEnabled && timezoneData && result) rewriteResultDates(result);
-        } catch (err) {
-          logger.warn("transformToDocument EXSLT rewrite failed:", err);
-        }
-        return result;
+        return transform<Document>(originalTransformToDocument, this, arguments);
       }
     );
 

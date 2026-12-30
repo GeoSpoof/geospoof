@@ -623,6 +623,76 @@ export const urlHref = ((): ((self: unknown) => string) => {
   return getter<string>(proto ?? undefined, "href");
 })();
 
+// Stylesheet trees (`xslt-date-rewrite.ts`), read and changed with the natives.
+export const firstChildOf = getter<ChildNode | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "firstChild"
+);
+export const nextSiblingOf = getter<ChildNode | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "nextSibling"
+);
+export const previousSiblingOf = getter<ChildNode | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "previousSibling"
+);
+export const elementNamespaceOf = getter<string | null>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "namespaceURI"
+);
+export const elementLocalNameOf = getter<string>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "localName"
+);
+export const attributesOf = getter<NamedNodeMap>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "attributes"
+);
+export const namedNodeMapLength = getter<number>(
+  typeof NamedNodeMap === "function" ? NamedNodeMap.prototype : undefined,
+  "length"
+);
+export const namedNodeMapItem = uncurry(
+  typeof NamedNodeMap === "function" ? NamedNodeMap.prototype : undefined,
+  "item"
+) as unknown as (map: NamedNodeMap, index: number) => Attr | null;
+export const attrNamespaceOf = getter<string | null>(
+  typeof Attr === "function" ? Attr.prototype : undefined,
+  "namespaceURI"
+);
+export const attrLocalNameOf = getter<string>(
+  typeof Attr === "function" ? Attr.prototype : undefined,
+  "localName"
+);
+export const attrValueOf = getter<string>(
+  typeof Attr === "function" ? Attr.prototype : undefined,
+  "value"
+);
+const attrValueSetter =
+  typeof Attr === "function" ? nativeGetDescriptor(Attr.prototype, "value")?.set : undefined;
+export function attrSetValue(attr: Attr, value: string): void {
+  reflectApply(attrValueSetter as AnyFn, attr, [value]);
+}
+export const nodeLookupNamespaceURI = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "lookupNamespaceURI"
+) as unknown as (node: Node, prefix: string | null) => string | null;
+export const textContentOf = getter<string | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "textContent"
+);
+export const NativeDOMParser = (
+  typeof DOMParser === "undefined" ? undefined : DOMParser
+) as typeof DOMParser;
+export const domParserParseFromString = uncurry(
+  typeof DOMParser === "function" ? DOMParser.prototype : undefined,
+  "parseFromString"
+) as unknown as (parser: DOMParser, text: string, type: DOMParserSupportedType) => Document;
+export const nodeCloneNode = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "cloneNode"
+) as unknown as <T extends Node>(node: T, deep: boolean) => T;
+
 /** The frame's window, read with the native getter captured before the override. */
 export const contentWindowOf = getter<Window | null>(
   typeof HTMLIFrameElement === "function" ? HTMLIFrameElement.prototype : undefined,
