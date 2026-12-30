@@ -47,7 +47,7 @@ class FirefoxLikeXHR {
   getResponseHeader(name: string): string | null {
     if (!this.entry) return null;
     if (name.toLowerCase() === "content-length") {
-      return hideLength ? null : String(this.entry.bytes.length);
+      return hideLength ? null : String(this.entry.bytes.byteLength);
     }
     if (name.toLowerCase() !== "content-type") return null;
     return this.override ?? this.entry.type;
@@ -170,6 +170,42 @@ describe("readBlobUrlBytes", () => {
       }
     }
   );
+  test("runs no index setter or length getter a page put on a prototype", async () => {
+    const { readBlobUrlBytes } = await load();
+    const text = sheet("é あ");
+    const inputs = [utf8(text), [0xef, 0xbb, 0xbf, ...utf8(text)], utf16(text, true)];
+    const urls = inputs.map(bytesUrl);
+    // A string, not an array: pushing onto an array would run the setters.
+    let hits = "";
+    // Results in a plain object, which the armed Array.prototype setters don't reach.
+    const results: Record<number, number[] | null> = {};
+    for (const key of ["0", "3"]) {
+      Object.defineProperty(Array.prototype, key, {
+        configurable: true,
+        set(this: unknown) {
+          if (this !== requests) hits += `Array.prototype[${key}] `;
+        },
+      });
+    }
+    Object.defineProperty(Uint8Array.prototype, "length", {
+      configurable: true,
+      get(this: Uint8Array) {
+        hits += "Uint8Array.prototype.length ";
+        return this.byteLength;
+      },
+    });
+    try {
+      for (let i = 0; i < urls.length; i++) results[i] = readBlobUrlBytes(urls[i]);
+    } finally {
+      delete (Array.prototype as unknown as Record<string, unknown>)["0"];
+      delete (Array.prototype as unknown as Record<string, unknown>)["3"];
+      delete (Uint8Array.prototype as unknown as Record<string, unknown>).length;
+    }
+    expect(hits).toBe("");
+    expect(results[0]).toEqual(inputs[0]);
+    expect(results[1]).toEqual(inputs[1]);
+    expect(results[2]).toEqual([0xef, 0xbb, 0xbf, ...utf8(text)]);
+  });
   test("reads an ASCII stylesheet behind a byte order mark", async () => {
     const { readBlobUrlBytes } = await load();
     const { xmlReadings } = await import("@/shared/xslt-date-rewrite");
