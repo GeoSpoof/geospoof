@@ -78,6 +78,9 @@ export const NativeCustomEvent = (
 export const NativeDecodeURIComponent = (
   typeof decodeURIComponent === "undefined" ? undefined : decodeURIComponent
 ) as typeof decodeURIComponent;
+export const NativeEncodeURIComponent = (
+  typeof encodeURIComponent === "undefined" ? undefined : encodeURIComponent
+) as typeof encodeURIComponent;
 export const NativeError = (typeof Error === "undefined" ? undefined : Error) as typeof Error;
 /** Recognises a TypeError by prototype identity, not `instanceof` (no page `Symbol.hasInstance`). */
 export const TypeErrorPrototype: object = TypeError.prototype;
@@ -160,6 +163,42 @@ export function readBlobUrl(url: string): { text: string; type: string } | null 
     return null;
   }
 }
+/**
+ * The bytes behind a `blob:` URL, read synchronously, or null when it can't be
+ * read (revoked, another origin, or refused by `connect-src`). Where the bytes
+ * begin with a byte order mark, the request decodes them by it, as the engine
+ * does, and the result is that text as UTF-8 behind a UTF-8 byte order mark.
+ */
+export function readBlobUrlBytes(url: string): number[] | null {
+  if (!NativeXHR || !xhrResponseText) return null;
+  try {
+    const request = new (NativeXHR as typeof XMLHttpRequest)();
+    xhrOpen(request, "GET", url, false);
+    // Each byte as one character (0x80-0xff as U+F780-U+F7FF), unless a byte
+    // order mark chose the decoding.
+    xhrOverrideMimeType(request, "text/plain;charset=x-user-defined");
+    xhrSend(request);
+    const text = reflectApply(xhrResponseText as AnyFn, request, []) as string;
+    const size = xhrGetResponseHeader(request, "content-length");
+    let decoded = size !== null && NativeNumber(size) !== text.length;
+    // Filled with arrayPush and measured with the captured length getter, so
+    // no index setter or getter a page put on a prototype runs.
+    const out: number[] = [];
+    for (let i = 0; i < text.length && !decoded; i++) {
+      const c = stringCharCodeAt(text, i);
+      if (c >= 0x80 && (c < 0xf780 || c > 0xf7ff)) decoded = true;
+      arrayPush(out, c & 0xff);
+    }
+    if (!decoded) return out;
+    const utf8 = textEncoderEncode(new NativeTextEncoder(), text);
+    const marked: number[] = [0xef, 0xbb, 0xbf];
+    const length = typedArrayLengthOf(utf8);
+    for (let i = 0; i < length; i++) arrayPush(marked, utf8[i]);
+    return marked;
+  } catch {
+    return null;
+  }
+}
 export const NativeUint8Array = (
   typeof Uint8Array === "undefined" ? undefined : Uint8Array
 ) as typeof Uint8Array;
@@ -167,6 +206,10 @@ export const NativeTextDecoder = (
   typeof TextDecoder === "undefined" ? undefined : TextDecoder
 ) as typeof TextDecoder;
 export const textDecoderDecode = uncurry(NativeTextDecoder?.prototype, "decode");
+const NativeTextEncoder = (
+  typeof TextEncoder === "undefined" ? undefined : TextEncoder
+) as typeof TextEncoder;
+const textEncoderEncode = uncurry(NativeTextEncoder?.prototype, "encode");
 export const StringFromCharCode = String.fromCharCode;
 export const NativeUint32Array = (
   typeof Uint32Array === "undefined" ? undefined : Uint32Array
@@ -238,6 +281,9 @@ function eventTargetProto(): EventTarget | undefined {
 const eventProto = eventTargetProto();
 
 export const eventTargetAddEventListener = uncurry(eventProto, "addEventListener");
+export const mapClear = uncurry(Map.prototype, "clear") as unknown as <K, V>(
+  map: Map<K, V>
+) => void;
 export const mapDelete = uncurry(Map.prototype, "delete") as unknown as <K>(
   self: Map<K, unknown>,
   key: K
@@ -509,6 +555,10 @@ export const nativeCreateObjectURL = (typeof URL === "function" &&
 typeof URL.createObjectURL === "function"
   ? nativeBind(URL.createObjectURL, URL)
   : undefined) as unknown as (object: Blob | MediaSource) => string;
+export const nativeRevokeObjectURL = (typeof URL === "function" &&
+typeof URL.revokeObjectURL === "function"
+  ? nativeBind(URL.revokeObjectURL, URL)
+  : undefined) as unknown as (url: string) => void;
 
 export const objectHasOwnProperty = uncurry(Object.prototype, "hasOwnProperty");
 export const objectToString = uncurry(Object.prototype, "toString");
@@ -522,6 +572,11 @@ function getter<T>(proto: object | undefined, key: string): (self: unknown) => T
   const get = proto && nativeGetDescriptor(proto, key)?.get;
   return (get ? bound(functionCall, get as AnyFn) : undefined) as (self: unknown) => T;
 }
+/** `%TypedArray%.prototype.length`'s getter, which a page can't shadow on `Uint8Array.prototype`. */
+const typedArrayLengthOf = getter<number>(
+  typeof Uint8Array === "function" ? nativeGetProto(Uint8Array.prototype) : undefined,
+  "length"
+);
 
 /**
  * `Intl.Locale.prototype.baseName`'s getter, or `undefined` without
@@ -622,6 +677,116 @@ export const urlHref = ((): ((self: unknown) => string) => {
   while (proto !== null && !nativeGetDescriptor(proto, "href")) proto = nativeGetProto(proto);
   return getter<string>(proto ?? undefined, "href");
 })();
+
+// Stylesheet trees (`xslt-date-rewrite.ts`), read and changed with the natives.
+export const firstChildOf = getter<ChildNode | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "firstChild"
+);
+export const nextSiblingOf = getter<ChildNode | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "nextSibling"
+);
+export const previousSiblingOf = getter<ChildNode | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "previousSibling"
+);
+export const elementNamespaceOf = getter<string | null>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "namespaceURI"
+);
+export const elementLocalNameOf = getter<string>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "localName"
+);
+export const attributesOf = getter<NamedNodeMap>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "attributes"
+);
+export const namedNodeMapLength = getter<number>(
+  typeof NamedNodeMap === "function" ? NamedNodeMap.prototype : undefined,
+  "length"
+);
+export const namedNodeMapItem = uncurry(
+  typeof NamedNodeMap === "function" ? NamedNodeMap.prototype : undefined,
+  "item"
+) as unknown as (map: NamedNodeMap, index: number) => Attr | null;
+export const attrNamespaceOf = getter<string | null>(
+  typeof Attr === "function" ? Attr.prototype : undefined,
+  "namespaceURI"
+);
+export const attrLocalNameOf = getter<string>(
+  typeof Attr === "function" ? Attr.prototype : undefined,
+  "localName"
+);
+export const attrValueOf = getter<string>(
+  typeof Attr === "function" ? Attr.prototype : undefined,
+  "value"
+);
+const attrValueSetter =
+  typeof Attr === "function" ? nativeGetDescriptor(Attr.prototype, "value")?.set : undefined;
+export function attrSetValue(attr: Attr, value: string): void {
+  reflectApply(attrValueSetter as AnyFn, attr, [value]);
+}
+export const textContentOf = getter<string | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "textContent"
+);
+export const baseURIOf = getter<string>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "baseURI"
+);
+export const NativeXMLSerializer = (
+  typeof XMLSerializer === "undefined" ? undefined : XMLSerializer
+) as typeof XMLSerializer;
+export const xmlSerializerSerializeToString = uncurry(
+  typeof XMLSerializer === "function" ? XMLSerializer.prototype : undefined,
+  "serializeToString"
+) as unknown as (serializer: XMLSerializer, node: Node) => string;
+export const NativeDOMParser = (
+  typeof DOMParser === "undefined" ? undefined : DOMParser
+) as typeof DOMParser;
+export const domParserParseFromString = uncurry(
+  typeof DOMParser === "function" ? DOMParser.prototype : undefined,
+  "parseFromString"
+) as unknown as (parser: DOMParser, text: string, type: DOMParserSupportedType) => Document;
+export const nodeCloneNode = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "cloneNode"
+) as unknown as <T extends Node>(node: T, deep: boolean) => T;
+
+export const ownerDocumentOf = getter<Document | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "ownerDocument"
+);
+export const elementPrefixOf = getter<string | null>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "prefix"
+);
+export const documentCreateElementNS = uncurry(
+  typeof Document === "function" ? Document.prototype : undefined,
+  "createElementNS"
+) as unknown as (doc: Document, namespace: string | null, qualifiedName: string) => Element;
+export const elementSetAttribute = uncurry(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "setAttribute"
+) as unknown as (el: Element, name: string, value: string) => void;
+export const nodeInsertBefore = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "insertBefore"
+) as unknown as (parent: Node, node: Node, child: Node | null) => Node;
+export const nodeAppendChild = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "appendChild"
+) as unknown as (parent: Node, node: Node) => Node;
+export const nodeReplaceChild = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "replaceChild"
+) as unknown as (parent: Node, node: Node, child: Node) => Node;
+export const mutationObserverTakeRecords = uncurry(
+  typeof MutationObserver === "function" ? MutationObserver.prototype : undefined,
+  "takeRecords"
+) as unknown as (observer: MutationObserver) => MutationRecord[];
 
 /** The frame's window, read with the native getter captured before the override. */
 export const contentWindowOf = getter<Window | null>(
