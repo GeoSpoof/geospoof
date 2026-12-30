@@ -40,6 +40,7 @@ import {
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, originalFunctionToString } from "./state";
+import { brandErrorPrototype, isBrandError } from "./date-receiver";
 
 /**
  * This injected script's own URL, captured once at module load from a throwaway
@@ -152,6 +153,29 @@ export function getSelfScriptUrl(): string | null {
  * its parent's patch collects into its own.
  */
 let overrideCollector: AnyFunction[] | null = null;
+
+/** Frame patches under way (see {@link installFramePass}). */
+let framePasses = 0;
+
+/** Run `install`, a frame's patch, as one: see installingTopRealm. */
+export function installFramePass(install: () => void): void {
+  framePasses++;
+  try {
+    install();
+  } finally {
+    framePasses--;
+  }
+}
+
+/**
+ * Whether an override is being installed in the top realm's own pass, at
+ * document start, where the natives it replaces are the engine's. A frame
+ * holds whatever the page around it left there, so nothing of the frame's is
+ * called unless the page's call reaches it.
+ */
+function installingTopRealm(): boolean {
+  return framePasses === 0;
+}
 
 /**
  * The source text of each function this script registers outside a frame
@@ -399,24 +423,36 @@ export function isConstructible(fn: unknown): boolean {
 /**
  * A native a wrapper hands a call back to when the native refuses the
  * receiver. `rejects` answers, with no side effect, whether `native` throws
- * for that receiver before it reads any argument.
+ * for that receiver before it reads any argument. `brandError` is the
+ * prototype of the error `native` throws for a receiver it refuses
+ * (brandErrorPrototype): only that error is handed back.
  */
 export interface ReceiverRetry {
   native: AnyFunction;
   rejects: (self: unknown) => boolean;
+  brandError: object | null;
 }
 
 /**
- * Whether the realm's native getter `get` throws for `self`. A getter reads no
- * argument, so the call has no effect beyond its answer.
+ * A receiver test for {@link installOverride}'s `rejects`: whether the realm's
+ * native `native`, called on a receiver with `args`, refuses it. Only its brand
+ * error counts, so any other error (a stack overflow, for one) reads as "not
+ * refused". For a call with no effect beyond its answer: a getter, or a method
+ * given arguments it ignores. Undefined outside the top realm's own pass
+ * (installingTopRealm).
  */
-function getterRejects(get: AnyFunction): (self: unknown) => boolean {
+export function nativeRejects(
+  native: AnyFunction,
+  args: unknown[]
+): ((self: unknown) => boolean) | undefined {
+  if (!installingTopRealm()) return undefined;
+  const brandError = brandErrorPrototype(native);
   return (self) => {
     try {
-      nativeApply(get, self, []);
+      nativeApply(native, self, args);
       return false;
-    } catch {
-      return true;
+    } catch (e) {
+      return isBrandError(e, brandError);
     }
   };
 }
@@ -460,11 +496,20 @@ export function stripConstruct(fn: AnyFunction, retry?: ReceiverRetry): AnyFunct
         //
         // JavaScriptCore: a receiver the native refuses goes back to the native,
         // called in tail position (the bundle is strict), so the native's error
-        // is thrown from the page's own call and reaches the page's error
-        // listeners as it would with no extension.
-        if (__SAFARI__ && retry !== undefined && retry.rejects(this)) {
+        // is thrown from the page's own call. Only the native's brand error, for
+        // a receiver the native refuses, is handed back; anything the decision
+        // itself throws leaves the original error to be scrubbed below.
+        if (__SAFARI__ && retry !== undefined) {
+          let handBack = false;
+          try {
+            handBack = retry.rejects(this) && isBrandError(err, retry.brandError);
+          } catch {
+            // The original error is reported.
+          }
+          // This call's arguments object: its length and entries are own
+          // properties, so handing it over runs no page code.
           // eslint-disable-next-line @typescript-eslint/no-unsafe-return, prefer-rest-params
-          return nativeApply(retry.native, this, arraySlice(arguments as unknown as unknown[]));
+          if (handBack) return nativeApply(retry.native, this, arguments as unknown as unknown[]);
         }
         stripExtensionFramesFromStack(err);
         throw err;
@@ -536,8 +581,15 @@ export function installOverride(
     if (protoDesc && !protoDesc.configurable) {
       finalFn = stripConstruct(
         overrideFn,
-        __SAFARI__ && rejects !== undefined && typeof original === "function"
-          ? { native: original as AnyFunction, rejects }
+        __SAFARI__ &&
+          rejects !== undefined &&
+          typeof original === "function" &&
+          installingTopRealm()
+          ? {
+              native: original as AnyFunction,
+              rejects,
+              brandError: brandErrorPrototype(original as AnyFunction),
+            }
           : undefined
       );
     }
@@ -745,10 +797,12 @@ export function installScrubbedAccessor(
   if (get) {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- the realm's native getter, called with a receiver
     const nativeGet = originalDescriptor?.get as AnyFunction | undefined;
+    const rejects =
+      __SAFARI__ && typeof nativeGet === "function" ? nativeRejects(nativeGet, []) : undefined;
     const wrappedGet = stripConstruct(
       get,
-      __SAFARI__ && typeof nativeGet === "function"
-        ? { native: nativeGet, rejects: getterRejects(nativeGet) }
+      rejects !== undefined && nativeGet !== undefined
+        ? { native: nativeGet, rejects, brandError: brandErrorPrototype(nativeGet) }
         : undefined
     );
     // The MASK name drops the `get ` prefix on engines whose native accessors do
@@ -785,6 +839,8 @@ export function initFunctionMasking(): void {
   const splitParts = stringSplit(numberSrc, "Number");
   const nativeP1 = splitParts[0] ?? "function ";
   const nativeP2 = splitParts[1] ?? "() { [native code] }";
+  // The error the native toString throws for a receiver that isn't a function.
+  const toStringBrandError = __SAFARI__ ? brandErrorPrototype(originalFunctionToString) : null;
 
   // Method shorthand has no `prototype`, no `[[Construct]]`, and
   // `.arguments`/`.caller` throw TypeError — matching native methods
@@ -820,9 +876,18 @@ export function initFunctionMasking(): void {
       try {
         source = nativeCall(originalFunctionToString, this);
       } catch (err) {
-        // JavaScriptCore: the native again, in tail position, so its error is
-        // thrown from the page's own call (see stripConstruct).
-        if (__SAFARI__) return nativeCall(originalFunctionToString, this);
+        // JavaScriptCore: for a receiver the native refuses (its brand error),
+        // the native again, in tail position, so its error is thrown from the
+        // page's own call (see stripConstruct).
+        if (__SAFARI__) {
+          let handBack = false;
+          try {
+            handBack = isBrandError(err, toStringBrandError);
+          } catch {
+            // The original error is reported.
+          }
+          if (handBack) return nativeCall(originalFunctionToString, this);
+        }
         stripExtensionFramesFromStack(err);
         throw err;
       }
