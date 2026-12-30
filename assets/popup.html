@@ -201,6 +201,7 @@
               <div class="location-name" id="locationName" data-i18n="location_none">
                 No location set
               </div>
+              <div class="location-address" id="locationAddress" hidden></div>
               <div class="location-coords" id="locationCoords">—</div>
             </div>
             <button
@@ -1796,6 +1797,15 @@
                   </option>
                 </select>
               </label>
+              <div class="toggle-section">
+                <label class="toggle-label" for="showAddressToggle">
+                  <span data-i18n="advanced_showAddress">Show full address</span>
+                  <div class="toggle-wrapper">
+                    <input type="checkbox" role="switch" id="showAddressToggle" checked />
+                    <span class="toggle-slider"></span>
+                  </div>
+                </label>
+              </div>
               <div class="toggle-section">
                 <label class="toggle-label" for="debugLoggingToggle">
                   <span data-i18n="advanced_debugLogging">Debug Logging</span>

@@ -11,6 +11,7 @@ import { announce } from "./announce";
 import { updateStatusBadge, renderWebRTCDetails, clearChildren } from "./ui";
 import { handleVpnSync } from "./vpn-sync";
 import { wireEarlyProtectionToggle } from "./early-protection";
+import { wireShowAddressToggle } from "./place-lines";
 import { wireDebuggerModeToggle } from "./debugger-mode";
 import { applyI18n, t, initI18n, resetI18nOverride, browserUiLanguage } from "./i18n";
 import { localizeWebsiteLinks } from "./website-links";
@@ -572,6 +573,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Wire the Firefox-only "Instant timezone protection" off switch. Compiles
   // out / no-ops elsewhere.
   wireEarlyProtectionToggle();
+  wireShowAddressToggle();
 
   // Wire the Chrome-only "Browser-level spoofing" (chrome.debugger) toggle.
   // Compiles out / no-ops elsewhere.
