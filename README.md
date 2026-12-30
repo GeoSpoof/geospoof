@@ -175,7 +175,7 @@ When protection is enabled, GeoSpoof overrides browser APIs synchronously at `do
 - **Date & Timezone** — `Date` constructor, `Date.parse`, all `Date.prototype` getters and formatters, `getTimezoneOffset`
 - **Intl** — `Intl.DateTimeFormat` constructor and `resolvedOptions`
 - **Temporal** — `Temporal.Now.*` (feature-detected)
-- **XSLT / EXSLT** — `XSLTProcessor` transforms run a copy of the stylesheet whose EXSLT `date:date-time()` calls are the spoofed instant, and stylesheets Firefox fetches itself are rewritten the same way as they arrive (Firefox, where available)
+- **XSLT / EXSLT** — `XSLTProcessor` compiles a copy of the stylesheet whose EXSLT `date:date-time()` calls read the spoofed instant, and stylesheets Firefox fetches itself are rewritten as they arrive (Firefox, where available)
 - **Workers** — `Worker`, `SharedWorker`, and `navigator.serviceWorker.register` wrapped to propagate the spoofed timezone into worker scopes (URL-based worker coverage is the Firefox `webRequest.filterResponseData` path; inline/blob workers are covered on every engine)
 - **WebRTC** — via browser privacy API, no script injection needed
 - **Locale** (opt-in, see [Reported Language](#reported-language-opt-in)) — `navigator.language`, `navigator.languages`, the default locale of every `Intl` constructor (`DateTimeFormat`, `NumberFormat`, `Collator`, `RelativeTimeFormat`, `ListFormat`, `PluralRules`, `DisplayNames`, `Segmenter`, `DurationFormat`) plus their `resolvedOptions()`, `toLocaleString` on `Date`/`Number`/`BigInt`/`Array`, `String.prototype.localeCompare`/`toLocaleUpperCase`/`toLocaleLowerCase`, and the `Accept-Language` request header

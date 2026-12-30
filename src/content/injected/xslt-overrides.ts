@@ -9,72 +9,65 @@
  * take the value apart, so the result of a transform can't be repaired
  * afterwards.
  *
- * So the stylesheet itself asks for the spoofed time. `importStylesheet` is
- * recorded; at each transform, when spoofing is on and the stylesheet calls
- * `date:date-time()`, a copy of it with each call replaced by the spoofed
- * instant (`xslt-date-rewrite.ts`) is compiled into a second native processor,
- * given the page's parameters, and that processor runs the transform. The copy
- * is taken from the stylesheet as it is at that moment, as the engine itself
- * recompiles a stylesheet whose tree changed. Anything that fails on that path
- * falls back to the page's own processor, so a transform never fails because of
- * GeoSpoof. Stylesheets without the call run on the page's processor untouched.
+ * So the stylesheet itself asks for the spoofed time. When spoofing is on and a
+ * stylesheet calls `date:date-time()` (itself, or in a stylesheet it imports
+ * from a `blob:` or `data:` URL), the page's processor compiles a copy of it
+ * instead, in which each call reads a global parameter of GeoSpoof's, set to the
+ * spoofed instant for each transform (`xslt-date-rewrite.ts`). The page's
+ * processor runs every transform itself, so a transform gives what the browser
+ * gives in the spoofed zone, errors included, and the stylesheet is compiled,
+ * and its imports loaded, as often as natively. When the page's stylesheet
+ * changes after it was imported, the copy is made again before the next
+ * transform, as the engine recompiles a stylesheet whose document changed.
  *
  * EXSLT dates are Gecko-only in practice (Chromium has no `XSLTProcessor`, and
  * WebKit has no EXSLT dates), so elsewhere nothing is rewritten.
  */
-
 import {
-  ArrayIsArray,
-  NativeAtob,
+  MathFloor,
   NativeBlob,
-  NativeDecodeURIComponent,
   NativeEncodeURIComponent,
-  NativeMap,
-  NativeTextDecoder,
-  NativeURL,
-  NativeUint8Array,
+  NativeMutationObserver,
   NativeWeakMap,
-  NativeXMLSerializer,
+  ArrayIsArray,
   argAt,
   arrayPush,
   attrLocalNameOf,
   attrNamespaceOf,
-  attrSetValue,
   attrValueOf,
   attributesOf,
   bareObject,
-  baseURIOf,
-  elementLocalNameOf,
-  elementNamespaceOf,
-  mapClear,
-  mapGet,
-  mapHas,
-  mapSet,
-  namedNodeMapItem,
-  namedNodeMapLength,
-  nativeCreateObjectURL,
-  nativeRevokeObjectURL,
-  readBlobUrl,
-  stringCharCodeAt,
-  stringIndexOf,
-  stringSlice,
-  stringStartsWith,
-  stringToLowerCase,
-  textDecoderDecode,
-  urlHref,
-  xmlSerializerSerializeToString,
-  NativeDOMParser,
   dateGetTime,
+  documentCreateElementNS,
   documentElementOf,
   domParserParseFromString,
+  elementLocalNameOf,
+  elementNamespaceOf,
+  elementPrefixOf,
+  elementSetAttribute,
   firstChildOf,
+  mutationObserverDisconnect,
+  mutationObserverObserve,
+  mutationObserverTakeRecords,
+  namedNodeMapItem,
+  namedNodeMapLength,
   nativeConstruct,
+  nativeCreateObjectURL,
+  nativeRevokeObjectURL,
   nextSiblingOf,
+  nodeAppendChild,
   nodeCloneNode,
+  nodeInsertBefore,
+  nodeReplaceChild,
   nodeTypeOf,
+  numberToString,
+  NativeDOMParser,
+  ownerDocumentOf,
   parentNodeOf,
   previousSiblingOf,
+  readBlobUrlBytes,
   sequenceOf,
+  stringStartsWith,
   textContentOf,
   weakMapGet,
   weakMapSet,
@@ -82,23 +75,44 @@ import {
 import {
   EXSLT_DATES_NS,
   XSLT_NS,
+  blobOrDataImports,
+  dataUrlBytes,
   formatExsltDateTime,
-  rewriteStylesheetTree,
+  graphCallsDateTime,
+  newImportGraph,
+  parseStylesheetBytes,
+  rewriteStylesheetGraph,
   stylesheetCallsDateTime,
+  type ImportGraph,
 } from "@/shared/xslt-date-rewrite";
 import { OriginalDate, spoofingEnabled, timezoneData } from "./state";
 import { getIntlBasedOffset, resolvePartsForDate } from "./timezone-helpers";
 import { callNative, installOverride } from "./function-masking";
+import { randomUnit } from "./safe-random";
 import { createLogger } from "@/shared/utils/debug-logger";
-
 const logger = createLogger("INJ");
 
-/** Each processor's imported stylesheet node, until `reset()`. */
-const stylesheets = new NativeWeakMap<object, Node | undefined>();
+/** What GeoSpoof knows about a processor's imported stylesheet, until `reset()`. */
+interface Imported {
+  /** The page's stylesheet node. */
+  style: Node;
+  /** Whether the page's processor holds GeoSpoof's copy of it. */
+  copy: boolean;
+  /** Whether the processor's stylesheet has to be compiled again before the next transform. */
+  stale: boolean;
+  /** Watches the page's stylesheet document while the processor holds the copy. */
+  observer: MutationObserver | null;
+  /** The blob: and data: stylesheets it imports, read once. */
+  graph: ImportGraph;
+}
+const imported = new NativeWeakMap<object, Imported>();
 /** The parameter names each processor was given, as the native converted them. */
 const parameterNames = new NativeWeakMap<object, string[][]>();
 /** Whether the engine has `date:date-time()`, once asked. */
 let dateTimeSupported: boolean | undefined;
+/** The name of the global parameter the copies read the instant from: random, so no stylesheet uses it. */
+const NOW_PARAM = `g${numberToString(MathFloor(randomUnit() * 2 ** 52), 36)}`;
+const NOW_REFERENCE = `$${NOW_PARAM}`;
 
 /** `date:date-time()` for the current instant in the spoofed zone, or null. */
 function spoofedNow(): string | null {
@@ -118,7 +132,6 @@ function spoofedNow(): string | null {
     offsetMinutes: getIntlBasedOffset(now, timezoneData.identifier, timezoneData.offset),
   });
 }
-
 /**
  * A deep copy of `node` that keeps its ancestors (their namespace declarations
  * and the document's base URI): the tree above it is copied too, down to the
@@ -145,137 +158,83 @@ function copyInContext(node: Node): Node {
   }
   return copy;
 }
-
-// ── Stylesheets imported from blob: and data: URLs ───────────────────
-//
-// The engine loads an `xsl:import` / `xsl:include` itself. One at a `blob:` or
-// `data:` URL never reaches the network, so it is read here, and in the copy
-// its URL is replaced by one of the same scheme holding the rewritten
-// stylesheet (its own such imports likewise). A URL's content never changes,
-// so what each one holds is read once.
-
-const MAX_IMPORT_DEPTH = 4;
-const IMPORT_CACHE_LIMIT = 64;
-/** The text at a blob: or data: URL, or null where it can't be read. */
-const importTexts = new NativeMap<string, string | null>();
-/** Whether the stylesheet at a blob: or data: URL, or one it imports, calls `date:date-time()`. */
-const importCalls = new NativeMap<string, boolean>();
-let importCacheCount = 0;
-
-function decodeDataUrl(url: string): string | null {
-  const comma = stringIndexOf(url, ",");
-  if (comma === -1) return null;
-  const meta = stringToLowerCase(stringSlice(url, 5, comma));
-  const body = stringSlice(url, comma + 1);
-  try {
-    if (stringSlice(meta, -7) !== ";base64") return NativeDecodeURIComponent(body);
-    const binary = NativeAtob(NativeDecodeURIComponent(body));
-    const bytes = new NativeUint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = stringCharCodeAt(binary, i);
-    return textDecoderDecode(new NativeTextDecoder(), bytes);
-  } catch {
-    return null;
-  }
+/** The stylesheet at a blob: or data: URL, read and decoded as the engine reads it, or null. */
+function readImport(url: string): Document | null {
+  return parseStylesheetBytes(
+    stringStartsWith(url, "blob:") ? readBlobUrlBytes(url) : dataUrlBytes(url)
+  );
 }
-
-function importText(url: string): string | null {
-  if (mapHas(importTexts, url)) return mapGet<string, string | null>(importTexts, url) ?? null;
-  const text = stringStartsWith(url, "blob:")
-    ? (readBlobUrl(url)?.text ?? null)
-    : decodeDataUrl(url);
-  if (++importCacheCount > IMPORT_CACHE_LIMIT) {
-    mapClear(importTexts);
-    mapClear(importCalls);
-    importCacheCount = 1;
-  }
-  mapSet(importTexts, url, text);
-  return text;
+/** A qualified name in the XSLT namespace with the prefix `like` uses for it. */
+function xsltName(like: Element, local: string): string {
+  const prefix = elementNamespaceOf(like) === XSLT_NS ? elementPrefixOf(like) : null;
+  return prefix === null ? local : `${prefix}:${local}`;
 }
-
-function parseStylesheet(text: string): Document | null {
-  const doc = domParserParseFromString(new NativeDOMParser(), text, "text/xml");
-  const root = documentElementOf(doc);
-  return root === null || elementLocalNameOf(root) === "parsererror" ? null : doc;
-}
-
-interface ImportLink {
-  attr: Attr;
-  url: string;
-}
-
-/** The `xsl:import` / `xsl:include` elements of the stylesheet at `node` that load a blob: or data: URL. */
-function blobOrDataImports(node: Node): ImportLink[] {
-  const out: ImportLink[] = [];
-  const root = nodeTypeOf(node) === 9 ? documentElementOf(node) : (node as Element);
-  if (root === null || nodeTypeOf(root) !== 1) return out;
-  for (let child = firstChildOf(root); child !== null; child = nextSiblingOf(child)) {
-    if (nodeTypeOf(child) !== 1 || elementNamespaceOf(child) !== XSLT_NS) continue;
-    const local = elementLocalNameOf(child);
-    if (local !== "import" && local !== "include") continue;
-    const attrs = attributesOf(child);
-    for (let a = 0; a < namedNodeMapLength(attrs); a++) {
-      const attr = namedNodeMapItem(attrs, a);
-      if (attr === null || attrNamespaceOf(attr) !== null || attrLocalNameOf(attr) !== "href") {
-        continue;
-      }
-      let url: string;
-      try {
-        url = urlHref(new NativeURL(attrValueOf(attr), baseURIOf(child)));
-      } catch {
-        continue;
-      }
-      if (stringStartsWith(url, "blob:") || stringStartsWith(url, "data:")) {
-        arrayPush(out, { attr, url });
-      }
-    }
-  }
-  return out;
-}
-
-/** Whether the stylesheet at `node`, or one it imports from a blob: or data: URL, calls `date:date-time()`. */
-function callsDateTime(node: Node, depth: number): boolean {
-  if (stylesheetCallsDateTime(node)) return true;
-  if (depth >= MAX_IMPORT_DEPTH) return false;
-  const links = blobOrDataImports(node);
-  for (let i = 0; i < links.length; i++) {
-    const url = links[i].url;
-    if (!mapHas(importCalls, url)) {
-      const text = importText(url);
-      const doc = text === null ? null : parseStylesheet(text);
-      mapSet(importCalls, url, doc !== null && callsDateTime(doc, depth + 1));
-    }
-    if (mapGet<string, boolean>(importCalls, url) === true) return true;
-  }
-  return false;
-}
-
 /**
- * Point each blob: or data: import of the stylesheet at `node` that calls
- * `date:date-time()` at a rewritten copy. Blob URLs made here go in `created`.
+ * Declare the parameter the rewritten calls read, at the top level of the
+ * stylesheet at `node` (after its imports, which must come first). A simplified
+ * stylesheet (a literal result element) has no top level, so it becomes the
+ * equivalent `xsl:stylesheet` with one template matching `/`. Returns the node
+ * to compile: `node`, or the new `xsl:stylesheet` where `node` was that element.
  */
-function rewriteImports(node: Node, now: string, depth: number, created: string[]): void {
-  if (depth >= MAX_IMPORT_DEPTH) return;
-  const links = blobOrDataImports(node);
-  for (let i = 0; i < links.length; i++) {
-    const { attr, url } = links[i];
-    if (mapGet<string, boolean>(importCalls, url) !== true) continue;
-    const text = importText(url);
-    const doc = text === null ? null : parseStylesheet(text);
-    if (doc === null) continue;
-    rewriteStylesheetTree(doc, now);
-    rewriteImports(doc, now, depth + 1, created);
-    const source = xmlSerializerSerializeToString(new NativeXMLSerializer(), doc);
-    let next: string;
-    if (stringStartsWith(url, "blob:")) {
-      next = nativeCreateObjectURL(
-        new NativeBlob(sequenceOf([source]), bareObject({ type: "text/xml" }))
-      );
-      arrayPush(created, next);
-    } else {
-      next = `data:text/xml;charset=utf-8,${NativeEncodeURIComponent(source)}`;
+function declareNowParam(node: Node): Node {
+  const root = nodeTypeOf(node) === 9 ? documentElementOf(node) : (node as Element);
+  if (root === null) return node;
+  const doc = ownerDocumentOf(root) as Document;
+  const local = elementLocalNameOf(root);
+  if (elementNamespaceOf(root) === XSLT_NS && (local === "stylesheet" || local === "transform")) {
+    const param = documentCreateElementNS(doc, XSLT_NS, xsltName(root, "param"));
+    elementSetAttribute(param, "name", NOW_PARAM);
+    let after: Node | null = firstChildOf(root);
+    for (let child = after; child !== null; child = nextSiblingOf(child)) {
+      if (
+        nodeTypeOf(child) === 1 &&
+        elementNamespaceOf(child) === XSLT_NS &&
+        elementLocalNameOf(child) === "import"
+      ) {
+        after = nextSiblingOf(child);
+      }
     }
-    attrSetValue(attr, next);
+    nodeInsertBefore(root, param, after);
+    return node;
   }
+  let version = "1.0";
+  const attrs = attributesOf(root);
+  for (let a = 0; a < namedNodeMapLength(attrs); a++) {
+    const attr = namedNodeMapItem(attrs, a);
+    if (attr && attrNamespaceOf(attr) === XSLT_NS && attrLocalNameOf(attr) === "version") {
+      version = attrValueOf(attr);
+    }
+  }
+  const parent = parentNodeOf(root);
+  if (parent === null) return node;
+  const sheet = documentCreateElementNS(doc, XSLT_NS, "xsl:stylesheet");
+  elementSetAttribute(sheet, "version", version);
+  const param = documentCreateElementNS(doc, XSLT_NS, "xsl:param");
+  elementSetAttribute(param, "name", NOW_PARAM);
+  nodeAppendChild(sheet, param);
+  const template = documentCreateElementNS(doc, XSLT_NS, "xsl:template");
+  elementSetAttribute(template, "match", "/");
+  nodeAppendChild(sheet, template);
+  nodeReplaceChild(parent, sheet, root);
+  nodeAppendChild(template, root);
+  return node === root ? sheet : node;
+}
+/** A new blob: or data: URL, like `url`'s, holding `source`. Blob URLs go in `created`. */
+function minter(created: string[]): (url: string, source: string) => string {
+  return (url, source) => {
+    if (!stringStartsWith(url, "blob:")) {
+      return `data:text/xml,${NativeEncodeURIComponent(source)}`;
+    }
+    const next = nativeCreateObjectURL(
+      new NativeBlob(sequenceOf([source]), bareObject({ type: "text/xml" }))
+    );
+    arrayPush(created, next);
+    return next;
+  };
+}
+/** Whether the stylesheet at `node` could ask for the time: it calls the function, or imports from blob: or data:. */
+function mayCallDateTime(node: Node): boolean {
+  return stylesheetCallsDateTime(node) || blobOrDataImports(node, null).length > 0;
 }
 
 /**
@@ -289,7 +248,6 @@ export function installXsltOverrides(): void {
   }
   installXsltOverridesOn(XSLTProcessor);
 }
-
 /**
  * Install the XSLT/EXSLT date-time overrides on a specific realm's
  * `XSLTProcessor` constructor. Exported so `iframe-patching.ts` can patch
@@ -301,20 +259,19 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
   try {
     const proto = ProcessorCtor?.prototype;
     if (!proto) return;
-
     /* eslint-disable @typescript-eslint/unbound-method -- detached, re-bound via callNative */
     const originalImportStylesheet = proto.importStylesheet;
     const originalReset = proto.reset;
     const originalSetParameter = proto.setParameter;
     const originalGetParameter = proto.getParameter;
+    const originalRemoveParameter = proto.removeParameter;
     const originalTransformToFragment = proto.transformToFragment;
     const originalTransformToDocument = proto.transformToDocument;
     /* eslint-enable @typescript-eslint/unbound-method */
-
     /**
      * Whether this engine has `date:date-time()` (Firefox does, WebKit
-     * doesn't): asked once, the first time a stylesheet calls it. Where it
-     * doesn't, the stylesheet stays as written, so it fails as it does natively.
+     * doesn't): asked once, before any stylesheet is read. Where it doesn't,
+     * the stylesheet stays as written, so it fails as it does natively.
      */
     const engineHasDateTime = (): boolean => {
       if (dateTimeSupported === undefined) {
@@ -341,77 +298,135 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
       }
       return dateTimeSupported;
     };
-
-    /**
-     * A processor that runs `page`'s transform with the spoofed time, or null
-     * when the page's own processor can run it as it is.
-     */
-    const spoofingProcessor = (page: unknown): XSLTProcessor | null => {
-      if (!spoofingEnabled || !timezoneData) return null;
-      const style = weakMapGet(stylesheets, page as object);
-      if (style === undefined || !callsDateTime(style, 0)) return null;
-      if (!engineHasDateTime()) return null;
-      const now = spoofedNow();
-      if (now === null) return null;
+    /** Whether the stylesheet at `style` should be compiled as GeoSpoof's copy now. */
+    const wantsCopy = (style: Node, graph: ImportGraph): boolean =>
+      spoofingEnabled &&
+      timezoneData !== null &&
+      mayCallDateTime(style) &&
+      engineHasDateTime() &&
+      graphCallsDateTime(style, graph, readImport);
+    /** Compile GeoSpoof's copy of `style` into the page's processor. */
+    const importCopy = (page: unknown, style: Node, graph: ImportGraph): void => {
       const copy = copyInContext(style);
-      rewriteStylesheetTree(copy, now);
       const created: string[] = [];
-      const processor = nativeConstruct(ProcessorCtor, []);
       try {
-        rewriteImports(copy, now, 0, created);
+        rewriteStylesheetGraph(copy, NOW_REFERENCE, graph, minter(created));
         // The engine loads imports while it compiles, so they can go after.
-        callNative(originalImportStylesheet, processor, [copy]);
+        callNative(originalImportStylesheet, page, [declareNowParam(copy)]);
       } finally {
         for (let i = 0; i < created.length; i++) nativeRevokeObjectURL(created[i]);
       }
+    };
+    /** Start or stop watching the page's stylesheet document for changes. */
+    const watch = (state: Imported, on: boolean): void => {
+      if (state.observer !== null) {
+        mutationObserverDisconnect(state.observer);
+        state.observer = null;
+      }
+      if (!on || !NativeMutationObserver) return;
+      const target = nodeTypeOf(state.style) === 9 ? state.style : ownerDocumentOf(state.style);
+      if (target === null) return;
+      const observer = new NativeMutationObserver(() => {
+        state.stale = true;
+      });
+      mutationObserverObserve(
+        observer,
+        target,
+        bareObject({ subtree: true, childList: true, attributes: true, characterData: true })
+      );
+      state.observer = observer;
+    };
+    /**
+     * Compile the processor's stylesheet again, as the copy or as the page
+     * wrote it, keeping the page's parameters. A failure is the page's, as a
+     * recompile's would be natively, and leaves it to be tried again.
+     */
+    const recompile = (page: unknown, state: Imported, asCopy: boolean): void => {
+      const saved: unknown[][] = [];
       const names = weakMapGet(parameterNames, page as object);
       if (names !== undefined) {
         for (let i = 0; i < names.length; i++) {
           const value: unknown = callNative(originalGetParameter, page, [names[i][0], names[i][1]]);
-          if (value === null || value === undefined) continue;
-          callNative(originalSetParameter, processor, [
-            names[i][0],
-            names[i][1],
-            ArrayIsArray(value) ? sequenceOf(value) : value,
-          ]);
+          if (value !== null && value !== undefined) {
+            arrayPush(saved, [
+              names[i][0],
+              names[i][1],
+              ArrayIsArray(value) ? sequenceOf(value) : value,
+            ]);
+          }
         }
       }
-      return processor;
+      callNative(originalReset, page, []);
+      state.stale = true;
+      try {
+        watch(state, false);
+        if (asCopy) importCopy(page, state.style, state.graph);
+        else callNative(originalImportStylesheet, page, [state.style]);
+        state.copy = asCopy;
+        state.stale = false;
+        watch(state, asCopy);
+      } finally {
+        for (let i = 0; i < saved.length; i++) {
+          callNative(originalSetParameter, page, saved[i]);
+        }
+      }
     };
-
-    /** The transform `original` on the spoofing processor, else on the page's. */
+    /** The transform `original` on the page's processor, with the spoofed instant where its copy asks for it. */
     const transform = <R>(
       original: (...args: never[]) => unknown,
       page: unknown,
       args: IArguments
     ): R => {
-      let processor: XSLTProcessor | null = null;
+      const state = weakMapGet(imported, page as object);
+      if (state === undefined) return callNative<R>(original, page, args);
+      const now = spoofingEnabled ? spoofedNow() : null;
+      if (state.observer !== null && mutationObserverTakeRecords(state.observer).length > 0) {
+        state.stale = true;
+      }
+      // Natively the engine recompiles the page's own stylesheet itself, so
+      // that one is compiled again here only to switch to the copy or after a
+      // failed recompile.
+      let asCopy = false;
+      if (now !== null) {
+        asCopy = state.copy && !state.stale ? true : wantsCopy(state.style, state.graph);
+      }
+      if (asCopy !== state.copy || state.stale) recompile(page, state, asCopy);
+      if (!state.copy || now === null) return callNative<R>(original, page, args);
+      callNative(originalSetParameter, page, ["", NOW_PARAM, now]);
       try {
-        processor = spoofingProcessor(page);
-      } catch (err) {
-        logger.debug("XSLT stylesheet rewrite failed:", err);
+        return callNative<R>(original, page, args);
+      } finally {
+        callNative(originalRemoveParameter, page, ["", NOW_PARAM]);
       }
-      if (processor !== null) {
-        try {
-          return callNative<R>(original, processor, args);
-        } catch {
-          // The page's processor below gives the page its own result or error.
-        }
-      }
-      return callNative<R>(original, page, args);
     };
-
     installOverride(proto, "importStylesheet", function (this: XSLTProcessor, _style: Node): void {
+      const style = argAt(arguments, 0) as Node;
+      let type = 0;
+      try {
+        // Throws for anything that isn't a processor, or isn't a node.
+        callNative(originalGetParameter, this, ["", ""]);
+        type = weakMapGet(imported, this) === undefined ? nodeTypeOf(style) : 0;
+      } catch {
+        type = 0;
+      }
+      const graph = newImportGraph();
+      if ((type === 1 || type === 9) && wantsCopy(style, graph)) {
+        importCopy(this, style, graph);
+        const state: Imported = { style, copy: true, stale: false, observer: null, graph };
+        weakMapSet(imported, this, state);
+        watch(state, true);
+        return;
+      }
       callNative<void>(originalImportStylesheet, this, arguments);
-      weakMapSet(stylesheets, this, argAt(arguments, 0) as Node);
+      weakMapSet(imported, this, { style, copy: false, stale: false, observer: null, graph });
     });
-
     installOverride(proto, "reset", function (this: XSLTProcessor): void {
       callNative<void>(originalReset, this, arguments);
-      weakMapSet(stylesheets, this, undefined);
+      const state = weakMapGet(imported, this);
+      if (state !== undefined) watch(state, false);
+      weakMapSet(imported, this, undefined as unknown as Imported);
       weakMapSet(parameterNames, this, undefined as unknown as string[][]);
     });
-
     installOverride(
       proto,
       "setParameter",
@@ -425,7 +440,7 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
           return callNative<void>(originalSetParameter, this, arguments);
         }
         // Converted once, here, as WebIDL would (null namespace is ""), so the
-        // names can be given to the spoofing processor without converting the
+        // parameters can be set again after a recompile without converting the
         // page's values again.
         const ns = argAt(arguments, 0);
         const namespaceURI = ns === null ? "" : `${ns as string}`;
@@ -446,7 +461,6 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
         arrayPush(names, [namespaceURI, localName]);
       }
     );
-
     installOverride(
       proto,
       "transformToFragment",
@@ -454,7 +468,6 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
         return transform<DocumentFragment>(originalTransformToFragment, this, arguments);
       }
     );
-
     installOverride(
       proto,
       "transformToDocument",
@@ -462,7 +475,6 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
         return transform<Document>(originalTransformToDocument, this, arguments);
       }
     );
-
     logger.debug("XSLT/EXSLT date-time overrides installed");
   } catch (error) {
     logger.error("Failed to install XSLT overrides:", error);

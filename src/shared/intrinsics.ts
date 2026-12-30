@@ -163,6 +163,26 @@ export function readBlobUrl(url: string): { text: string; type: string } | null 
     return null;
   }
 }
+/**
+ * The bytes behind a `blob:` URL, read synchronously, or null when it can't be
+ * read (revoked, another origin, or refused by `connect-src`).
+ */
+export function readBlobUrlBytes(url: string): number[] | null {
+  if (!NativeXHR || !xhrResponseText) return null;
+  try {
+    const request = new (NativeXHR as typeof XMLHttpRequest)();
+    xhrOpen(request, "GET", url, false);
+    // Each byte as one character (0x80-0xff as U+F780-U+F7FF).
+    xhrOverrideMimeType(request, "text/plain;charset=x-user-defined");
+    xhrSend(request);
+    const text = reflectApply(xhrResponseText as AnyFn, request, []) as string;
+    const out: number[] = [];
+    for (let i = 0; i < text.length; i++) out[i] = stringCharCodeAt(text, i) & 0xff;
+    return out;
+  } catch {
+    return null;
+  }
+}
 export const NativeUint8Array = (
   typeof Uint8Array === "undefined" ? undefined : Uint8Array
 ) as typeof Uint8Array;
@@ -713,6 +733,43 @@ export const nodeCloneNode = uncurry(
   typeof Node === "function" ? Node.prototype : undefined,
   "cloneNode"
 ) as unknown as <T extends Node>(node: T, deep: boolean) => T;
+
+export const ownerDocumentOf = getter<Document | null>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "ownerDocument"
+);
+export const elementPrefixOf = getter<string | null>(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "prefix"
+);
+export const documentCreateElementNS = uncurry(
+  typeof Document === "function" ? Document.prototype : undefined,
+  "createElementNS"
+) as unknown as (doc: Document, namespace: string | null, qualifiedName: string) => Element;
+export const elementSetAttribute = uncurry(
+  typeof Element === "function" ? Element.prototype : undefined,
+  "setAttribute"
+) as unknown as (el: Element, name: string, value: string) => void;
+export const nodeInsertBefore = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "insertBefore"
+) as unknown as (parent: Node, node: Node, child: Node | null) => Node;
+export const nodeAppendChild = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "appendChild"
+) as unknown as (parent: Node, node: Node) => Node;
+export const nodeReplaceChild = uncurry(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "replaceChild"
+) as unknown as (parent: Node, node: Node, child: Node) => Node;
+export const mutationObserverTakeRecords = uncurry(
+  typeof MutationObserver === "function" ? MutationObserver.prototype : undefined,
+  "takeRecords"
+) as unknown as (observer: MutationObserver) => MutationRecord[];
+export const mutationObserverDisconnect = uncurry(
+  typeof MutationObserver === "function" ? MutationObserver.prototype : undefined,
+  "disconnect"
+) as unknown as (observer: MutationObserver) => void;
 
 /** The frame's window, read with the native getter captured before the override. */
 export const contentWindowOf = getter<Window | null>(
