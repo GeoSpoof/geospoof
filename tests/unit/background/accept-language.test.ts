@@ -477,10 +477,16 @@ describe("DNR refresh (Chromium, Safari)", () => {
   });
 
   test("a failed update is retried by the next refresh", async () => {
-    dnr().updateSessionRules.mockRejectedValueOnce(new Error("quota"));
-    await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
+    // Both the full list and the fallback fail: nothing was applied.
+    dnr()
+      .updateSessionRules.mockRejectedValueOnce(new Error("quota"))
+      .mockRejectedValueOnce(new Error("quota"));
     await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
     expect(dnr().updateSessionRules).toHaveBeenCalledTimes(2);
+    await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
+    expect(dnr().updateSessionRules).toHaveBeenCalledTimes(3);
+    // The retry asks for the full list again: a failure that isn't a refused type changes nothing.
+    expect(typesOf(2)[0]).toEqual(typesOf(0)[0]);
   });
 });
 

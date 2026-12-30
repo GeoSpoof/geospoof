@@ -5,6 +5,7 @@ import { GeoTzCdn } from "../constructs/geo-tz-cdn";
 import { GpsDownloads } from "../constructs/gps-downloads";
 import { ExtensionUpdates } from "../constructs/extension-updates";
 import { SiteGroupsCatalog } from "../constructs/site-groups-catalog";
+import { AppChangelog } from "../constructs/app-changelog";
 
 export interface GeoTzCdnStackProps extends StackProps {
   readonly envConfig: GeoTzCdnEnv;
@@ -50,6 +51,14 @@ export class GeoTzCdnStack extends Stack {
         bucket: cdn.bucket,
         distribution: cdn.distribution,
         githubSubjectPatterns: props.envConfig.siteGroupsCatalog.githubSubjectPatterns,
+        oidcProvider: gps?.oidcProvider,
+      });
+    }
+    // And the app's release notes page (geospoof-ios). Same provider threading.
+    if (props.envConfig.appChangelog) {
+      new AppChangelog(this, "AppChangelog", {
+        bucket: cdn.bucket,
+        githubSubjectPatterns: props.envConfig.appChangelog.githubSubjectPatterns,
         oidcProvider: gps?.oidcProvider,
       });
     }

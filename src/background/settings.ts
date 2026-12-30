@@ -430,6 +430,9 @@ export function validateSettings(settings: Partial<Settings>): Settings {
     validated.theme = settings.theme;
   }
 
+  if (typeof settings.showAddress === "boolean") {
+    validated.showAddress = settings.showAddress;
+  }
   // uiLanguage: "" (follow browser) or a supported `_locales` code. Anything
   // else (stale/unknown code, manual storage edit) falls back to the default.
   if (

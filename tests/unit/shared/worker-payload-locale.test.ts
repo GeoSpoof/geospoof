@@ -457,3 +457,42 @@ describe("worker locale payload — the page's locales, read once", () => {
     ).toBe("this,that,locales");
   });
 });
+describe("worker payload — Intl constructors called without new", () => {
+  it("chains onto a receiver that inherits from the prototype, as natively", () => {
+    const r = realmWith(TZ, LOCALE);
+    for (const name of ["DateTimeFormat", "NumberFormat"]) {
+      const native = vm.runInContext(
+        `(() => { const C = Intl.${name}; const o = Object.create(C.prototype);
+          const r = C.call(o); return [r === o, Object.getOwnPropertySymbols(o).length]; })()`,
+        vm.createContext({})
+      ) as [boolean, number];
+      expect(
+        r.evalInRealm<[boolean, number]>(
+          `(() => { const C = Intl.${name}; const o = Object.create(C.prototype);
+            const r = C.call(o); return [r === o, Object.getOwnPropertySymbols(o).length]; })()`
+        )
+      ).toEqual(native);
+    }
+  });
+  it("reports the spoofed zone and locale through the chained receiver", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(
+      r.evalInRealm<string[]>(
+        `(() => { const o = Object.create(Intl.DateTimeFormat.prototype);
+          Intl.DateTimeFormat.call(o); const ro = o.resolvedOptions();
+          const n = Object.create(Intl.NumberFormat.prototype); Intl.NumberFormat.call(n);
+          return [ro.timeZone, ro.locale, n.resolvedOptions().locale]; })()`
+      )
+    ).toEqual([TZ, "fr-FR", "fr-FR"]);
+  });
+  it("returns a new instance for a receiver that doesn't inherit from the prototype", () => {
+    const r = realmWith(TZ, LOCALE);
+    expect(
+      r.evalInRealm<boolean[]>(
+        `(() => { const o = {}; const d = Intl.DateTimeFormat.call(o);
+          const n = Intl.NumberFormat.call(o);
+          return [d !== o, d instanceof Intl.DateTimeFormat, n !== o, n instanceof Intl.NumberFormat]; })()`
+      )
+    ).toEqual([true, true, true, true]);
+  });
+});
