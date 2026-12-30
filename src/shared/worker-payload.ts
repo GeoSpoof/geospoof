@@ -1354,6 +1354,17 @@ if (__locale && __locale.tag) {
           }
         }.get;
         __register(g, "get " + name);
+        // toString prints the form the native getter prints: SpiderMonkey and
+        // JavaScriptCore print a WebIDL getter without the "get " prefix.
+        try {
+          var nativeSrc = __i_call(__nativeToString, nativeGet);
+          if (__i_stringIndexOf(nativeSrc, "[native code]") !== -1 &&
+              __i_stringIndexOf(nativeSrc, "get " + name + "(") === -1) {
+            __i_mapSet(__overrideRegistry, g, name);
+          }
+        } catch (e) {
+          // Keep the prefixed form.
+        }
         __define(__navProto, name, {
           get: g,
           set: d.set,
