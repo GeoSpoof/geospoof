@@ -233,6 +233,8 @@ interface PositionCacheEntry {
 export interface GeolocationRealm {
   GeolocationCoordinates?: { prototype: object };
   GeolocationPosition?: { prototype: object };
+  /** Chromium's `<geolocation>` element, where the engine has it. */
+  HTMLGeolocationElement?: { prototype: object };
 }
 
 /** The top-level realm's constructors, captured at module load. */
@@ -240,6 +242,8 @@ const TOP_REALM: GeolocationRealm = {
   GeolocationCoordinates:
     typeof GeolocationCoordinates !== "undefined" ? GeolocationCoordinates : undefined,
   GeolocationPosition: typeof GeolocationPosition !== "undefined" ? GeolocationPosition : undefined,
+  HTMLGeolocationElement: (globalThis as { HTMLGeolocationElement?: { prototype: object } })
+    .HTMLGeolocationElement,
 };
 
 /**
@@ -270,7 +274,8 @@ const TOP_REALM: GeolocationRealm = {
  */
 export function createGeolocationPosition(
   location: SpoofedLocation,
-  realm: GeolocationRealm = TOP_REALM
+  realm: GeolocationRealm = TOP_REALM,
+  fixedAt?: number
 ): SpoofedGeolocationPosition {
   const padded = getPaddedCoords(location);
   const coordsFields: CoordsSlots = {
@@ -301,7 +306,7 @@ export function createGeolocationPosition(
     coords = coordsFields as unknown as GeolocationCoordinates;
   }
 
-  const timestamp = DateNow();
+  const timestamp = fixedAt ?? DateNow();
 
   // Build the position instance — prototype-linked, WeakMap-backed, zero
   // own properties. `toJSON` lives on the prototype (see
@@ -937,6 +942,8 @@ export function installGeolocationOverrides(): void {
  * so both share one implementation and cannot drift.
  */
 export function installGeolocationObjectModel(realm: GeolocationRealm): void {
+  const elementProto = realm.HTMLGeolocationElement?.prototype;
+  if (elementProto) installElementPositionAccessor(elementProto, realm);
   const coordsProto = realm.GeolocationCoordinates?.prototype;
   if (coordsProto) {
     installCoordinateAccessors(coordsProto);
@@ -985,6 +992,60 @@ function installCoordinateAccessors(proto: object): void {
 
     installScrubbedAccessor(proto, key, { get: spoofedGet });
   }
+}
+
+/**
+ * The spoofed position handed out for each position a `<geolocation>` element
+ * returned, with the location it was built from. One per native object, so a
+ * position read twice is one object, as natively.
+ */
+const elementPositions = new NativeWeakMap<
+  object,
+  { location: SpoofedLocation; position: SpoofedGeolocationPosition }
+>();
+
+/**
+ * Install the `position` getter on a realm's `HTMLGeolocationElement.prototype`
+ * (Chromium's `<geolocation>` element). The element gets its position from the
+ * browser, beside `Geolocation.prototype`, so while a location is spoofed each
+ * position it returns is replaced by one built from the spoofed location, the
+ * one `getCurrentPosition` delivers, keeping the native fix's timestamp. `null`
+ * stays `null`, so the element still returns a position only once the browser
+ * has granted one. Before the settings arrive, nothing is known and no
+ * position is returned yet.
+ */
+function installElementPositionAccessor(proto: object, realm: GeolocationRealm): void {
+  const originalDesc = ObjectGetOwnPropertyDescriptor(proto, "position");
+  if (!originalDesc?.get) return;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via nativeCall
+  const originalGet = originalDesc.get;
+  const positionProto = realm.GeolocationPosition?.prototype;
+  const timestampGet = positionProto
+    ? // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via nativeCall
+      ObjectGetOwnPropertyDescriptor(positionProto, "timestamp")?.get
+    : undefined;
+
+  function spoofedGet(this: object): unknown {
+    const native = nativeCall(originalGet, this) as object | null;
+    if (native === null || typeof native !== "object") return native;
+    const location = spoofedLocation;
+    if (!(spoofingEnabled && location)) return settingsReceived ? native : null;
+    const known = weakMapGet(elementPositions, native);
+    if (
+      known &&
+      known.location.latitude === location.latitude &&
+      known.location.longitude === location.longitude &&
+      known.location.accuracy === location.accuracy
+    ) {
+      return known.position;
+    }
+    const fixedAt = timestampGet ? (nativeCall(timestampGet, native) as number) : undefined;
+    const position = createGeolocationPosition(location, realm, fixedAt);
+    weakMapSet(elementPositions, native, { location, position });
+    return position;
+  }
+
+  installScrubbedAccessor(proto, "position", { get: spoofedGet });
 }
 
 /**
