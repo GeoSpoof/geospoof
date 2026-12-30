@@ -34,6 +34,7 @@ import {
   regExpExec,
   stringIncludes,
   stringMatch,
+  stringSlice,
   stringSplit,
   weakMapGet,
   weakMapSet,
@@ -122,7 +123,8 @@ function movePositionToCaller(err: object, frames: string[], self: string): void
     const source = ObjectGetOwnPropertyDescriptor(err, "sourceURL");
     if (!source || typeof source.value !== "string" || !stringIncludes(source.value, self)) return;
     for (let i = 0; i < frames.length; i++) {
-      if (stringIncludes(frames[i], "@[native code]")) continue;
+      // A native frame ends with it; a page function's name may contain it.
+      if (stringSlice(frames[i], -14) === "@[native code]") continue;
       const match = regExpExec(/^[^@]*@(.+):(\d+):(\d+)$/, frames[i]);
       if (!match) {
         if (source.configurable) delete (err as { sourceURL?: unknown }).sourceURL;
