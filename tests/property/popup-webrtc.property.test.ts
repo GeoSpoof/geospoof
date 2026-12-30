@@ -17,10 +17,26 @@ import { loadSettings } from "@/popup/settings";
  *
  * Validates: Requirements 3.5
  */
+/**
+ * The popup's markup, parsed once. Each run gets a fresh copy by cloning the
+ * parsed nodes, which costs a fraction of parsing the HTML again: re-parsing
+ * it in every one of 100 runs took 4-7 s a test and timed out under load.
+ */
+const POPUP = new DOMParser().parseFromString(
+  fs.readFileSync(path.join(__dirname, "../../assets/popup.html"), "utf8"),
+  "text/html"
+).documentElement;
+
+/** Replace the document's contents with a fresh copy of the popup. */
+function freshPopup(): void {
+  document.documentElement.replaceChildren(
+    ...Array.from(POPUP.childNodes, (node) => document.importNode(node, true))
+  );
+}
+
 describe("Property 10: WebRTC Protection UI Reflection", () => {
   beforeEach(() => {
-    const html = fs.readFileSync(path.join(__dirname, "../../assets/popup.html"), "utf8");
-    document.documentElement.innerHTML = html;
+    freshPopup();
     vi.mocked(browser.tabs.query).mockResolvedValue([]);
   });
 
@@ -42,10 +58,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
   test("should reflect WebRTC protection status in UI toggle", async () => {
     await fc.assert(
       fc.asyncProperty(fc.boolean(), async (webrtcEnabled) => {
-        document.documentElement.innerHTML = fs.readFileSync(
-          path.join(__dirname, "../../assets/popup.html"),
-          "utf8"
-        );
+        freshPopup();
         vi.mocked(browser.runtime.sendMessage).mockResolvedValueOnce(
           makeSettings({ webrtcProtection: webrtcEnabled })
         );
@@ -64,10 +77,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
     await fc.assert(
       fc.asyncProperty(fc.boolean(), fc.boolean(), async (firstStatus, secondStatus) => {
         // First load
-        document.documentElement.innerHTML = fs.readFileSync(
-          path.join(__dirname, "../../assets/popup.html"),
-          "utf8"
-        );
+        freshPopup();
         vi.mocked(browser.runtime.sendMessage).mockResolvedValueOnce(
           makeSettings({ webrtcProtection: firstStatus })
         );
@@ -96,10 +106,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
       fc.asyncProperty(
         fc.array(fc.boolean(), { minLength: 1, maxLength: 10 }),
         async (statusSequence) => {
-          document.documentElement.innerHTML = fs.readFileSync(
-            path.join(__dirname, "../../assets/popup.html"),
-            "utf8"
-          );
+          freshPopup();
           vi.mocked(browser.tabs.query).mockResolvedValue([]);
 
           for (const status of statusSequence) {
@@ -121,10 +128,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
   test("should handle WebRTC toggle independently of protection status", async () => {
     await fc.assert(
       fc.asyncProperty(fc.boolean(), fc.boolean(), async (protectionEnabled, webrtcEnabled) => {
-        document.documentElement.innerHTML = fs.readFileSync(
-          path.join(__dirname, "../../assets/popup.html"),
-          "utf8"
-        );
+        freshPopup();
         vi.mocked(browser.runtime.sendMessage).mockResolvedValueOnce(
           makeSettings({ enabled: protectionEnabled, webrtcProtection: webrtcEnabled })
         );
