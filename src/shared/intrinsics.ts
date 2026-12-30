@@ -165,20 +165,33 @@ export function readBlobUrl(url: string): { text: string; type: string } | null 
 }
 /**
  * The bytes behind a `blob:` URL, read synchronously, or null when it can't be
- * read (revoked, another origin, or refused by `connect-src`).
+ * read (revoked, another origin, or refused by `connect-src`). Where the bytes
+ * begin with a byte order mark, the request decodes them by it, as the engine
+ * does, and the result is that text as UTF-8 behind a UTF-8 byte order mark.
  */
 export function readBlobUrlBytes(url: string): number[] | null {
   if (!NativeXHR || !xhrResponseText) return null;
   try {
     const request = new (NativeXHR as typeof XMLHttpRequest)();
     xhrOpen(request, "GET", url, false);
-    // Each byte as one character (0x80-0xff as U+F780-U+F7FF).
+    // Each byte as one character (0x80-0xff as U+F780-U+F7FF), unless a byte
+    // order mark chose the decoding.
     xhrOverrideMimeType(request, "text/plain;charset=x-user-defined");
     xhrSend(request);
     const text = reflectApply(xhrResponseText as AnyFn, request, []) as string;
+    const size = xhrGetResponseHeader(request, "content-length");
+    let decoded = size !== null && NativeNumber(size) !== text.length;
     const out: number[] = [];
-    for (let i = 0; i < text.length; i++) out[i] = stringCharCodeAt(text, i) & 0xff;
-    return out;
+    for (let i = 0; i < text.length && !decoded; i++) {
+      const c = stringCharCodeAt(text, i);
+      if (c >= 0x80 && (c < 0xf780 || c > 0xf7ff)) decoded = true;
+      out[i] = c & 0xff;
+    }
+    if (!decoded) return out;
+    const utf8 = textEncoderEncode(new NativeTextEncoder(), text);
+    const marked: number[] = [0xef, 0xbb, 0xbf];
+    for (let i = 0; i < utf8.length; i++) marked[i + 3] = utf8[i];
+    return marked;
   } catch {
     return null;
   }
@@ -190,6 +203,10 @@ export const NativeTextDecoder = (
   typeof TextDecoder === "undefined" ? undefined : TextDecoder
 ) as typeof TextDecoder;
 export const textDecoderDecode = uncurry(NativeTextDecoder?.prototype, "decode");
+const NativeTextEncoder = (
+  typeof TextEncoder === "undefined" ? undefined : TextEncoder
+) as typeof TextEncoder;
+const textEncoderEncode = uncurry(NativeTextEncoder?.prototype, "encode");
 export const StringFromCharCode = String.fromCharCode;
 export const NativeUint32Array = (
   typeof Uint32Array === "undefined" ? undefined : Uint32Array
