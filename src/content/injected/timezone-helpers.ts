@@ -483,12 +483,20 @@ export function formatGMTOffset(offsetMinutes: number): string {
   return `GMT${sign}${stringPadStart(NativeString(hours), 2, "0")}${stringPadStart(NativeString(minutes), 2, "0")}`;
 }
 
+/** One day in milliseconds. */
+const DAY_MS = 86400000;
+
 /**
  * The UTC instant whose wall clock in the spoofed zone is `rawLocal`, given as
  * if that wall clock were UTC (what `Date.UTC` and the `setUTC*` methods
- * compute from components). The offset is estimated at the fallback offset,
- * then refined once against the result, which absorbs DST transitions: one
- * refinement suffices for every IANA transition. `NaN` stays `NaN`.
+ * compute from components). `NaN` stays `NaN`.
+ *
+ * The offsets a day either side bound every instant that wall clock can mean.
+ * When they agree, it means one. When they differ, each is tried, and the
+ * answer is the one ECMA-262's `UTC(t)` gives, as every engine does: a wall
+ * clock a transition repeats means both, and the earlier is taken; one it
+ * skips means neither, and is read at the offset before the transition, which
+ * lands it after the gap.
  */
 export function spoofedLocalToUtc(
   rawLocal: number,
@@ -496,14 +504,15 @@ export function spoofedLocalToUtc(
   fallbackOffset: number
 ): number {
   if (NativeIsNaN(rawLocal)) return NaN;
-  let offset = offsetAt(rawLocal - fallbackOffset * 60000, timezoneId, fallbackOffset);
-  let utcEpoch = rawLocal - offset * 60000;
-  const refined = offsetAt(utcEpoch, timezoneId, fallbackOffset);
-  if (refined !== offset) {
-    offset = refined;
-    utcEpoch = rawLocal - offset * 60000;
-  }
-  return utcEpoch;
+  const before = offsetAt(rawLocal - DAY_MS, timezoneId, fallbackOffset);
+  const after = offsetAt(rawLocal + DAY_MS, timezoneId, fallbackOffset);
+  if (before === after) return rawLocal - before * 60000;
+  const early = rawLocal - before * 60000;
+  const late = rawLocal - after * 60000;
+  const earlyHolds = offsetAt(early, timezoneId, fallbackOffset) === before;
+  const lateHolds = offsetAt(late, timezoneId, fallbackOffset) === after;
+  if (lateHolds && !(earlyHolds && early < late)) return late;
+  return early;
 }
 
 /**

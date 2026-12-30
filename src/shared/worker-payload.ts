@@ -978,18 +978,20 @@ function __spoofedDateParse(input) {
   return epoch;
 }
 // The instant whose spoofed wall clock is rawLocal (that wall clock as if it
-// were UTC), refined once for DST. Twin of spoofedLocalToUtc.
+// were UTC), as ECMA-262's UTC(t) gives it: a wall clock a transition repeats
+// means the earlier instant; one it skips is read at the offset before the
+// transition. Twin of spoofedLocalToUtc.
 function __spoofedLocalToUtc(rawLocal) {
   if (rawLocal !== rawLocal) return NaN;
-  var est = __offsetAt(rawLocal, 0);
-  var offset = __offsetAt(rawLocal - est * 60000, est);
-  var utcEpoch = rawLocal - offset * 60000;
-  var refined = __offsetAt(utcEpoch, offset);
-  if (refined !== offset) {
-    offset = refined;
-    utcEpoch = rawLocal - offset * 60000;
-  }
-  return utcEpoch;
+  var before = __offsetAt(rawLocal - 86400000, 0);
+  var after = __offsetAt(rawLocal + 86400000, 0);
+  if (before === after) return rawLocal - before * 60000;
+  var early = rawLocal - before * 60000;
+  var late = rawLocal - after * 60000;
+  var earlyHolds = __offsetAt(early, before) === before;
+  var lateHolds = __offsetAt(late, after) === after;
+  if (lateHolds && !(earlyHolds && early < late)) return late;
+  return early;
 }
 
 function SpoofedDate() {

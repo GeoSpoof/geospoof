@@ -94,6 +94,24 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
     expect(new D("2020-01-01T12:00:00").getTime()).toBe(Date.UTC(2020, 0, 1, 17, 0, 0));
   });
 
+  it("reads a repeated hour as the earlier instant and a skipped one after the gap", () => {
+    const { Date: D } = spoofedDateInRealm("America/New_York");
+    type Ctor = new (...a: number[]) => Date;
+    // 7 Nov 2021, 1:30 happens twice in New York: EDT first.
+    const fold = new (D as unknown as Ctor)(2021, 10, 7, 1, 30);
+    expect(fold.getTime()).toBe(Date.UTC(2021, 10, 7, 5, 30));
+    expect(fold.getTimezoneOffset()).toBe(240);
+    // The same through a setter, from the second 1:15 (EST).
+    const later = new D(Date.UTC(2021, 10, 7, 6, 15));
+    expect(later.setMinutes(45)).toBe(Date.UTC(2021, 10, 7, 5, 45));
+    // East of UTC too: 4 Apr 2021, 2:30 happens twice in Sydney, AEDT first.
+    const sydney = spoofedDateInRealm("Australia/Sydney").Date as unknown as Ctor;
+    expect(new sydney(2021, 3, 4, 2, 30).getTime()).toBe(Date.UTC(2021, 3, 3, 15, 30));
+    // 14 Mar 2021, 2:30 doesn't exist: 3:30 EDT.
+    expect(new (D as unknown as Ctor)(2021, 2, 14, 2, 30).getTime()).toBe(
+      Date.UTC(2021, 2, 14, 7, 30)
+    );
+  });
   it("does not adjust the no-argument (current time) constructor", () => {
     const { Date: D } = spoofedDateInRealm("Asia/Kolkata");
     const before = Date.now();
