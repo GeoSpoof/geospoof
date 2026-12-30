@@ -181,16 +181,19 @@ export function readBlobUrlBytes(url: string): number[] | null {
     const text = reflectApply(xhrResponseText as AnyFn, request, []) as string;
     const size = xhrGetResponseHeader(request, "content-length");
     let decoded = size !== null && NativeNumber(size) !== text.length;
+    // Filled with arrayPush and measured with the captured length getter, so
+    // no index setter or getter a page put on a prototype runs.
     const out: number[] = [];
     for (let i = 0; i < text.length && !decoded; i++) {
       const c = stringCharCodeAt(text, i);
       if (c >= 0x80 && (c < 0xf780 || c > 0xf7ff)) decoded = true;
-      out[i] = c & 0xff;
+      arrayPush(out, c & 0xff);
     }
     if (!decoded) return out;
     const utf8 = textEncoderEncode(new NativeTextEncoder(), text);
     const marked: number[] = [0xef, 0xbb, 0xbf];
-    for (let i = 0; i < utf8.length; i++) marked[i + 3] = utf8[i];
+    const length = typedArrayLengthOf(utf8);
+    for (let i = 0; i < length; i++) arrayPush(marked, utf8[i]);
     return marked;
   } catch {
     return null;
@@ -569,6 +572,11 @@ function getter<T>(proto: object | undefined, key: string): (self: unknown) => T
   const get = proto && nativeGetDescriptor(proto, key)?.get;
   return (get ? bound(functionCall, get as AnyFn) : undefined) as (self: unknown) => T;
 }
+/** `%TypedArray%.prototype.length`'s getter, which a page can't shadow on `Uint8Array.prototype`. */
+const typedArrayLengthOf = getter<number>(
+  typeof Uint8Array === "function" ? nativeGetProto(Uint8Array.prototype) : undefined,
+  "length"
+);
 
 /**
  * `Intl.Locale.prototype.baseName`'s getter, or `undefined` without
