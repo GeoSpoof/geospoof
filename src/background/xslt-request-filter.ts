@@ -5,18 +5,28 @@
  * are fetched and compiled by the engine, where no page-world override reaches
  * them, and EXSLT's `date:date-time()` there gives the system zone. Firefox
  * reports these loads as `type: "xslt"`, so the background reads each such
- * response with `webRequest.filterResponseData` and replaces every
- * `date:date-time()` call with the current instant in the zone the requesting
- * page is spoofed to (`shared/xslt-text-rewrite.ts`), the same rewrite
- * `XSLTProcessor` gets in the page (`content/injected/xslt-overrides.ts`).
+ * response with `webRequest.filterResponseData`, decodes and parses it as the
+ * engine does (`shared/xslt-date-rewrite.ts`), and where the stylesheet, or a
+ * stylesheet it imports from a `data:` URL, calls `date:date-time()`, serves
+ * the parsed stylesheet with each call replaced by the current instant in the
+ * zone the requesting page is spoofed to: the same rewrite `XSLTProcessor`
+ * gets in the page (`content/injected/xslt-overrides.ts`). It is served as
+ * UTF-8 with a byte order mark, which the engine reads before anything else.
  *
- * A stylesheet that doesn't call it, a page GeoSpoof is off for, and any
- * failure leave the response exactly as it arrived. Uses the permissions the
- * worker script filter already holds.
+ * A stylesheet that doesn't call it and a page GeoSpoof is off for get the
+ * response exactly as it arrived. Uses the permissions the worker script
+ * filter already holds.
  */
 import type { Settings } from "@/shared/types/settings";
-import { formatExsltDateTime } from "@/shared/xslt-date-rewrite";
-import { rewriteStylesheetBytes } from "@/shared/xslt-text-rewrite";
+import {
+  dataUrlBytes,
+  formatExsltDateTime,
+  graphCallsDateTime,
+  newImportGraph,
+  parseStylesheetBytes,
+  rewriteStylesheetGraph,
+  serializeStylesheet,
+} from "@/shared/xslt-date-rewrite";
 import { resolveSiteSettings } from "@/shared/utils/site-locations";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { withZoneThisEngineHas } from "./engine-zone";
@@ -141,6 +151,31 @@ export function exsltNowIn(zone: string, now: number): string {
   });
 }
 
+/**
+ * The stylesheet in `body` with each `date:date-time()` call (its own, and
+ * those of the stylesheets it imports from `data:` URLs, which are re-encoded
+ * in place) replaced by `literal`, or null when nothing calls it or the body
+ * isn't a stylesheet the engine could read.
+ */
+export function rewriteStylesheetBytes(body: Uint8Array, literal: string): Uint8Array | null {
+  const doc = parseStylesheetBytes(Array.from(body));
+  if (doc === null) return null;
+  const graph = newImportGraph();
+  const read = (url: string): Document | null =>
+    url.startsWith("data:") ? parseStylesheetBytes(dataUrlBytes(url)) : null;
+  if (!graphCallsDateTime(doc, graph, read)) return null;
+  rewriteStylesheetGraph(
+    doc,
+    `'${literal}'`,
+    graph,
+    (_url, source) => `data:text/xml,${encodeURIComponent(source)}`
+  );
+  const text = new TextEncoder().encode(serializeStylesheet(doc));
+  const out = new Uint8Array(text.length + 3);
+  out.set([0xef, 0xbb, 0xbf]);
+  out.set(text, 3);
+  return out;
+}
 function concat(chunks: Uint8Array[]): Uint8Array {
   let length = 0;
   for (const c of chunks) length += c.length;

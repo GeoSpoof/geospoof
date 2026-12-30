@@ -45,6 +45,8 @@ interface FakeFilter {
 }
 
 let filters: FakeFilter[] = [];
+const lastWritten = (): Uint8Array =>
+  Uint8Array.from(filters[filters.length - 1].written.flatMap((c) => Array.from(c)));
 let listener: ((details: XsltRequestDetails) => void) | undefined;
 let registered: { urls: string[]; types: string[] } | undefined;
 let n = 0;
@@ -67,7 +69,7 @@ function makeFilter(): FakeFilter {
 
 /** One stylesheet response through the listener; the text the page receives, or null if no filter was attached. */
 async function load(
-  body: string,
+  body: string | Uint8Array,
   overrides: Partial<XsltRequestDetails> = {}
 ): Promise<string | null> {
   const before = filters.length;
@@ -83,9 +85,9 @@ async function load(
   });
   const filter = filters[before];
   if (!filter) return null;
-  const bytes = new TextEncoder().encode(body);
+  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
   // Two chunks, split inside the call.
-  const cut = body.indexOf("date-time") + 3;
+  const cut = typeof body === "string" ? body.indexOf("date-time") + 3 : 10;
   filter.ondata!({ data: bytes.slice(0, cut).buffer });
   filter.ondata!({ data: bytes.slice(cut).buffer });
   filter.onstop!();
@@ -154,6 +156,38 @@ describe("stylesheet loads", () => {
     expect(out).toMatch(/\+09:00'/);
   });
 
+  test("a call written with a character reference is rewritten", async () => {
+    const out = await load(STYLESHEET.replace("date:date-time()", "date:date&#45;time()"));
+    expect(out).toMatch(/select="substring\('[^']+\+09:00', 24\)"/);
+  });
+  test("a data: stylesheet it imports is rewritten where it stands", async () => {
+    const imported = STYLESHEET.replace('<?xml version="1.0"?>', "");
+    const main =
+      `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">` +
+      `<xsl:import href="data:text/xml,${encodeURIComponent(imported)}"/></xsl:stylesheet>`;
+    const out = await load(main);
+    const href = /href="([^"]+)"/.exec(out!)![1];
+    const inner = decodeURIComponent(href.slice(href.indexOf(",") + 1).replace(/&amp;/g, "&"));
+    expect(inner).not.toContain("date:date-time()");
+    expect(inner).toMatch(/\+09:00'/);
+  });
+  test("it is served as UTF-8 after a byte order mark, whatever it was written in", async () => {
+    const decl = '<?xml version="1.0" encoding="ISO-8859-1"?>';
+    const text = STYLESHEET.replace('<?xml version="1.0"?>', decl).replace("<p>", "<p>\u00e9");
+    const latin = Uint8Array.from(text, (c) => c.charCodeAt(0));
+    const out = await load(latin);
+    expect(out).toContain("<p>é");
+    expect(out).not.toContain("encoding=");
+    expect(Array.from(lastWritten().slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  });
+  test("a UTF-16 stylesheet with a byte order mark is read", async () => {
+    const le = Uint8Array.from([
+      0xff,
+      0xfe,
+      ...Array.from(STYLESHEET, (c) => [c.charCodeAt(0), 0]).flat(),
+    ]);
+    expect(await load(le)).toMatch(/\+09:00'/);
+  });
   test("without a call, the response is passed through unchanged", async () => {
     const plain = STYLESHEET.replace("date:date-time()", "'x'");
     expect(await load(plain)).toBe(plain);
