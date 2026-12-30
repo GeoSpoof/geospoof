@@ -922,8 +922,8 @@ const REPLACEMENT_LABELS = [
 /** Whether `label` names an encoding: "known", the replacement encoding, or nothing ("unknown"). */
 function labelKind(label: string): "known" | "replacement" | "unknown" {
   try {
-    const decoder = new NativeTextDecoder(label);
-    if (decoder !== null) return "known";
+    new NativeTextDecoder(label);
+    return "known";
   } catch {
     // Not an encoding the decoder has.
   }

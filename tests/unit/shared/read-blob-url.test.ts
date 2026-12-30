@@ -6,6 +6,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
  * returns is a JavaScript MIME type. The stub answers as Firefox does: once
  * `overrideMimeType` was called, `getResponseHeader("content-type")` reports
  * the overridden type instead of the blob's own.
+ *
+ * `readBlobUrlBytes` reads the bytes under `x-user-defined`. As in Firefox, a
+ * byte order mark still chooses the decoding (the mark itself removed), and
+ * `content-length` reports the blob's size.
  */
 
 interface Entry {
@@ -41,12 +45,26 @@ class FirefoxLikeXHR {
     this.entry = entry;
   }
   getResponseHeader(name: string): string | null {
-    if (name.toLowerCase() !== "content-type" || !this.entry) return null;
+    if (!this.entry) return null;
+    if (name.toLowerCase() === "content-length") {
+      return hideLength ? null : String(this.entry.bytes.length);
+    }
+    if (name.toLowerCase() !== "content-type") return null;
     return this.override ?? this.entry.type;
   }
   get responseText(): string {
     const entry = this.entry as Entry;
     const type = this.override ?? entry.type;
+    const [b0, b1, b2] = entry.bytes;
+    if (b0 === 0xef && b1 === 0xbb && b2 === 0xbf)
+      return new TextDecoder("utf-8").decode(entry.bytes);
+    if (b0 === 0xff && b1 === 0xfe) return new TextDecoder("utf-16le").decode(entry.bytes);
+    if (b0 === 0xfe && b1 === 0xff) return new TextDecoder("utf-16be").decode(entry.bytes);
+    if (charsetOf(type) === "x-user-defined") {
+      let text = "";
+      for (const b of entry.bytes) text += String.fromCharCode(b < 0x80 ? b : 0xf700 + b);
+      return text;
+    }
     const label = charsetOf(type) === "iso-8859-1" ? "latin1" : "utf-8";
     return new TextDecoder(label).decode(entry.bytes);
   }
@@ -55,6 +73,7 @@ class FirefoxLikeXHR {
   }
 }
 
+let hideLength = false;
 const realXHR = globalThis.XMLHttpRequest;
 
 async function load(): Promise<typeof import("@/shared/intrinsics")> {
@@ -72,6 +91,7 @@ function blobUrl(source: string, type: string): string {
 beforeEach(() => {
   blobs.clear();
   requests.length = 0;
+  hideLength = false;
 });
 
 afterEach(() => {
@@ -109,5 +129,54 @@ describe("readBlobUrl", () => {
   test("is null for a URL it can't read", async () => {
     const { readBlobUrl } = await load();
     expect(readBlobUrl("blob:http://localhost/missing")).toBeNull();
+  });
+});
+describe("readBlobUrlBytes", () => {
+  const sheet = (text: string): string =>
+    `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/">${text}</xsl:template></xsl:stylesheet>`;
+  function bytesUrl(bytes: number[]): string {
+    const url = `blob:http://localhost/${blobs.size}`;
+    blobs.set(url, { bytes: Uint8Array.from(bytes), type: "application/xml" });
+    return url;
+  }
+  function utf16(text: string, littleEndian: boolean): number[] {
+    const out = littleEndian ? [0xff, 0xfe] : [0xfe, 0xff];
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      out.push(...(littleEndian ? [c & 0xff, c >> 8] : [c >> 8, c & 0xff]));
+    }
+    return out;
+  }
+  const utf8 = (text: string): number[] => [...new TextEncoder().encode(text)];
+  test("returns the bytes as they are where they have no byte order mark", async () => {
+    const { readBlobUrlBytes } = await load();
+    const bytes = utf8(sheet("é あ"));
+    expect(readBlobUrlBytes(bytesUrl(bytes))).toEqual(bytes);
+  });
+  test.each([false, true])(
+    "reads a stylesheet behind a byte order mark as the engine does (size hidden: %s)",
+    async (hidden) => {
+      hideLength = hidden;
+      const { readBlobUrlBytes } = await load();
+      const { xmlReadings } = await import("@/shared/xslt-date-rewrite");
+      for (const text of [sheet("é"), sheet("あ"), sheet("é あ 😀")]) {
+        for (const bytes of [
+          [0xef, 0xbb, 0xbf, ...utf8(text)],
+          utf16(text, true),
+          utf16(text, false),
+        ]) {
+          expect(xmlReadings(readBlobUrlBytes(bytesUrl(bytes)) ?? []), text).toEqual([text]);
+        }
+      }
+    }
+  );
+  test("reads an ASCII stylesheet behind a byte order mark", async () => {
+    const { readBlobUrlBytes } = await load();
+    const { xmlReadings } = await import("@/shared/xslt-date-rewrite");
+    const text = sheet("ok");
+    expect(
+      xmlReadings(readBlobUrlBytes(bytesUrl([0xef, 0xbb, 0xbf, ...utf8(text)])) ?? [])
+    ).toEqual([text]);
+    expect(xmlReadings(readBlobUrlBytes(bytesUrl(utf16(text, true))) ?? [])).toEqual([text]);
   });
 });
