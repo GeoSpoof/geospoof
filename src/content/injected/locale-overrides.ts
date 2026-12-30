@@ -294,8 +294,9 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
         }
         // Honor new.target so `class X extends Intl.NumberFormat {}` and
         // Reflect.construct keep the subclass prototype. Called without `new`,
-        // NumberFormat and Collator still return an instance, so fall back to Native.
-        const newTarget = (new.target ?? Native) as unknown as new (...a: unknown[]) => object;
+        // NumberFormat and Collator are called as functions with the page's
+        // `this`, so NumberFormat's own legacy chaining runs as natively.
+        const newTarget = new.target as unknown as (new (...a: unknown[]) => object) | undefined;
         // Typed alias rather than `Native as never`, so `Reflect.construct` resolves
         // to its generic overload and yields `object` — no assertion needed on the
         // result, which `noteInjectedLocale` requires.
@@ -306,7 +307,13 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
         // one the background confirmed this engine accepts.
         try {
           const effective = resolveEffectiveLocales(locales);
-          const instance = nativeConstruct(NativeCtor, [effective.locales, options], newTarget);
+          const instance =
+            newTarget === undefined
+              ? nativeApply(Native as unknown as (...a: unknown[]) => object, this, [
+                  effective.locales,
+                  options,
+                ])
+              : nativeConstruct(NativeCtor, [effective.locales, options], newTarget);
           // Remember that this instance's locale came from us, so
           // `resolvedOptions()` reports the tag rather than the engine's
           // per-service truncation of it.
