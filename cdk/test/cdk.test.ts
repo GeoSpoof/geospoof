@@ -236,4 +236,62 @@ describe("GeoTzCdnStack (prod) — CDN publish roles", () => {
       Value: "https://cdn.geospoof.com/site-groups/v1/latest.json",
     });
   });
+  it("app-changelog role trusts only the geospoof-ios main branch, via GitHub OIDC", () => {
+    // release-notes.yml runs on main (schedule, push, dispatch) with no
+    // `environment:`. Tags, other branches and other repos must not publish.
+    template.hasResourceProperties("AWS::IAM::Role", {
+      RoleName: "geospoof-app-changelog-publish",
+      Description: Match.stringLikeRegexp("GeoSpoof app changelog"),
+      AssumeRolePolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: "sts:AssumeRoleWithWebIdentity",
+            Condition: {
+              StringEquals: {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+              },
+              StringLike: {
+                "token.actions.githubusercontent.com:sub": [
+                  "repo:*/geospoof-ios@1370853340:ref:refs/heads/main",
+                ],
+              },
+            },
+          }),
+        ]),
+      }),
+    });
+  });
+  it("app-changelog role may only put app/changelog.html", () => {
+    // Check EVERY statement in the role's policy, so a broader grant or a
+    // CloudFront invalidation added later fails here.
+    const roles = template.findResources("AWS::IAM::Role", {
+      Properties: { RoleName: "geospoof-app-changelog-publish" },
+    });
+    const roleIds = Object.keys(roles);
+    expect(roleIds).toHaveLength(1);
+    expect(
+      JSON.stringify(Object.values(roles)[0].Properties.AssumeRolePolicyDocument.Statement)
+    ).not.toMatch(/refs\/tags|geospoof@|geospoof-gps@/);
+    const policies = Object.values(template.findResources("AWS::IAM::Policy")).filter((p) =>
+      JSON.stringify(p.Properties.Roles).includes(roleIds[0])
+    );
+    expect(policies).toHaveLength(1);
+    const statements = policies[0].Properties.PolicyDocument.Statement as {
+      Action: string | string[];
+      Effect: string;
+      Resource: unknown;
+    }[];
+    expect(statements).toHaveLength(1);
+    expect(statements[0].Effect).toBe("Allow");
+    expect([statements[0].Action].flat()).toEqual(["s3:PutObject"]);
+    expect(JSON.stringify(statements[0].Resource)).toMatch(/"\/app\/changelog\.html"/);
+  });
+  it("outputs the app-changelog role ARN and page URL", () => {
+    template.hasOutput("*", {
+      Description: "named in geospoof-ios .github/workflows/release-notes.yml",
+    });
+    template.hasOutput("*", {
+      Value: "https://cdn.geospoof.com/app/changelog.html",
+    });
+  });
 });

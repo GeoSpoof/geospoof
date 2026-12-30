@@ -363,6 +363,52 @@ reuses the account's single GitHub OIDC provider.
      | shasum -a 256                                               # equals .sha256
    ```
 
+## App changelog publishing
+
+Prod serves the GeoSpoof app's public release notes (iPhone, iPad and Mac) at
+`cdn.geospoof.com/app/changelog.html`, which geospoof.com/changelog reads. The
+app repo's `.github/workflows/release-notes.yml` (GeoSpoof/geospoof-ios, private)
+renders its `CHANGELOG.md` and uploads the page with GitHub OIDC against the
+`AppChangelog` role (`lib/constructs/app-changelog.ts`), named
+`geospoof-app-changelog-publish` so the workflow can name its ARN.
+
+**What is published:**
+
+| Key                  | Cache-Control         | Notes                                |
+| -------------------- | --------------------- | ------------------------------------ |
+| `app/changelog.html` | `public, max-age=300` | Rewritten only when the page changes |
+
+**No invalidation:** the distribution's default behaviour (`CACHING_OPTIMIZED`)
+honours the origin's `Cache-Control`, so a new page reaches the edge within five
+minutes. The role therefore has no CloudFront rights at all.
+
+**Who may publish:** only `repo:*/geospoof-ios@1370853340:ref:refs/heads/main`
+(`appChangelog` in `lib/config/app.ts`). The workflow runs on a schedule, on
+pushes to `main` and by dispatch from `main`, and its jobs have no
+`environment:`, which keeps the `sub` in that form (see
+[Who may publish](#who-may-publish-the-oidc-subject-is-not-a-repo-name)).
+
+The role can do one thing: `s3:PutObject` on `app/changelog.html`. It can't read,
+list or delete anything, can't write any other key (geo-tz data, the GPS
+artifacts, the Firefox update manifest, the site-groups catalog), and can't
+invalidate the distribution. It reuses the account's single GitHub OIDC provider.
+
+**Manual deploy** (nothing in CI deploys this stack):
+
+1. `npm ci && npm run build:full`.
+2. `aws sso login --profile geospoof-prod`, then
+   `npx cdk diff GeoSpoofGeoTzCdn-prod --context env=prod --profile geospoof-prod`.
+   Confirm the only additions are the `AppChangelog` role, its policy and the
+   `AppChangelogPublishRoleArn` / `AppChangelogUrl` outputs.
+3. `npm run deploy:prod`.
+4. Nothing to set in Actions: the workflow names the role's ARN and the bucket
+   directly.
+5. Verify, after the workflow's next run:
+   ```sh
+   aws iam get-role --role-name geospoof-app-changelog-publish --profile geospoof-prod-readonly
+   curl -sI https://cdn.geospoof.com/app/changelog.html   # 200, text/html, max-age=300
+   ```
+
 ## APNs relay
 
 `GeoSpoofApnsRelay-<env>` lets the GPS desktop agent update a Live Activity on

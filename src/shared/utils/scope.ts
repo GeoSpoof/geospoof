@@ -362,6 +362,46 @@ export function patternToInit(pattern: string): CompiledPatternInit | null {
 }
 
 /**
+ * The WHATWG URL Standard's special schemes that have a default port. The URL
+ * parser drops a URL's port when it is its scheme's default, so
+ * `http://example.com:80/` parses with port "".
+ */
+const SPECIAL_SCHEME_DEFAULT_PORTS: readonly (readonly [scheme: string, port: string])[] = [
+  ["ftp", "21"],
+  ["http", "80"],
+  ["https", "443"],
+  ["ws", "80"],
+  ["wss", "443"],
+];
+
+/**
+ * Every `URLPattern` init a canonical Pattern compiles to: `patternToInit`'s,
+ * then one more for each scheme the Pattern allows whose default port is the
+ * Pattern's port. A written port means the port the page is served on, but the
+ * parsed URL carries no port when it's the scheme's default, so `example.com:80`
+ * also needs `http` with port "" to match `http://example.com/`, and
+ * `example.com:443` needs `https` with port "". URLPattern already drops the
+ * default port of a literal special scheme (`http://example.com:80`), so that
+ * case adds nothing. Empty when the Pattern doesn't compile.
+ */
+export function patternToInits(pattern: string): CompiledPatternInit[] {
+  const init = patternToInit(pattern);
+  if (init === null) {
+    return [];
+  }
+  if (init.port === "*") {
+    return [init];
+  }
+  const { scheme } = decomposePattern(pattern.startsWith("=") ? pattern.slice(1) : pattern);
+  const allows = (s: string): boolean =>
+    scheme === "*" || (scheme === "" ? s === "http" || s === "https" : s === scheme);
+  const defaults = SPECIAL_SCHEME_DEFAULT_PORTS.filter(
+    ([s, port]) => port === init.port && allows(s) && s !== init.protocol
+  ).map(([s]): CompiledPatternInit => ({ ...init, protocol: s, port: "" }));
+  return [init, ...defaults];
+}
+
+/**
  * Pattern_Compiler (Req 5). Compile a canonical Pattern into a `URLPattern`, or
  * return `null` when the Pattern cannot be compiled — either because
  * `patternToInit` could not represent the host (invalid IDN, IDN 4.4) or because
@@ -372,9 +412,11 @@ export function patternToInit(pattern: string): CompiledPatternInit | null {
  */
 export function compilePattern(pattern: string): CompiledURLPattern | null {
   const init = patternToInit(pattern);
-  if (init === null) {
-    return null;
-  }
+  return init === null ? null : compileInit(init);
+}
+
+/** Construct a `URLPattern` from an init, or `null` when construction throws (Req 5.6). */
+function compileInit(init: CompiledPatternInit): CompiledURLPattern | null {
   try {
     const URLPatternCtor = getURLPattern();
     return new URLPatternCtor(init);
@@ -387,21 +429,26 @@ export function compilePattern(pattern: string): CompiledURLPattern | null {
 
 /**
  * Compiled-`URLPattern` cache, keyed by canonical Pattern string (Req 5.5,
- * 15.3). A cached `null` records a Pattern that failed to compile so it is not
- * retried. The cache affects only cost, never the match result, so
+ * 15.3): the `URLPattern`s of `patternToInits`, any of which matching is a
+ * match. A cached empty list records a Pattern that failed to compile so it is
+ * not retried. The cache affects only cost, never the match result, so
  * `matchesPatternList` stays a pure function of `(url, patterns)` (Req 4.1).
  */
-const compiledPatternCache = new Map<string, CompiledURLPattern | null>();
+const compiledPatternCache = new Map<string, CompiledURLPattern[]>();
 
-/** Return the compiled `URLPattern` for a canonical Pattern, memoized (Req 5.5). */
-function getCompiledPattern(pattern: string): CompiledURLPattern | null {
+/** Return the compiled `URLPattern`s for a canonical Pattern, memoized (Req 5.5). */
+function getCompiledPatterns(pattern: string): CompiledURLPattern[] {
   const cached = compiledPatternCache.get(pattern);
   if (cached !== undefined) {
     return cached;
   }
-  const compiled = compilePattern(pattern);
-  compiledPatternCache.set(pattern, compiled);
-  return compiled;
+  const inits = patternToInits(pattern);
+  const compiled = inits.map(compileInit);
+  // One init that fails to construct makes the whole Pattern non-matching, as
+  // `compilePattern` does for the first.
+  const patterns = compiled.every((c) => c !== null) ? compiled : [];
+  compiledPatternCache.set(pattern, patterns);
+  return patterns;
 }
 
 /** Run `URLPattern.test`, treating any throw as a non-match (Req 5.6). */
@@ -446,8 +493,7 @@ export function matchesPattern(url: string, pattern: string): boolean {
   if (url.length === 0) {
     return false;
   }
-  const compiled = getCompiledPattern(pattern);
-  return compiled !== null && safeTest(compiled, url);
+  return getCompiledPatterns(pattern).some((compiled) => safeTest(compiled, url));
 }
 
 /**

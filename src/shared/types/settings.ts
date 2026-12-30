@@ -313,6 +313,12 @@ export interface Settings {
   /** UI theme preference */
   theme: "system" | "light" | "dark";
   /**
+   * Popup only: show the street address under "City, Country" ("Show full
+   * address" in Settings). On by default; absent reads as on. Never bridged to
+   * the app and never sent to pages.
+   */
+  showAddress?: boolean;
+  /**
    * Popup UI language override. Empty string (the default) means "follow the
    * browser UI language" — the popup then localizes via the native
    * `browser.i18n` path. A non-empty value is a `_locales` code (e.g. "ru",
@@ -402,6 +408,7 @@ export const DEFAULT_SETTINGS: Settings = {
   debugLogging: false,
   verbosityLevel: "INFO",
   theme: "system",
+  showAddress: true,
   uiLanguage: "",
   favorites: [],
   scopeMode: "all",

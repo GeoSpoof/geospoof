@@ -703,6 +703,10 @@
     "message": "Erweitert",
     "description": "Button that opens the advanced-settings drawer."
   },
+  "advanced_showAddress": {
+    "message": "Vollständige Adresse anzeigen",
+    "description": "Label for the Settings switch that shows the street address under the city and country in the popup. Off, the popup shows only the city, the country and the coordinates."
+  },
   "advanced_debugLogging": {
     "message": "Debug-Protokollierung",
     "description": "Label for the debug-logging toggle."
