@@ -23,6 +23,7 @@
 import {
   MathTrunc,
   NativeIsNaN,
+  nativeApply,
   nativeCall,
   nativeConstruct,
   stringToLowerCase,
@@ -189,18 +190,22 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
         // Honor new.target so `class X extends Intl.DateTimeFormat {}` and
         // `Reflect.construct` preserve the subclass prototype (native fidelity).
         // For the ordinary `new Intl.DateTimeFormat()` case new.target is this
-        // override, whose prototype IS NativeDateTimeFormat.prototype; when called
-        // without `new` (Intl.DateTimeFormat() as a function still returns an
-        // instance) we fall back to the native constructor as the target.
-        const newTarget = (new.target ?? NativeDateTimeFormat) as unknown as new (
-          ...a: unknown[]
-        ) => object;
+        // override, whose prototype IS NativeDateTimeFormat.prototype. Called
+        // without `new`, the native is called as a function with the page's
+        // `this`, so its own legacy chaining runs: it returns `this` when `this`
+        // inherits from the prototype, and a new instance otherwise.
+        const newTarget = new.target as unknown as (new (...a: unknown[]) => object) | undefined;
         const construct = (ctorLocales: unknown, opts: unknown): Intl.DateTimeFormat =>
-          nativeConstruct(
-            NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
-            [ctorLocales, opts],
-            newTarget
-          ) as Intl.DateTimeFormat;
+          (newTarget === undefined
+            ? nativeApply(NativeDateTimeFormat as unknown as (...a: unknown[]) => object, this, [
+                ctorLocales,
+                opts,
+              ])
+            : nativeConstruct(
+                NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
+                [ctorLocales, opts],
+                newTarget
+              )) as Intl.DateTimeFormat;
         // Every error leaves with our frames scrubbed, and nothing is retried:
         // what the native throws for the page's arguments is what the page
         // would have got with no extension.

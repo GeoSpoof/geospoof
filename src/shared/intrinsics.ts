@@ -577,6 +577,11 @@ const typedArrayLengthOf = getter<number>(
   typeof Uint8Array === "function" ? nativeGetProto(Uint8Array.prototype) : undefined,
   "length"
 );
+/** `TextDecoder.prototype.encoding`'s getter. */
+export const textDecoderEncodingOf = getter<string>(
+  typeof TextDecoder === "function" ? TextDecoder.prototype : undefined,
+  "encoding"
+);
 
 /**
  * `Intl.Locale.prototype.baseName`'s getter, or `undefined` without

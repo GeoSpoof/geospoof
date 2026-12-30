@@ -16,6 +16,9 @@ import {
   parseStylesheet,
   parseStylesheetReadings,
   readDataUrlStylesheet,
+  responseCharsets,
+  dataUrlCharsets,
+  NO_CHARSETS,
   rewriteStylesheetGraph,
   rewriteAvt,
   rewriteExpression,
@@ -229,16 +232,87 @@ describe("xmlReadings, as the engine reads a stylesheet's bytes", () => {
     expect(label(`<?xml version="1.0"?><a encoding="Shift_JIS"/>`)).toBe(null);
     expect(label(` <?xml version="1.0" encoding="Shift_JIS"?>`)).toBe(null);
   });
-  test("a response's charset comes first for a stylesheet a document loads", () => {
+  test("the engine's charset comes first for a stylesheet a document loads", () => {
     const b = [
       ...bytes('<?xml version="1.0" encoding="windows-1252"?><a>'),
       0x82,
       0xa0,
       ...bytes("</a>"),
     ];
-    expect(xmlReadings(b, ["Shift_JIS"], true)[0]).toContain("<a>あ</a>");
-    expect(xmlReadings(b, ["Shift_JIS"], false)[0]).not.toContain("あ");
-    expect(xmlReadings(b, ["Shift_JIS"], false)).toHaveLength(2);
+    const sjis = responseCharsets(["text/xsl; charset=Shift_JIS"]);
+    expect(xmlReadings(b, sjis, true)[0]).toContain("<a>あ</a>");
+    expect(xmlReadings(b, sjis, false)[0]).not.toContain("あ");
+    expect(xmlReadings(b, sjis, false)).toHaveLength(2);
+  });
+  test("a charset the engine applies still leaves every other reading", () => {
+    // UTF-8 that isn't Shift_JIS.
+    const kana = utf8("<a>あ</a>");
+    expect(xmlReadings(kana, responseCharsets(["text/xsl; charset=Shift_JIS"]), true)).toEqual([
+      "<a>あ</a>",
+    ]);
+  });
+  test("a declaration the engine may not see in a response leaves the UTF-8 reading", () => {
+    const decl = '<?xml version="1.0" encoding="Shift_JIS"?>';
+    expect(xmlReadings(utf8(`${decl}<a>あ</a>`))).toEqual([]);
+    expect(xmlReadings(utf8(`${decl}<a>あ</a>`), NO_CHARSETS, false, 100)).toEqual([]);
+    // UTF-8, as the engine reads it, comes first.
+    const latin = '<?xml version="1.0" encoding="windows-1252"?>';
+    expect(xmlReadings(utf8(`${latin}<a>é</a>`), NO_CHARSETS, false, 12)).toEqual([
+      `${latin}<a>é</a>`,
+      `${latin}<a>Ã©</a>`,
+    ]);
+    expect(xmlReadings(utf8(`${decl}<a>あ</a>`), NO_CHARSETS, false, 12)).toEqual([
+      `${decl}<a>あ</a>`,
+    ]);
+  });
+});
+describe("the charsets a media type gives", () => {
+  test("a response's: Gecko's MIME type extraction, else Necko's older parser", () => {
+    const engine = (...values: string[]): string | null => responseCharsets(values).engine;
+    expect(engine()).toBe(null);
+    expect(engine("text/xsl")).toBe(null);
+    expect(engine("text/xsl; charset=Shift_JIS")).toBe("Shift_JIS");
+    expect(engine("text/xsl;CHARSET=Shift_JIS;charset=EUC-JP")).toBe("Shift_JIS");
+    expect(engine('text/xsl; charset="Shift\\_JIS"')).toBe("Shift_JIS");
+    expect(engine("text/xsl; charset=Shift_JIS x")).toBe("Shift_JIS x");
+    expect(engine("text/plain; charset=Shift_JIS, text/xsl")).toBe(null);
+    expect(engine("text/xsl; charset=Shift_JIS, application/xml")).toBe(null);
+    expect(engine("text/xsl; charset=Shift_JIS, text/xsl")).toBe("Shift_JIS");
+    expect(engine("text/xsl; charset=Shift_JIS, */*")).toBe("Shift_JIS");
+    expect(engine("text/xsl; charset=Shift_JIS", "text/xsl")).toBe("Shift_JIS");
+    expect(engine('text/xsl; a="x,y"; charset=Shift_JIS')).toBe("Shift_JIS");
+    expect(engine("text/xsl; x-charset=Shift_JIS")).toBe(null);
+    expect(engine("text/xsl; charset =Shift_JIS")).toBe(null);
+    // No media type parses: Necko's parser.
+    expect(engine("text/xsl junk; charset=Shift_JIS")).toBe("Shift_JIS");
+    expect(engine('text/xsl junk; charset="Shift\\_JIS" x')).toBe("Shift_JIS");
+    expect(engine("text/xsl junk; charset=Shift_JIS x")).toBe("Shift_JIS");
+    expect(engine("xsl; charset=Shift_JIS")).toBe(null);
+  });
+  test("every name a response's type holds is a reading", () => {
+    for (const type of [
+      "text/plain; charset=Shift_JIS, text/xsl",
+      "text/xsl; x-charset=Shift_JIS",
+      "text/xsl; charset =Shift_JIS",
+      "text/xsl; charset=Shift_JIS x",
+      'text/xsl; charset="Shift\\_JIS"',
+    ]) {
+      expect(responseCharsets([type]).all, type).toContain("Shift_JIS");
+    }
+  });
+  test("a data: URL's: its charset parameter, US-ASCII where the type doesn't parse", () => {
+    const engine = (type: string): string | null => dataUrlCharsets(type).engine;
+    expect(engine("")).toBe("windows-1252");
+    expect(engine("foo;charset=UTF-8")).toBe("windows-1252");
+    expect(engine("xml;charset=UTF-8")).toBe("windows-1252");
+    expect(engine("text/xml")).toBe(null);
+    expect(engine("text/xml;charset=Shift_JIS")).toBe("Shift_JIS");
+    expect(engine(';charset="Shift\\_JIS"')).toBe("Shift_JIS");
+    expect(engine("text/xml;x-charset=Shift_JIS")).toBe(null);
+    expect(dataUrlCharsets("text/xml;x-charset=Shift_JIS").all).toEqual([
+      "Shift_JIS",
+      "windows-1252",
+    ]);
   });
 });
 describe("data: URLs, as the engine reads them", () => {
@@ -265,7 +339,15 @@ describe("data: URLs, as the engine reads them", () => {
   test("its charset is one more reading, first for a stylesheet a document loads", () => {
     const url = "data:text/xml;charset=Shift_JIS,%3Ca%3E%82%A0%3C/a%3E";
     expect(readDataUrlStylesheet(url, true)[0].documentElement.textContent).toBe("あ");
-    expect(readDataUrlStylesheet(url, false)).toHaveLength(1);
+    // Not UTF-8; Shift_JIS, then windows-1252.
+    const texts = readDataUrlStylesheet(url, false).map((d) => d.documentElement.textContent);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toBe("あ");
+  });
+  test("a type that doesn't parse is read as windows-1252 first", () => {
+    for (const url of ["data:,%3Ca%3E%E9%3C/a%3E", "data:foo;charset=UTF-8,%3Ca%3E%E9%3C/a%3E"]) {
+      expect(readDataUrlStylesheet(url, true)[0].documentElement.textContent, url).toBe("é");
+    }
   });
 });
 describe("parseStylesheet", () => {

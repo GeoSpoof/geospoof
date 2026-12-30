@@ -74,6 +74,35 @@ for (const realm of REALMS) {
   });
 }
 
+for (const realm of REALMS) {
+  test(`a legacy-constructed Intl object formats in the spoofed zone and locale (${realm})`, async ({
+    context,
+    server,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    await expect
+      .poll(() =>
+        page.evaluate(() => [Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.language])
+      )
+      .toEqual([SPOOF.timezone.identifier, LOCALE]);
+    const source = (() => {
+      const dtf = Object.create(Intl.DateTimeFormat.prototype) as Intl.DateTimeFormat;
+      (Intl.DateTimeFormat as unknown as (this: unknown) => unknown).call(dtf);
+      const nf = Object.create(Intl.NumberFormat.prototype) as Intl.NumberFormat;
+      (Intl.NumberFormat as unknown as (this: unknown) => unknown).call(nf);
+      const o = dtf.resolvedOptions();
+      return {
+        dtf: { timeZone: o.timeZone, locale: o.locale },
+        nf: { locale: nf.resolvedOptions().locale },
+      };
+    }).toString();
+    expect(await runIn(page, realm, source)).toEqual({
+      dtf: { timeZone: SPOOF.timezone.identifier, locale: LOCALE },
+      nf: { locale: LOCALE },
+    });
+  });
+}
 test("a Worker subclass created before settings arrive keeps its class", async ({
   context,
   server,
