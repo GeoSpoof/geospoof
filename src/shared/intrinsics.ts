@@ -266,6 +266,7 @@ export const setHas = uncurry(Set.prototype, "has") as unknown as <K>(
   self: ReadonlySet<K>,
   value: K
 ) => boolean;
+export const functionToString = uncurry(Function.prototype, "toString");
 export const stringCharAt = uncurry(String.prototype, "charAt");
 export const stringCharCodeAt = uncurry(String.prototype, "charCodeAt");
 export const stringIncludes = uncurry(String.prototype, "includes");

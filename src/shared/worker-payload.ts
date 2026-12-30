@@ -23,7 +23,8 @@
  * non-strict-mode behaviours.
  */
 
-import { JSONStringify, bareJSON, stringReplace } from "@/shared/intrinsics";
+import { dateStringGrammar, makeDateStringIsLocal } from "@/shared/date-string-zone";
+import { JSONStringify, bareJSON, functionToString, stringReplace } from "@/shared/intrinsics";
 import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 
 /**
@@ -77,7 +78,7 @@ var __i_mathFloor = Math.floor;
 var __i_stringPadStart = __uncurry(String.prototype.padStart);
 var __i_globalIsNaN = typeof isNaN === "undefined" ? undefined : isNaN;
 var __i_dateGetTime = __uncurry(Date.prototype.getTime);
-var __i_stringTrim = __uncurry(String.prototype.trim);
+var __i_stringCharCodeAt = __uncurry(String.prototype.charCodeAt);
 var __i_mathRound = Math.round;
 var __i_objectGetOwnPropertyNames = Object.getOwnPropertyNames;
 var __i_objectSetPrototypeOf = Object.setPrototypeOf;
@@ -442,6 +443,10 @@ function __applyReportedLocale(instance, resolved) {
  * `false`) to be substituted, and assumes the masking helpers are already in
  * scope.
  */
+/** Source text of the date-string classifier, embedded in the timezone body. */
+const DATE_STRING_IS_LOCAL_SOURCE = functionToString(makeDateStringIsLocal);
+const DATE_STRING_GRAMMAR_SOURCE = functionToString(dateStringGrammar);
+
 const SPOOF_TZ_BODY = `
 var __tz_id = __SPOOF_TZ_ID__;
 // Whether this engine's native getTimezoneOffset keeps the seconds of a
@@ -837,16 +842,13 @@ function __wallClockAt(wall) {
   if (wall < -__MAX_TIME) return { local: new OrigDate(wall + __FOUR_HUNDRED_YEARS), back: -__FOUR_HUNDRED_YEARS };
   return { local: new OrigDate(wall), back: 0 };
 }
-// Ambiguous = no explicit tz designator (Z / UTC / GMT / ±HH[:MM]); an ISO
-// date-only string (YYYY-MM-DD) is explicit UTC per spec, so not ambiguous.
+// Whether this engine reads a date string as local time, by its own parser's
+// rules: the page realm's classifier (src/shared/date-string-zone.ts), embedded
+// by source text so page and worker can't disagree.
+var __dateStringIsLocal = (${DATE_STRING_IS_LOCAL_SOURCE})();
+var __dateGrammar = (${DATE_STRING_GRAMMAR_SOURCE})(OrigDateParse);
 function __isAmbiguousDateString(str) {
-  var t = __i_stringTrim(str);
-  if (__i_regExpTest(/^\\d{4}-\\d{2}-\\d{2}$/, t)) return false;
-  var explicit =
-    __i_regExpTest(/Z$/i, t) ||
-    __i_regExpTest(/\\b(?:UTC|GMT)\\b/i, str) ||
-    __i_regExpTest(/[+-]\\d{2}(?::?\\d{2})?$/, t);
-  return !explicit;
+  return __dateStringIsLocal(__dateGrammar, str, __i_stringCharCodeAt);
 }
 
 // Real system IANA zone id, resolved via the NATIVE (pre-spoof) resolvedOptions
