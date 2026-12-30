@@ -1099,7 +1099,7 @@ Pages that applied the old revision then drop deliveries until they reload or na
 
 ### The `Accept-Language` header
 
-With a Reported Language set, the background rewrites `Accept-Language` on every request a page causes, with the value the page's `navigator.languages` comes from (`resolveAcceptLanguageFor`, `src/background/accept-language.ts`):
+With a Reported Language set, the background rewrites `Accept-Language` on the requests a page causes, by the request types each engine lets it name (below), with the value the page's `navigator.languages` comes from (`resolveAcceptLanguageFor`, `src/background/accept-language.ts`):
 
 - **Firefox:** a blocking `webRequest.onBeforeSendHeaders` listener for `http`, `https`, `ws` and `wss` URLs, so WebSocket handshakes carry it as well as navigations, subresources, beacons, `<object>` and `<embed>` documents and CSP reports.
 - **Chromium:** a `declarativeNetRequest` session rule naming every resource type Chromium has: `main_frame`, `sub_frame`, `xmlhttprequest`, `script`, `stylesheet`, `image`, `font`, `media`, `websocket`, `other`, `ping` (beacons and `<a ping>`), `csp_report`, `object` (`<object>` and `<embed>`), `webtransport` and `webbundle`. A browser that refuses the rule with the last five types gets it with the first ten from then on.
