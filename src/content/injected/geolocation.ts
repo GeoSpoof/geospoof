@@ -45,6 +45,7 @@ import {
   installOverride,
   installScrubbedAccessor,
   stripExtensionFramesFromStack,
+  nativeRejects,
 } from "./function-masking";
 import { whenSettings } from "./settings-listener";
 import { geolocationBlockedByPolicy, hasOpaqueOrigin } from "./frame-context";
@@ -923,10 +924,29 @@ export function installGeolocationOverrides(): void {
     // Not Safari (unchanged and unmeasured there).
     nativeFirst: !__SAFARI__ && hasOpaqueOrigin(),
   });
-  installOverride(Geolocation.prototype, "getCurrentPosition", overrides.getCurrentPosition, 1);
-  installOverride(Geolocation.prototype, "watchPosition", overrides.watchPosition, 1);
-  installOverride(Geolocation.prototype, "clearWatch", overrides.clearWatch, 1);
+  installGeolocationMethodsOn(
+    Geolocation.prototype,
+    overrides,
+    geolocationOriginals.nativeClearWatch as NativeGeoMethod
+  );
   installGeolocationObjectModel(TOP_REALM);
+}
+
+/**
+ * Install the three method overrides on a realm's `Geolocation.prototype`. In
+ * Safari a call whose receiver the native refuses is handed back to the native
+ * (see stripConstruct, nativeRejects); the receiver is tested with the realm's
+ * native `clearWatch(0)`, which clears nothing.
+ */
+export function installGeolocationMethodsOn(
+  proto: object,
+  overrides: GeolocationOverrides,
+  nativeClearWatch: NativeGeoMethod
+): void {
+  const rejects = __SAFARI__ ? nativeRejects(nativeClearWatch, [0]) : undefined;
+  installOverride(proto, "getCurrentPosition", overrides.getCurrentPosition, 1, rejects);
+  installOverride(proto, "watchPosition", overrides.watchPosition, 1, rejects);
+  installOverride(proto, "clearWatch", overrides.clearWatch, 1, rejects);
 }
 
 /**

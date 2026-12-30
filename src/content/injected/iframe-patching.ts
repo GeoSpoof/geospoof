@@ -77,6 +77,7 @@ import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
 import {
   adoptOverridesInto,
+  installFramePass,
   installOverride,
   installScrubbedAccessor,
   registerOverride,
@@ -89,6 +90,7 @@ import {
   createGeolocationPosition,
   installGeolocationObjectModel,
   buildGeolocationOverrides,
+  installGeolocationMethodsOn,
   type NativeGeoMethod,
   type GeolocationRealm,
 } from "./geolocation";
@@ -190,11 +192,13 @@ function patchRealm(iframeWindow: Window): void {
   } catch {
     realmFunctionProto = null;
   }
-  if (realmFunctionProto) {
-    adoptOverridesInto(realmFunctionProto, () => installIframeOverrides(iframeWindow));
-  } else {
-    installIframeOverrides(iframeWindow);
-  }
+  installFramePass(() => {
+    if (realmFunctionProto) {
+      adoptOverridesInto(realmFunctionProto, () => installIframeOverrides(iframeWindow));
+    } else {
+      installIframeOverrides(iframeWindow);
+    }
+  });
 }
 
 /** The sections of {@link patchIframeWindow}, run once per iframe window. */
@@ -395,19 +399,11 @@ function installIframeOverrides(iframeWindow: Window): void {
     // reads the target's descriptor and preserves its flags, so the
     // spec-matching `{writable:true, configurable:true, enumerable:true}`
     // shape is kept without hardcoding here.
-    installOverride(
+    installGeolocationMethodsOn(
       iframeGeolocationCtor.prototype,
-      "getCurrentPosition",
-      iframeOverrides.getCurrentPosition,
-      1
+      iframeOverrides,
+      iframeNativeClearWatch
     );
-    installOverride(
-      iframeGeolocationCtor.prototype,
-      "watchPosition",
-      iframeOverrides.watchPosition,
-      1
-    );
-    installOverride(iframeGeolocationCtor.prototype, "clearWatch", iframeOverrides.clearWatch, 1);
 
     logger.debug("[patchIframeWindow] section 2 (geolocation) complete");
   } catch (err) {
