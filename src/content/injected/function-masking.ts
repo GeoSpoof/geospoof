@@ -111,16 +111,22 @@ export function stripExtensionFramesFromStack(err: unknown): void {
  * own `sourceURL`, `line` and `column`, taken from the topmost frame that isn't
  * native code. When that frame was ours, they become the first remaining
  * frame's (`fn@url:line:column`), the page's call site, which is what the
- * engine records when the page calls the native itself. Other engines have no
- * own `sourceURL`, so nothing changes there.
+ * engine records when the page calls the native itself. A caller in `eval` or
+ * `new Function` code has a frame with no position, and the engine then gives
+ * the error no own `sourceURL`. Other engines have no own `sourceURL`, so
+ * nothing changes there.
  */
 function movePositionToCaller(err: object, frames: string[], self: string): void {
   try {
     const source = ObjectGetOwnPropertyDescriptor(err, "sourceURL");
     if (!source || typeof source.value !== "string" || !stringIncludes(source.value, self)) return;
     for (let i = 0; i < frames.length; i++) {
+      if (stringIncludes(frames[i], "@[native code]")) continue;
       const match = regExpExec(/^[^@]*@(.+):(\d+):(\d+)$/, frames[i]);
-      if (!match) continue;
+      if (!match) {
+        if (source.configurable) delete (err as { sourceURL?: unknown }).sourceURL;
+        return;
+      }
       const set = (key: string, value: unknown): void => {
         const desc = ObjectGetOwnPropertyDescriptor(err, key);
         if (desc && "value" in desc) ObjectDefineProperty(err, key, { ...desc, value });

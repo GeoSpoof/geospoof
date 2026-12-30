@@ -82,4 +82,25 @@ describe("Safari: errors thrown through a wrapper carry the page's position", ()
     );
     expect([e.sourceURL, e.line, e.column]).toEqual([PAGE, 8, 45]);
   });
+  test("a caller in eval code leaves the error with no own sourceURL", async () => {
+    const { stripExtensionFramesFromStack } = await import("@/content/injected/function-masking");
+    const e = jscError();
+    e.stack = [
+      "getTimezoneOffset@[native code]",
+      "method@webkit-masked-url://hidden/:3118:21",
+      "eval code@",
+      "eval@[native code]",
+      `global code@${PAGE}:2:11`,
+    ].join("\n");
+    stripExtensionFramesFromStack(e);
+    expect(e.stack).toBe(
+      [
+        "getTimezoneOffset@[native code]",
+        "eval code@",
+        "eval@[native code]",
+        `global code@${PAGE}:2:11`,
+      ].join("\n")
+    );
+    expect(Object.prototype.hasOwnProperty.call(e, "sourceURL")).toBe(false);
+  });
 });
