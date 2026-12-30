@@ -703,6 +703,10 @@
     "message": "高级",
     "description": "Button that opens the advanced-settings drawer."
   },
+  "advanced_showAddress": {
+    "message": "显示完整地址",
+    "description": "Label for the Settings switch that shows the street address under the city and country in the popup. Off, the popup shows only the city, the country and the coordinates."
+  },
   "advanced_debugLogging": {
     "message": "调试日志",
     "description": "Label for the debug-logging toggle."

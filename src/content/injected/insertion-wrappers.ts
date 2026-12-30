@@ -416,7 +416,7 @@ export function installInsertionWrappers(
     });
     // Native accessor shape: `name` "set innerHTML", and the engine's own
     // accessor toString (see accessorMaskName), as for the iframe getters.
-    registerOverride(setter, accessorMaskName("set", name));
+    registerOverride(setter, accessorMaskName("set", name, nativeSet));
     disguiseAsNative(setter, `set ${name}`, 1);
     ObjectDefineProperty(proto, name, {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: passing the original getter to defineProperty
