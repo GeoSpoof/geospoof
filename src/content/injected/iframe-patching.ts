@@ -65,6 +65,7 @@ import {
   rootNodeOf,
   shadowHostOf,
   stringSplit,
+  stringToLowerCase,
   tagNameOf,
   weakMapGet,
   weakMapHas,
@@ -763,6 +764,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     }
 
     if (__SAFARI__) installPluginFramePatching(iframeWindow);
+    if (__FIREFOX__) installFrameLoadPatching(iframeWindow);
 
     // ── 7b. Insertion wrappers on the iframe's own realm ───────────────
     installInsertionWrappers(
@@ -1127,6 +1129,40 @@ export function installPluginFramePatching(win: Window): void {
           // cross-origin
         }
       }
+    } catch {
+      // Not an element's load.
+    }
+  };
+  const listen = (): void =>
+    eventTargetAddEventListener(win.document, "load", onLoad, bareObject({ capture: true }));
+  listen();
+  // `document.write` after load erases it; add it back (`shared/document-open.ts`).
+  if (win === window) afterDocumentOpen(listen);
+}
+
+/**
+ * Firefox: when a frame (or an `<object>` / `<embed>`) loads, each same-origin
+ * child frame of `win` is patched from here, which covers the document Firefox
+ * shows in a frame whose XSLT transform failed. A document seen before is left
+ * as it is (`realm-guard.ts`). `load` doesn't reach the window, so this listens
+ * on the document, first, from `document_start`.
+ */
+export function installFrameLoadPatching(win: Window): void {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
+  const lengthGet = ObjectGetOwnPropertyDescriptor(win, "length")?.get;
+  if (!lengthGet) return;
+  const onLoad = (event: Event): void => {
+    try {
+      const target = eventTargetOf(event) as Node;
+      if (nodeTypeOf(target) !== 1) return;
+      const tag = stringToLowerCase(tagNameOf(target));
+      if (tag !== "iframe" && tag !== "frame" && tag !== "object" && tag !== "embed") return;
+      if (tag === "iframe") {
+        const own = contentWindowOf(target);
+        if (own) patchWindowOf(own);
+      }
+      const count = nativeCall(lengthGet, win) as number;
+      for (let i = 0; i < count; i++) patchWindowOf(win[i]);
     } catch {
       // Not an element's load.
     }

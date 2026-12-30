@@ -47,11 +47,11 @@
 //    inside a C++ engine that doesn't round-trip through JavaScript.
 //    The EXSLT function date:date-time() emits the real system UTC
 //    offset, bypassing every Date/Intl/Temporal override. We can't
-//    reach into libxslt, but the result comes back through the JS
-//    XSLTProcessor API, so `xslt-overrides.ts` wraps transformToFragment/
-//    transformToDocument and rewrites the freshly emitted "now" datetime
-//    into the spoofed zone. Chromium/WebKit don't ship EXSLT, so the
-//    wrapper is a harmless no-op there.
+//    reach into the engine, so `xslt-overrides.ts` makes the stylesheet
+//    ask for the spoofed time instead: the page's processor compiles a
+//    copy whose date:date-time() calls read the spoofed instant
+//    (`shared/xslt-date-rewrite.ts`). Chromium/WebKit don't ship EXSLT
+//    dates, so nothing is rewritten there.
 //
 // 5. Extension initialization race — Overrides install at
 //    document_start, but spoofing settings arrive asynchronously
@@ -211,12 +211,14 @@ const isPageAuthoredOpaqueDocument = !__SAFARI__ && isCrossOriginFrame && pageAu
 
 // 12. Iframe patching (contentWindow/contentDocument getter overrides)
 import {
+  installFrameLoadPatching,
   installIframePatching,
   installPluginFramePatching,
   installWindowOpenPatching,
 } from "./iframe-patching";
 if (!isCrossOriginFrame) installIframePatching();
 if (__SAFARI__ && !isCrossOriginFrame) installPluginFramePatching(window);
+if (__FIREFOX__ && !isCrossOriginFrame) installFrameLoadPatching(window);
 
 // 12b. window.open() / document.open(): patch the window before the page gets
 //      it. In cross-origin frames too, unlike iframe patching: a frame can open
