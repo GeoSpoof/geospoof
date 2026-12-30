@@ -131,6 +131,7 @@ export default [
       "src/content/activation-responder.ts",
       "src/shared/before-page-scripts.ts",
       "src/shared/channel.ts",
+      "src/shared/date-string-zone.ts",
       "src/shared/document-open.ts",
       "src/shared/intrinsics.ts",
       "src/shared/native-offset-precision.ts",
