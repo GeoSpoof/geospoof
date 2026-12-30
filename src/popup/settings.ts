@@ -17,6 +17,7 @@ import { renderThisSiteCard } from "./this-site-card";
 import { readActiveTabUrl } from "./active-tab";
 import { loadPopupSiteGroups } from "./site-groups";
 import { reflectEarlyProtectionState } from "./early-protection";
+import { clearPlaceAddress, reflectShowAddress } from "./place-lines";
 import { reflectDebuggerModeState } from "./debugger-mode";
 import { restoreAccuracyControl } from "./accuracy";
 import { restorePrecisionCadenceControl, restorePrecisionControl } from "./precision";
@@ -81,8 +82,9 @@ export async function loadSettings(preloaded?: Settings): Promise<void> {
     updateStatusBadge(settings.enabled);
 
     if (settings.location) {
-      displayLocation(settings.location, settings.locationName);
+      displayLocation(settings.location, settings.locationName, settings.showAddress !== false);
     } else {
+      clearPlaceAddress();
       const nameEl = document.getElementById("locationName");
       const coordsEl = document.getElementById("locationCoords");
       if (nameEl) nameEl.textContent = t("location_none") || "No location set";
@@ -154,6 +156,7 @@ export async function loadSettings(preloaded?: Settings): Promise<void> {
       themeSelect.value = settings.theme ?? "system";
     }
     applyTheme(settings.theme ?? "system");
+    reflectShowAddress(settings.showAddress);
 
     // Restore language selector state. "" selects the "System" option (follow
     // the browser UI language); a locale code selects that language. The
