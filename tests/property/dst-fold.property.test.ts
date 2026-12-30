@@ -147,6 +147,27 @@ describe("computeEpochAdjustment: local strings with a real zone west of UTC", (
       `T${pad(d.getUTCHours(), 2)}:${pad(d.getUTCMinutes(), 2)}`
     );
   };
+  const MONTHS = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const legacy = (raw: number) => {
+    const d = new Date(raw);
+    return (
+      `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${d.getUTCFullYear()} ` +
+      `${pad(d.getUTCHours(), 2)}:${pad(d.getUTCMinutes(), 2)}`
+    );
+  };
   test("the real zone is the one the strings are read in", () => {
     expect(new Date(2021, 0, 1).getTimezoneOffset()).toBe(480);
     expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(REAL);
@@ -159,17 +180,24 @@ describe("computeEpochAdjustment: local strings with a real zone west of UTC", (
         own: fc.boolean(),
         pick: fc.nat(),
         delta: fc.integer({ min: -180, max: 180 }),
+        // ISO, a legacy string with an open comment, or one with text after a NUL.
+        form: fc.constantFrom("iso", "comment", "nul"),
       })
       .filter(({ zone, own }) => !own || TRANSITIONS.get(zone)!.length > 0);
     fc.assert(
-      fc.property(arb, ({ zone, own, pick, delta }) => {
+      fc.property(arb, ({ zone, own, pick, delta, form }) => {
         const list = own ? TRANSITIONS.get(zone)! : REAL_TRANSITIONS;
         const at = list[pick % list.length];
         const near = own ? zone : REAL;
         const raw =
           Math.floor((at - 1 + offsetMinutes(at - 1, near) * 60000) / 60000) * 60000 +
           delta * 60000;
-        const str = iso(raw);
+        const str =
+          form === "iso"
+            ? iso(raw)
+            : form === "comment"
+              ? legacy(raw) + " (x"
+              : iso(raw) + "\u0000 GMT";
         const parsed = new Date(str);
         expect(parsed.getTime() + adjust(parsed, zone, 0, str)).toBe(expected(raw, zone));
       }),
@@ -182,6 +210,12 @@ describe("computeEpochAdjustment: local strings with a real zone west of UTC", (
       ["2021-03-14T03:30", 3],
       ["Mar 14 2021 02:30:00", 2],
       ["2021/03/14 02:00", 2],
+      ["Mar 14 2021 02:30 (x", 2],
+      ["Mar 14 2021 03:30 (x", 3],
+      ["Mar 14 2021 02:30 ((x)", 2],
+      ["Mar 14 2021 02:30\u0000 GMT", 2],
+      ["2021-3-14 2:30", 2],
+      ["2021-3-14 3:30", 3],
     ] as const) {
       const parsed = new Date(str);
       const t = parsed.getTime() + adjust(parsed, "Asia/Tokyo", 540, str);

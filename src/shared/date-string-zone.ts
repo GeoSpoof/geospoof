@@ -1165,6 +1165,86 @@ export function makeDateStringIsLocal(): DateStringIsLocal {
   };
 }
 
+/** `String.prototype.substring` as a plain function. */
+export type Substring = (s: string, start: number, end?: number) => string;
+/**
+ * The `k`-th re-reading of a local string `s` with a UTC designator: the same
+ * fields, written so that the engine reads them as UTC, which makes the result
+ * the wall clock `s` named. `undefined` past the last, `""` for a `k` that has
+ * no form for this string.
+ *
+ * The designator has to land where each parser reads it: after every comment
+ * `s` leaves open (all three engines nest them), before a NUL (V8 stops
+ * reading there), after a time where a date has none (JavaScriptCore reads no
+ * zone after a date without a year or a time), and after a year-month-day date
+ * with a two-digit month and day or written with slashes (JavaScriptCore reads
+ * a dashed date with a one-digit month or day as local time whatever follows
+ * it). Self-contained, like the classifier, so the worker payload embeds the
+ * same source.
+ */
+export function zonedForm(
+  s: string,
+  k: number,
+  cu: CodeUnitAt,
+  sub: Substring
+): string | undefined {
+  const len = s.length;
+  let nul = len;
+  for (let i = 0; i < len; i++) {
+    if (cu(s, i) === 0) {
+      nul = i;
+      break;
+    }
+  }
+  if (k > 23 || (k > 11 && nul === len)) return undefined;
+  const head = k > 11 ? sub(s, 0, nul) : s;
+  const n = head.length;
+  let close = "";
+  let depth = 0;
+  for (let i = 0; i < n; i++) {
+    const c = cu(head, i);
+    if (c === 40) depth++;
+    else if (c === 41 && depth > 0) depth--;
+  }
+  // A parenthesis a parser takes as part of a word opens no comment, so the
+  // forms are tried both with the comments closed and as written.
+  if ((k / 6) % 2 >= 1) {
+    if (depth === 0) return "";
+  } else {
+    for (; depth > 0; depth--) close += ")";
+  }
+  const kind = k % 6;
+  if (kind === 0) return head + close + "Z";
+  if (kind === 1) return head + close + " GMT";
+  if (kind === 5) return head + close + " 00:00 GMT";
+  // A leading [sign]year-month-day: the dashes' positions and the field ends.
+  let p = 0;
+  for (
+    let c = n > 0 ? cu(head, 0) : 0;
+    p < n && (c === 32 || (c >= 9 && c <= 13) || c === 0x202f);
+  ) {
+    c = ++p < n ? cu(head, p) : 0;
+  }
+  if (p < n && (cu(head, p) === 43 || cu(head, p) === 45)) p++;
+  const digits = (from: number): number => {
+    let q = from;
+    while (q < n && cu(head, q) >= 48 && cu(head, q) <= 57) q++;
+    return q > from ? q : -1;
+  };
+  const y = digits(p);
+  if (y < 0 || y >= n || cu(head, y) !== 45) return "";
+  const m = digits(y + 1);
+  if (m < 0 || m >= n || cu(head, m) !== 45) return "";
+  const d = digits(m + 1);
+  if (d < 0) return "";
+  const rest = sub(head, d) + close;
+  if (kind === 4)
+    return sub(head, 0, y) + "/" + sub(head, y + 1, m) + "/" + sub(head, m + 1, d) + rest + " GMT";
+  const mm = m - y === 2 ? "-0" : "-";
+  const dd = d - m === 2 ? "-0" : "-";
+  const padded = sub(head, 0, y) + mm + sub(head, y + 1, m) + dd + sub(head, m + 1, d) + rest;
+  return kind === 2 ? padded + "Z" : padded;
+}
 /**
  * Which parser this engine's `Date.parse` (the native, passed in) follows,
  * told apart by strings only one of them accepts. None depends on the zone.

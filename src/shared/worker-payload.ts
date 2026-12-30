@@ -23,7 +23,7 @@
  * non-strict-mode behaviours.
  */
 
-import { dateStringGrammar, makeDateStringIsLocal } from "@/shared/date-string-zone";
+import { dateStringGrammar, makeDateStringIsLocal, zonedForm } from "@/shared/date-string-zone";
 import { JSONStringify, bareJSON, functionToString, stringReplace } from "@/shared/intrinsics";
 import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 
@@ -446,6 +446,7 @@ function __applyReportedLocale(instance, resolved) {
 /** Source text of the date-string classifier, embedded in the timezone body. */
 const DATE_STRING_IS_LOCAL_SOURCE = functionToString(makeDateStringIsLocal);
 const DATE_STRING_GRAMMAR_SOURCE = functionToString(dateStringGrammar);
+const ZONED_FORM_SOURCE = functionToString(zonedForm);
 
 const SPOOF_TZ_BODY = `
 var __tz_id = __SPOOF_TZ_ID__;
@@ -847,6 +848,7 @@ function __wallClockAt(wall) {
 // by source text so page and worker can't disagree.
 var __dateStringIsLocal = (${DATE_STRING_IS_LOCAL_SOURCE})();
 var __dateGrammar = (${DATE_STRING_GRAMMAR_SOURCE})(OrigDateParse);
+var __zonedForm = ${ZONED_FORM_SOURCE};
 function __isAmbiguousDateString(str) {
   return __dateStringIsLocal(__dateGrammar, str, __i_stringCharCodeAt);
 }
@@ -920,8 +922,8 @@ function __realOffsetEastAt(ms) {
 }
 // The wall clock a local string named where the real zone skipped it: the
 // instant after the gap maps back to a wall clock as much later as the gap is
-// wide, and the string after the gap names the same instant. The string with a
-// UTC designator, when read as zoned, says which of the two it named. Twin of
+// wide, and the string after the gap names the same instant. The string's own
+// fields read as UTC (__zonedForm) say which of the two it named. Twin of
 // wallInRealGap; nothing here runs unless the real offset changed within a day.
 function __wallInRealGap(parsed, wall, east, source) {
   var dayBefore = parsed - 86400000;
@@ -933,17 +935,14 @@ function __wallInRealGap(parsed, wall, east, source) {
   var before = __realOffsetEastAt(parsed - skipped * 60000);
   if (!(before < east)) return wall;
   var other = parsed + before * 60000;
-  var named = __namedWall(source, "Z", wall, other);
-  if (named === undefined) named = __namedWall(source, " GMT", wall, other);
-  return named === undefined ? wall : named;
-}
-function __namedWall(source, suffix, wall, other) {
-  var zoned = source + suffix;
-  if (__isAmbiguousDateString(zoned)) return undefined;
-  var time = __i_dateGetTime(new OrigDate(zoned));
-  if (__i_mathAbs(time - other) < 1) return other;
-  if (__i_mathAbs(time - wall) < 1) return wall;
-  return undefined;
+  for (var k = 0; ; k++) {
+    var zoned = __zonedForm(source, k, __i_stringCharCodeAt, __i_stringSubstring);
+    if (zoned === undefined) return wall;
+    if (zoned === "" || __isAmbiguousDateString(zoned)) continue;
+    var time = __i_dateGetTime(new OrigDate(zoned));
+    if (__i_mathAbs(time - other) < 1) return other;
+    if (__i_mathAbs(time - wall) < 1) return wall;
+  }
 }
 // The receiver rule, twin of date-receiver.ts: the captured getTime decides
 // whether a value is a Date; only its TypeError (by prototype identity) means

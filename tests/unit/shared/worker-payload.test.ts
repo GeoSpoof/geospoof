@@ -129,6 +129,15 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
       expect(new Tokyo("2021-03-14T02:30").getHours()).toBe(2);
       expect(new Tokyo("2021-03-14T03:30").getHours()).toBe(3);
       expect(Tokyo.parse("Mar 14 2021 02:30:00")).toBe(Date.UTC(2021, 2, 13, 17, 30));
+      for (const s of [
+        "Mar 14 2021 02:30 (x",
+        "Mar 14 2021 02:30 ((x)",
+        "Mar 14 2021 02:30\u0000 GMT",
+        "2021-3-14 2:30",
+      ]) {
+        expect(new Tokyo(s).getHours(), s).toBe(2);
+      }
+      expect(new Tokyo("Mar 14 2021 03:30 (x").getHours()).toBe(3);
     } finally {
       if (saved === undefined) delete process.env.TZ;
       else process.env.TZ = saved;
