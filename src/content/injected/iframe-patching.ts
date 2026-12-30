@@ -351,6 +351,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
       GeolocationPosition: (iframeWindow as any).GeolocationPosition as
         { prototype: object } | undefined,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
+      HTMLGeolocationElement: (iframeWindow as any).HTMLGeolocationElement as
+        { prototype: object } | undefined,
     };
     installGeolocationObjectModel(iframeGeoRealm);
 
