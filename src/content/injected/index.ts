@@ -48,8 +48,8 @@
 //    The EXSLT function date:date-time() emits the real system UTC
 //    offset, bypassing every Date/Intl/Temporal override. We can't
 //    reach into the engine, so `xslt-overrides.ts` makes the stylesheet
-//    ask for the spoofed time instead: at each transform it compiles a
-//    copy whose date:date-time() calls are the spoofed instant
+//    ask for the spoofed time instead: the page's processor compiles a
+//    copy whose date:date-time() calls read the spoofed instant
 //    (`shared/xslt-date-rewrite.ts`). Chromium/WebKit don't ship EXSLT
 //    dates, so nothing is rewritten there.
 //

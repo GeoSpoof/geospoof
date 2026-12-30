@@ -1,14 +1,14 @@
 /**
  * `xslt-overrides.ts` against a stand-in `XSLTProcessor` (jsdom has none).
  *
- * The stand-in compiles the stylesheet tree as it is at each transform, as
- * Firefox does after the tree changes, and evaluates only what these tests
- * need: each `xsl:value-of` and each literal result attribute becomes an
- * attribute of the output, its expression text with `date:date-time()`
- * evaluated in the system zone (a fixed Los Angeles value) and `$name` read
- * from the parameters. So a
- * value the real engine would compute from the system zone shows up here as
- * `-08:00`, wherever the stylesheet puts it.
+ * The stand-in reads the tree it was given at each transform, and evaluates
+ * only what these tests need: each `xsl:value-of` and each literal result
+ * attribute becomes an attribute of the output, its expression text with
+ * `date:date-time()` evaluated in the system zone (a fixed Los Angeles value),
+ * `$name` read from the parameters and `substring(x, n)` applied; an `xsl:if`
+ * comparing two such values with `=` runs its `xsl:message terminate="yes"`.
+ * `data:` imports are followed. So a value the real engine would compute from
+ * the system zone shows up here as `-08:00`, wherever the stylesheet puts it.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import { presetChannel } from "../../helpers/channel";
@@ -21,18 +21,15 @@ class FakeProcessor {
   static instances: FakeProcessor[] = [];
   style: Node | null = null;
   params = new Map<string, unknown>();
+  imports = 0;
   constructor() {
     FakeProcessor.instances.push(this);
   }
   importStylesheet(style: Node): void {
     if (this.style) throw new Error("NS_ERROR_NOT_IMPLEMENTED");
-    if (FakeProcessor.failNextImport && FakeProcessor.instances.length > 1) {
-      FakeProcessor.failNextImport = false;
-      throw new Error("compile failed");
-    }
     this.style = style;
+    this.imports++;
   }
-  static failNextImport = false;
   /** Whether this engine has `date:date-time()` (WebKit's doesn't). */
   static hasDateTime = true;
   reset(): void {
@@ -56,7 +53,10 @@ class FakeProcessor {
     return e
       .replace(/date:date-time\(\)/g, SYSTEM_NOW)
       .replace(/\$(\w+)/g, (_m, n: string) => String(this.getParameter("", n)))
-      .replace(/'/g, "");
+      .replace(/'/g, "")
+      .replace(/substring\(([^,]*), (\d+)\)/g, (_m, v: string, n: string) =>
+        v.slice(Number(n) - 1)
+      );
   }
   transformToDocument(_source: Node): Document {
     if (!this.style) throw new Error("NS_ERROR_NOT_INITIALIZED");
@@ -71,6 +71,15 @@ class FakeProcessor {
           "text/xml"
         );
         walk(imported.documentElement);
+      } else if (el.namespaceURI === XSL && el.localName === "if") {
+        const [a, b] = el
+          .getAttribute("test")!
+          .split(" = ")
+          .map((x) => this.evaluate(x));
+        if (a === b && el.querySelector("*")?.getAttribute("terminate") === "yes") {
+          throw new Error("terminated");
+        }
+        return;
       } else if (el.namespaceURI === XSL && el.localName === "value-of") {
         const v = this.evaluate(el.getAttribute("select")!);
         out.documentElement.setAttribute(`v${n++}`, v);
@@ -132,9 +141,17 @@ const source = (): Document => new DOMParser().parseFromString("<r/>", "text/xml
 const values = (doc: Document): string[] =>
   Array.from(doc.documentElement.attributes).map((a) => a.value);
 
+const dataUrl = (doc: Document): string =>
+  `data:text/xsl,${encodeURIComponent(new XMLSerializer().serializeToString(doc))}`;
+const importing = (href: string, body = ""): Document =>
+  new DOMParser().parseFromString(
+    `<xsl:stylesheet version="1.0" xmlns:xsl="${XSL}" xmlns:date="${DATES}">` +
+      `<xsl:import href="${href}"/><xsl:template match="/">${body}</xsl:template></xsl:stylesheet>`,
+    "text/xml"
+  );
+const OFFSET = `<xsl:value-of select="substring(date:date-time(), 24)"/>`;
 beforeEach(() => {
   FakeProcessor.instances = [];
-  FakeProcessor.failNextImport = false;
   FakeProcessor.hasDateTime = true;
 });
 
@@ -219,15 +236,71 @@ describe("XSLTProcessor with spoofing on", () => {
     expect(FakeProcessor.instances).toHaveLength(1);
   });
 
-  test("when the copy can't be compiled, the page's processor runs the transform", async () => {
+  test("a transform that fails with the spoofed time fails for the page", async () => {
     const Processor = await load();
     const xp = new Processor();
-    xp.importStylesheet(sheet(`<xsl:value-of select="date:date-time()"/>`));
-    FakeProcessor.failNextImport = true;
-    expect(values(xp.transformToDocument(source()))).toEqual([SYSTEM_NOW]);
+    xp.importStylesheet(
+      sheet(
+        `<xsl:if test="substring(date:date-time(), 24) = $js"><xsl:message terminate="yes"/></xsl:if>` +
+          OFFSET
+      )
+    );
+    xp.setParameter(null, "js", "+09:00");
+    expect(() => xp.transformToDocument(source())).toThrow("terminated");
+    xp.setParameter(null, "js", "-08:00");
+    expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+  });
+  test("the stylesheet is compiled once for many transforms, by the page's processor", async () => {
+    const Processor = await load();
+    const xp = new Processor();
+    xp.importStylesheet(sheet(OFFSET));
+    for (let i = 0; i < 3; i++)
+      expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+    const page = FakeProcessor.instances[0];
+    expect(page.imports).toBe(1);
+    // The page's processor and the one that asked the engine.
+    expect(FakeProcessor.instances).toHaveLength(2);
+    expect(page.params.size).toBe(0);
+  });
+  test("a stylesheet and the data: stylesheet it imports both use the spoofed zone", async () => {
+    const Processor = await load();
+    const xp = new Processor();
+    xp.importStylesheet(importing(dataUrl(sheet(OFFSET)), OFFSET));
+    expect(values(xp.transformToDocument(source()))).toEqual(["+09:00", "+09:00"]);
+  });
+  test("data: imports nested at any depth use the spoofed zone", async () => {
+    const Processor = await load();
+    let href = dataUrl(sheet(OFFSET));
+    for (let i = 0; i < 8; i++) href = dataUrl(importing(href));
+    const xp = new Processor();
+    xp.importStylesheet(importing(href));
+    expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+  });
+  test("a simplified stylesheet uses the spoofed zone", async () => {
+    const Processor = await load();
+    const xp = new Processor();
+    xp.importStylesheet(
+      new DOMParser().parseFromString(
+        `<p xsl:version="1.0" xmlns:xsl="${XSL}" xmlns:date="${DATES}" data-v="{substring(date:date-time(), 24)}"/>`,
+        "text/xml"
+      )
+    );
+    expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+  });
+  test("with spoofing turned off later, the stylesheet runs as written", async () => {
+    const Processor = await load();
+    const state = await import("@/content/injected/state");
+    const xp = new Processor();
+    xp.importStylesheet(sheet(OFFSET));
+    xp.setParameter(null, "x", "kept");
+    expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+    state.setSpoofingEnabled(false);
+    expect(values(xp.transformToDocument(source()))).toEqual(["-08:00"]);
+    expect(xp.getParameter("", "x")).toBe("kept");
+    state.setSpoofingEnabled(true);
+    expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
   });
 });
-
 describe("an engine without date:date-time()", () => {
   test("the stylesheet runs as written, and fails as it does natively", async () => {
     FakeProcessor.hasDateTime = false;
