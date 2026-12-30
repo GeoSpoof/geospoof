@@ -17,6 +17,45 @@ const XSL = "http://www.w3.org/1999/XSL/Transform";
 const DATES = "http://exslt.org/dates-and-times";
 const SYSTEM_NOW = "2026-12-30T00:48:05.016-08:00";
 
+/**
+ * A `data:` import as the engine loads it: its bytes (base64 where its type
+ * ends in `;base64`, spaces allowed before it), decoded by the encoding its XML
+ * declaration names (UTF-8 for none, or one there's no decoder for), and the
+ * element its fragment names. Anything that isn't a stylesheet fails.
+ */
+function loadImport(href: string): Element {
+  const hash = href.indexOf("#", 5);
+  const path = hash === -1 ? href.slice(5) : href.slice(5, hash);
+  const comma = path.indexOf(",");
+  const type = path.slice(0, comma);
+  let data = path
+    .slice(comma + 1)
+    .replace(/%([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
+  if (/; *base64$/i.test(type.trim())) data = atob(data.replace(/\s/g, ""));
+  const bytes = Uint8Array.from(data, (c) => c.charCodeAt(0));
+  let label = /^<\?xml[^>]*encoding="([^"]+)"/.exec(data)?.[1] ?? "utf-8";
+  try {
+    new TextDecoder(label);
+  } catch {
+    label = "utf-8";
+  }
+  const doc = new DOMParser().parseFromString(
+    new TextDecoder(label, { fatal: true }).decode(bytes),
+    "text/xml"
+  );
+  const id = hash === -1 ? "" : href.slice(hash + 1);
+  const root = id === "" ? doc.documentElement : doc.querySelector(`[id="${id}"]`);
+  if (
+    !root ||
+    !(
+      (root.namespaceURI === XSL && root.localName === "stylesheet") ||
+      root.hasAttributeNS(XSL, "version")
+    )
+  ) {
+    throw new Error("not a stylesheet");
+  }
+  return root;
+}
 class FakeProcessor {
   static instances: FakeProcessor[] = [];
   style: Node | null = null;
@@ -65,12 +104,7 @@ class FakeProcessor {
     let n = 0;
     const walk = (el: Element): void => {
       if (el.namespaceURI === XSL && el.localName === "import") {
-        const href = el.getAttribute("href")!;
-        const imported = new DOMParser().parseFromString(
-          decodeURIComponent(href.slice(href.indexOf(",") + 1)),
-          "text/xml"
-        );
-        walk(imported.documentElement);
+        walk(loadImport(el.getAttribute("href")!));
       } else if (el.namespaceURI === XSL && el.localName === "if") {
         const [a, b] = el
           .getAttribute("test")!
@@ -299,6 +333,77 @@ describe("XSLTProcessor with spoofing on", () => {
     expect(xp.getParameter("", "x")).toBe("kept");
     state.setSpoofingEnabled(true);
     expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+  });
+});
+describe("imports read as the engine reads them", () => {
+  const latin = (s: string): string =>
+    Array.from(s, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+  const sub = (decl: string, extra = ""): string =>
+    `${decl}<xsl:stylesheet version="1.0" xmlns:xsl="${XSL}" xmlns:date="${DATES}">` +
+    `<xsl:template match="/">${extra}${OFFSET}</xsl:template></xsl:stylesheet>`;
+  const spoofedThrough = async (href: string): Promise<string[]> => {
+    const Processor = await load();
+    const xp = new Processor();
+    xp.importStylesheet(importing(href.replace(/&/g, "&amp;").replace(/"/g, "&quot;")));
+    return values(xp.transformToDocument(source()));
+  };
+  test("an encoding the engine doesn't know", async () => {
+    const href = `data:text/xml,${latin(sub('<?xml version="1.0" encoding="foo"?>'))}`;
+    expect(await spoofedThrough(href)).toEqual(["+09:00"]);
+  });
+  test("an encoding named after a long declaration", async () => {
+    const decl = `<?xml version="1.0"${" ".repeat(400)}encoding="windows-1252"?>`;
+    const href = `data:text/xml,${latin(sub(decl, "<xsl:text>\u00e9</xsl:text>"))}`;
+    expect(await spoofedThrough(href)).toEqual(["+09:00"]);
+  });
+  test("a simplified stylesheet whose root element is named parsererror", async () => {
+    const lre =
+      `<parsererror xsl:version="1.0" xmlns:xsl="${XSL}" xmlns:date="${DATES}"` +
+      ` v="{substring(date:date-time(), 24)}"/>`;
+    expect(await spoofedThrough(`data:text/xml,${encodeURIComponent(lre)}`)).toEqual(["+09:00"]);
+  });
+  test("a stylesheet embedded in the imported document, named by the URL's fragment", async () => {
+    const embedded =
+      `<r><xsl:stylesheet id="s" version="1.0" xmlns:xsl="${XSL}" xmlns:date="${DATES}">` +
+      `<xsl:template match="/">${OFFSET}</xsl:template></xsl:stylesheet></r>`;
+    expect(await spoofedThrough(`data:text/xml,${encodeURIComponent(embedded)}#s`)).toEqual([
+      "+09:00",
+    ]);
+  });
+  test("base64 with spaces before the word", async () => {
+    const href = `data:text/xml;  base64,${btoa(sub(""))}`;
+    expect(await spoofedThrough(href)).toEqual(["+09:00"]);
+  });
+});
+describe("watching stylesheet documents", () => {
+  test("processors that share a stylesheet document share one observer", async () => {
+    const Real = globalThis.MutationObserver;
+    let created = 0;
+    globalThis.MutationObserver = class extends Real {
+      constructor(callback: MutationCallback) {
+        super(callback);
+        created++;
+      }
+    };
+    try {
+      const Processor = await load();
+      const doc = sheet(OFFSET);
+      const processors: XSLTProcessor[] = [];
+      for (let i = 0; i < 20; i++) {
+        const xp = new Processor();
+        xp.importStylesheet(doc);
+        expect(values(xp.transformToDocument(source()))).toEqual(["+09:00"]);
+        processors.push(xp);
+      }
+      expect(created).toBe(1);
+      // A change to the document still reaches every processor.
+      doc.getElementsByTagNameNS(XSL, "value-of")[0].setAttribute("select", "'changed'");
+      for (const xp of processors) {
+        expect(values(xp.transformToDocument(source()))).toEqual(["changed"]);
+      }
+    } finally {
+      globalThis.MutationObserver = Real;
+    }
   });
 });
 describe("an engine without date:date-time()", () => {

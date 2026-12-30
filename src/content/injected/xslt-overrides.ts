@@ -46,7 +46,6 @@ import {
   elementPrefixOf,
   elementSetAttribute,
   firstChildOf,
-  mutationObserverDisconnect,
   mutationObserverObserve,
   mutationObserverTakeRecords,
   namedNodeMapItem,
@@ -80,7 +79,7 @@ import {
   formatExsltDateTime,
   graphCallsDateTime,
   newImportGraph,
-  parseStylesheetBytes,
+  parseStylesheetReadings,
   rewriteStylesheetGraph,
   stylesheetCallsDateTime,
   type ImportGraph,
@@ -100,12 +99,20 @@ interface Imported {
   copy: boolean;
   /** Whether the processor's stylesheet has to be compiled again before the next transform. */
   stale: boolean;
-  /** Watches the page's stylesheet document while the processor holds the copy. */
-  observer: MutationObserver | null;
+  /** The watch on the page's stylesheet document while the processor holds the copy. */
+  watched: Watched | null;
+  /** The number of changes to that document the processor's copy was made after. */
+  version: number;
   /** The blob: and data: stylesheets it imports, read once. */
   graph: ImportGraph;
 }
 const imported = new NativeWeakMap<object, Imported>();
+/** One observer per stylesheet document a copy was made from, counting the document's changes. */
+interface Watched {
+  observer: MutationObserver;
+  version: number;
+}
+const watchedDocuments = new NativeWeakMap<object, Watched>();
 /** The parameter names each processor was given, as the native converted them. */
 const parameterNames = new NativeWeakMap<object, string[][]>();
 /** Whether the engine has `date:date-time()`, once asked. */
@@ -158,9 +165,9 @@ function copyInContext(node: Node): Node {
   }
   return copy;
 }
-/** The stylesheet at a blob: or data: URL, read and decoded as the engine reads it, or null. */
-function readImport(url: string): Document | null {
-  return parseStylesheetBytes(
+/** The stylesheet at a blob: or data: URL, in each reading the engine could make of its bytes. */
+function readImport(url: string): Document[] {
+  return parseStylesheetReadings(
     stringStartsWith(url, "blob:") ? readBlobUrlBytes(url) : dataUrlBytes(url)
   );
 }
@@ -317,24 +324,34 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
         for (let i = 0; i < created.length; i++) nativeRevokeObjectURL(created[i]);
       }
     };
-    /** Start or stop watching the page's stylesheet document for changes. */
+    /**
+     * Start or stop watching the page's stylesheet document for changes. Every
+     * processor watching one document shares one observer, which lives as long
+     * as the document does and counts its changes.
+     */
     const watch = (state: Imported, on: boolean): void => {
-      if (state.observer !== null) {
-        mutationObserverDisconnect(state.observer);
-        state.observer = null;
-      }
+      state.watched = null;
       if (!on || !NativeMutationObserver) return;
       const target = nodeTypeOf(state.style) === 9 ? state.style : ownerDocumentOf(state.style);
       if (target === null) return;
-      const observer = new NativeMutationObserver(() => {
-        state.stale = true;
-      });
-      mutationObserverObserve(
-        observer,
-        target,
-        bareObject({ subtree: true, childList: true, attributes: true, characterData: true })
-      );
-      state.observer = observer;
+      let watched = weakMapGet(watchedDocuments, target);
+      if (watched === undefined) {
+        const created: Watched = { observer: null as unknown as MutationObserver, version: 0 };
+        created.observer = new NativeMutationObserver(() => {
+          created.version++;
+        });
+        mutationObserverObserve(
+          created.observer,
+          target,
+          bareObject({ subtree: true, childList: true, attributes: true, characterData: true })
+        );
+        weakMapSet(watchedDocuments, target, created);
+        watched = created;
+      } else if (mutationObserverTakeRecords(watched.observer).length > 0) {
+        watched.version++;
+      }
+      state.watched = watched;
+      state.version = watched.version;
     };
     /**
      * Compile the processor's stylesheet again, as the copy or as the page
@@ -380,8 +397,10 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
       const state = weakMapGet(imported, page as object);
       if (state === undefined) return callNative<R>(original, page, args);
       const now = spoofingEnabled ? spoofedNow() : null;
-      if (state.observer !== null && mutationObserverTakeRecords(state.observer).length > 0) {
-        state.stale = true;
+      const watched = state.watched;
+      if (watched !== null) {
+        if (mutationObserverTakeRecords(watched.observer).length > 0) watched.version++;
+        if (watched.version !== state.version) state.stale = true;
       }
       // Natively the engine recompiles the page's own stylesheet itself, so
       // that one is compiled again here only to switch to the copy or after a
@@ -412,13 +431,27 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
       const graph = newImportGraph();
       if ((type === 1 || type === 9) && wantsCopy(style, graph)) {
         importCopy(this, style, graph);
-        const state: Imported = { style, copy: true, stale: false, observer: null, graph };
+        const state: Imported = {
+          style,
+          copy: true,
+          stale: false,
+          watched: null,
+          version: 0,
+          graph,
+        };
         weakMapSet(imported, this, state);
         watch(state, true);
         return;
       }
       callNative<void>(originalImportStylesheet, this, arguments);
-      weakMapSet(imported, this, { style, copy: false, stale: false, observer: null, graph });
+      weakMapSet(imported, this, {
+        style,
+        copy: false,
+        stale: false,
+        watched: null,
+        version: 0,
+        graph,
+      });
     });
     installOverride(proto, "reset", function (this: XSLTProcessor): void {
       callNative<void>(originalReset, this, arguments);

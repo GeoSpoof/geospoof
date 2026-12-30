@@ -10,16 +10,19 @@ import { describe, test, expect } from "vitest";
 import {
   EXSLT_DATES_NS,
   dataUrlBytes,
-  decodeXmlBytes,
   formatExsltDateTime,
   graphCallsDateTime,
   newImportGraph,
-  parseStylesheetBytes,
+  parseStylesheet,
+  parseStylesheetReadings,
+  readDataUrlStylesheet,
   rewriteStylesheetGraph,
   rewriteAvt,
   rewriteExpression,
   rewriteStylesheetTree,
   stylesheetCallsDateTime,
+  xmlDeclarationLabel,
+  xmlReadings,
 } from "@/shared/xslt-date-rewrite";
 
 const NOW = "2026-12-30T17:48:05.014+09:00";
@@ -185,31 +188,98 @@ describe("rewriteStylesheetTree", () => {
 
 const bytes = (s: string): number[] => Array.from(s, (c) => c.charCodeAt(0));
 const utf8 = (s: string): number[] => Array.from(new TextEncoder().encode(s));
-describe("decodeXmlBytes, as the engine decodes a stylesheet", () => {
+describe("xmlReadings, as the engine reads a stylesheet's bytes", () => {
+  const withE9 = (decl: string): number[] => [...bytes(`${decl}<a>`), 0xe9, ...bytes("</a>")];
   test("a byte order mark, then the XML declaration, then UTF-8", () => {
-    expect(decodeXmlBytes([0xef, 0xbb, 0xbf, ...utf8("<a>é</a>")])).toBe("<a>é</a>");
+    expect(xmlReadings([0xef, 0xbb, 0xbf, ...utf8("<a>é</a>")])).toEqual(["<a>é</a>"]);
     const le = [0xff, 0xfe, ...Array.from("<a>é</a>", (c) => [c.charCodeAt(0), 0]).flat()];
-    expect(decodeXmlBytes(le)).toBe("<a>é</a>");
+    expect(xmlReadings(le)).toEqual(["<a>é</a>"]);
     const noBom = Array.from("<a>é</a>", (c) => [c.charCodeAt(0), 0]).flat();
-    expect(decodeXmlBytes(noBom)).toBe(null);
+    expect(xmlReadings(noBom)).toEqual([]);
     const decl = '<?xml version="1.0" encoding="ISO-8859-1"?>';
-    expect(decodeXmlBytes([...bytes(`${decl}<a>`), 0xe9, ...bytes("</a>")])).toBe(
-      `${decl}<a>é</a>`
-    );
-    expect(decodeXmlBytes(utf8("<a>é</a>"))).toBe("<a>é</a>");
+    expect(xmlReadings(withE9(decl))).toEqual([`${decl}<a>é</a>`]);
+    expect(xmlReadings(utf8("<a>é</a>"))).toEqual(["<a>é</a>"]);
   });
   test("bytes that aren't UTF-8 and say nothing don't decode", () => {
-    expect(decodeXmlBytes([...bytes("<a>"), 0xe9, ...bytes("</a>")])).toBe(null);
+    expect(xmlReadings([...bytes("<a>"), 0xe9, ...bytes("</a>")])).toEqual([]);
   });
-  test("data: URLs: percent-encoded bytes, base64, and a label that changes nothing", () => {
-    expect(decodeXmlBytes(dataUrlBytes("data:text/xml,%3Ca%3E%C3%A9+%3C/a%3E")!)).toBe("<a>é+</a>");
-    expect(decodeXmlBytes(dataUrlBytes(`data:text/xml;base64,${btoa("<a>x</a>")}`)!)).toBe(
-      "<a>x</a>"
-    );
-    expect(
-      decodeXmlBytes(dataUrlBytes("data:text/xml;charset=iso-8859-1,%3Ca%3E%E9%3C/a%3E")!)
-    ).toBe(null);
-    expect(parseStylesheetBytes(dataUrlBytes("data:text/xml,%3Ca%3E"))).toBe(null);
+  test("an encoding the engine doesn't know is read as UTF-8, the replacement encoding as nothing", () => {
+    const foo = '<?xml version="1.0" encoding="foo"?><a>é</a>';
+    expect(xmlReadings(utf8(foo))).toEqual([foo]);
+    expect(xmlReadings(bytes('<?xml version="1.0" encoding="iso-2022-kr"?><a/>'))).toEqual([]);
+    expect(xmlReadings(bytes('<?xml version="1.0" encoding=" Replacement "?><a/>'))).toEqual([]);
+  });
+  test("a declaration is read however long it is", () => {
+    const decl = `<?xml version="1.0"${" ".repeat(400)}encoding="windows-1252"?>`;
+    expect(xmlReadings(withE9(decl))).toEqual([`${decl}<a>é</a>`]);
+  });
+  test("where the engine may not see the declaration, its UTF-8 reading counts too", () => {
+    const decl = `<?xml version="1.0"${" ".repeat(5000)}encoding="windows-1252"?>`;
+    const both = [...bytes(`${decl}<a>`), 0xc3, 0xa9, ...bytes("</a>")];
+    expect(xmlReadings(both)).toEqual([`${decl}<a>Ã©</a>`, `${decl}<a>é</a>`]);
+  });
+  test("the declaration is found as the engine finds it", () => {
+    const label = (s: string): string | null => xmlDeclarationLabel(bytes(s))?.label ?? null;
+    expect(label(`<?xml version='1.0' encoding='Shift_JIS'?>`)).toBe("Shift_JIS");
+    expect(label(`<?xml version="1.0" encoding="UTF-16"?>`)).toBe(null);
+    expect(label(`<?xml version="1.0" encoding="utf-1"?>`)).toBe(null);
+    expect(label(`<?xml version="1.0" encoding="utf-16le"?>`)).toBe("utf-16le");
+    expect(label(`<?xml version="1.0" encoding=""?>`)).toBe(null);
+    expect(label(`<?xml encoding="Shift_JIS"?>`)).toBe(null);
+    expect(label(`<?xml version="1.0"?><a encoding="Shift_JIS"/>`)).toBe(null);
+    expect(label(` <?xml version="1.0" encoding="Shift_JIS"?>`)).toBe(null);
+  });
+  test("a response's charset comes first for a stylesheet a document loads", () => {
+    const b = [
+      ...bytes('<?xml version="1.0" encoding="windows-1252"?><a>'),
+      0x82,
+      0xa0,
+      ...bytes("</a>"),
+    ];
+    expect(xmlReadings(b, ["Shift_JIS"], true)[0]).toContain("<a>あ</a>");
+    expect(xmlReadings(b, ["Shift_JIS"], false)[0]).not.toContain("あ");
+    expect(xmlReadings(b, ["Shift_JIS"], false)).toHaveLength(2);
+  });
+});
+describe("data: URLs, as the engine reads them", () => {
+  const text = (url: string): string | null => {
+    const b = dataUrlBytes(url);
+    return b === null ? null : new TextDecoder().decode(Uint8Array.from(b));
+  };
+  test("percent-encoded bytes and base64", () => {
+    expect(text("data:text/xml,%3Ca%3E%C3%A9+%3C/a%3E")).toBe("<a>é+</a>");
+    expect(text(`data:text/xml;base64,${btoa("<a>x</a>")}`)).toBe("<a>x</a>");
+    expect(text(`data:text/xml;BASE64,${btoa("<a>x</a>")}`)).toBe("<a>x</a>");
+    expect(text(`data:text/xml;  base64,${btoa("<a>x</a>")}`)).toBe("<a>x</a>");
+    expect(text(`data:text/xml;base64 ,${btoa("<a>x</a>")}`)).toBe("<a>x</a>");
+    expect(text(`data:text/xml;base64,${btoa("<a>xy</a>").replace(/=+$/, "")}`)).toBe("<a>xy</a>");
+    expect(text(`data:text/xml;base64,PGE%2BeDwvYT4%3D`)).toBe("<a>x</a>");
+    expect(text(`data:text/xml;base64,PGE+e DwvYT4=`)).toBe("<a>x</a>");
+  });
+  test("a fragment ends the URL, and what isn't base64 stays as written", () => {
+    expect(text("data:text/xml,%3Ca/%3E#frag")).toBe("<a/>");
+    expect(text("data:text/xml#x,%3Ca/%3E")).toBe(null);
+    expect(text(`data:text/xml;base64;x=y,${btoa("<a/>")}`)).toBe(btoa("<a/>"));
+    expect(text(`data:text/xml;base64,PGE+=eDwvYT4`)).toBe(null);
+  });
+  test("its charset is one more reading, first for a stylesheet a document loads", () => {
+    const url = "data:text/xml;charset=Shift_JIS,%3Ca%3E%82%A0%3C/a%3E";
+    expect(readDataUrlStylesheet(url, true)[0].documentElement.textContent).toBe("あ");
+    expect(readDataUrlStylesheet(url, false)).toHaveLength(1);
+  });
+});
+describe("parseStylesheet", () => {
+  test("a well-formed stylesheet is used whatever its root is named", () => {
+    const doc = parseStylesheet(
+      `<parsererror xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xsl:version="1.0"` +
+        ` xmlns:date="${EXSLT_DATES_NS}" v="{date:date-time()}"/>`
+    )!;
+    expect(stylesheetCallsDateTime(doc)).toBe(true);
+  });
+  test("a document that isn't well-formed calls nothing", () => {
+    for (const doc of parseStylesheetReadings(bytes(`<a v="{date:date-time()}"`))) {
+      expect(stylesheetCallsDateTime(doc)).toBe(false);
+    }
   });
 });
 describe("stylesheets imported from data: URLs", () => {
@@ -219,7 +289,7 @@ describe("stylesheets imported from data: URLs", () => {
     `<xsl:template name="t">${body}</xsl:template></xsl:stylesheet>`;
   const data = (s: string): string => `data:text/xml,${encodeURIComponent(s)}`;
   const imp = (href: string): string => `<xsl:import href="${href}"/>`;
-  const read = (url: string): Document | null => parseStylesheetBytes(dataUrlBytes(url));
+  const read = (url: string): Document[] => parseStylesheetReadings(dataUrlBytes(url));
   const mint = (_url: string, source: string): string => data(source);
   const calls = `<xsl:value-of select="date:date-time()"/>`;
   test("every import that calls is found and rewritten, whatever its parent calls", () => {
@@ -241,10 +311,30 @@ describe("stylesheets imported from data: URLs", () => {
     while (doc) {
       expect(stylesheetCallsDateTime(doc)).toBe(false);
       const link: Element | null = doc.documentElement.firstElementChild;
-      doc = link?.localName === "import" ? read(link.getAttribute("href")!) : null;
+      doc = link?.localName === "import" ? read(link.getAttribute("href")!)[0] : null;
       depth++;
     }
     expect(depth).toBe(12);
+  });
+  test("an import's fragment names the embedded stylesheet read, and the copy keeps it", () => {
+    const host = `<r>${sub(calls).replace("<xsl:stylesheet ", '<xsl:stylesheet id="s" ')}</r>`;
+    const main = new DOMParser().parseFromString(sub("", imp(`${data(host)}#s`)), "text/xml");
+    const graph = newImportGraph();
+    expect(graphCallsDateTime(main, graph, read)).toBe(true);
+    rewriteStylesheetGraph(main, LIT, graph, mint);
+    const href = main.documentElement.firstElementChild!.getAttribute("href")!;
+    expect(href).toMatch(/^data:text\/xml,.*#s$/);
+    const copy = read(href.slice(0, href.indexOf("#")))[0];
+    expect(stylesheetCallsDateTime(copy.getElementById("s")!)).toBe(false);
+    expect(copy.getElementsByTagNameNS(XS, "value-of")[0].getAttribute("select")).toBe(LIT);
+  });
+  test("an import whose fragment names nothing is left alone", () => {
+    const main = new DOMParser().parseFromString(
+      sub("", imp(`${data(sub(calls))}#nope`)),
+      "text/xml"
+    );
+    const graph = newImportGraph();
+    expect(graphCallsDateTime(main, graph, read)).toBe(false);
   });
   test("an import that doesn't call is left at its own URL", () => {
     const plain = data(sub("plain"));

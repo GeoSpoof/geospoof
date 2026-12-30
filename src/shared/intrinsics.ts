@@ -703,10 +703,6 @@ const attrValueSetter =
 export function attrSetValue(attr: Attr, value: string): void {
   reflectApply(attrValueSetter as AnyFn, attr, [value]);
 }
-export const nodeLookupNamespaceURI = uncurry(
-  typeof Node === "function" ? Node.prototype : undefined,
-  "lookupNamespaceURI"
-) as unknown as (node: Node, prefix: string | null) => string | null;
 export const textContentOf = getter<string | null>(
   typeof Node === "function" ? Node.prototype : undefined,
   "textContent"
@@ -766,10 +762,6 @@ export const mutationObserverTakeRecords = uncurry(
   typeof MutationObserver === "function" ? MutationObserver.prototype : undefined,
   "takeRecords"
 ) as unknown as (observer: MutationObserver) => MutationRecord[];
-export const mutationObserverDisconnect = uncurry(
-  typeof MutationObserver === "function" ? MutationObserver.prototype : undefined,
-  "disconnect"
-) as unknown as (observer: MutationObserver) => void;
 
 /** The frame's window, read with the native getter captured before the override. */
 export const contentWindowOf = getter<Window | null>(
