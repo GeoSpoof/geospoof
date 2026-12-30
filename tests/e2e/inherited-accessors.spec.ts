@@ -145,7 +145,8 @@ const ACCESSOR_RUN = `async () => {
       const i = document.createElement("img"); i.onerror = r; i.src = "/missing-image.png"; document.body.append(i);
     }));
     await run("error Event", () => window.dispatchEvent(new Event("error")));
-    await run("unhandled rejection", () => { Promise.reject({}); Promise.reject(1); return wait(100); });
+    await run("wrong receiver", () => Date.prototype.getTimezoneOffset.call({}));
+    await run("unhandled rejection", () => { Promise.reject({}); Promise.reject(1); Promise.reject(new Error("page rejection")); return wait(100); });
   } finally {
     for (let i = traps.length - 1; i >= 0; i--) {
       const [target, key, d] = traps[i];
