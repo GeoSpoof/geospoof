@@ -101,6 +101,45 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
     expect(new D(Date.UTC(1943, 6, 15, 12)).toTimeString()).toMatch(/\(Eastern Daylight Time\)$/);
     expect(new D(8.64e15).toString()).toMatch(/\(Eastern Daylight Time\)$/);
   });
+  it("reads a repeated hour as the earlier instant and a skipped one after the gap", () => {
+    const { Date: D } = spoofedDateInRealm("America/New_York");
+    type Ctor = new (...a: number[]) => Date;
+    // 7 Nov 2021, 1:30 happens twice in New York: EDT first.
+    const fold = new (D as unknown as Ctor)(2021, 10, 7, 1, 30);
+    expect(fold.getTime()).toBe(Date.UTC(2021, 10, 7, 5, 30));
+    expect(fold.getTimezoneOffset()).toBe(240);
+    // The same through a setter, from the second 1:15 (EST).
+    const later = new D(Date.UTC(2021, 10, 7, 6, 15));
+    expect(later.setMinutes(45)).toBe(Date.UTC(2021, 10, 7, 5, 45));
+    // East of UTC too: 4 Apr 2021, 2:30 happens twice in Sydney, AEDT first.
+    const sydney = spoofedDateInRealm("Australia/Sydney").Date as unknown as Ctor;
+    expect(new sydney(2021, 3, 4, 2, 30).getTime()).toBe(Date.UTC(2021, 3, 3, 15, 30));
+    // 14 Mar 2021, 2:30 doesn't exist: 3:30 EDT.
+    expect(new (D as unknown as Ctor)(2021, 2, 14, 2, 30).getTime()).toBe(
+      Date.UTC(2021, 2, 14, 7, 30)
+    );
+  });
+  it("reads local strings as the spoofed zone does next to transitions of either zone", () => {
+    const saved = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      expect(new Date(2021, 0, 1).getTimezoneOffset()).toBe(480);
+      const { Date: NY } = spoofedDateInRealm("America/New_York");
+      // The repeated 1:30 is EDT; noon the day before is noon.
+      expect(new NY("2021-11-07T01:30").getTimezoneOffset()).toBe(240);
+      expect(NY.parse("2021-11-07T01:30")).toBe(Date.UTC(2021, 10, 7, 5, 30));
+      expect(new NY("2021-11-06T12:00").getHours()).toBe(12);
+      expect(NY.parse("Nov 06 2021 12:00:00")).toBe(Date.UTC(2021, 10, 6, 16));
+      // A wall clock the real zone skips is the one the string names.
+      const { Date: Tokyo } = spoofedDateInRealm("Asia/Tokyo");
+      expect(new Tokyo("2021-03-14T02:30").getHours()).toBe(2);
+      expect(new Tokyo("2021-03-14T03:30").getHours()).toBe(3);
+      expect(Tokyo.parse("Mar 14 2021 02:30:00")).toBe(Date.UTC(2021, 2, 13, 17, 30));
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  });
   it("does not adjust the no-argument (current time) constructor", () => {
     const { Date: D } = spoofedDateInRealm("Asia/Kolkata");
     const before = Date.now();

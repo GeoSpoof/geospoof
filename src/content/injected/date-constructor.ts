@@ -314,7 +314,8 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
               const adjustment = computeEpochAdjustment(
                 parsed,
                 timezoneData.identifier,
-                timezoneData.offset
+                timezoneData.offset,
+                arg
               );
               logger.trace("Date constructor (string): epoch adjustment", {
                 input: arg,
@@ -375,7 +376,8 @@ export function installDateConstructorOn(realm: DateConstructorRealm): void {
         const adjustment = computeEpochAdjustment(
           parsed,
           timezoneData.identifier,
-          timezoneData.offset
+          timezoneData.offset,
+          str
         );
         logger.trace("Date.parse: epoch adjustment", {
           input: str,
