@@ -23,11 +23,12 @@ import {
   stringCharCodeAt,
   stringMatch,
   stringPadStart,
+  stringSubstring,
   NativeMap,
   mapGet,
   mapSet,
 } from "@/shared/intrinsics";
-import { dateStringGrammar, makeDateStringIsLocal } from "@/shared/date-string-zone";
+import { dateStringGrammar, makeDateStringIsLocal, zonedForm } from "@/shared/date-string-zone";
 import { makeZoneNamer, type ZoneNamer } from "@/shared/zone-name";
 import type { TimezoneData } from "./types";
 import {
@@ -650,10 +651,10 @@ export function computeEpochAdjustment(
  * which lands its instant after the gap; there the real offset maps the
  * instant back to a wall clock as much later as the gap is wide. The string
  * after the gap names that same instant, so the instant alone can't say which
- * of the two it was. A zoned reading of the string can: the string with a UTC
- * designator, when this engine reads it as zoned, gives the wall clock it
- * named, and it is taken only when it is one of the two. Anything else keeps
- * `wall`. Nothing here runs unless the real offset changed within a day.
+ * of the two it was. The string's own fields read as UTC can (`zonedForm`
+ * writes them so the parser reads the designator), and a reading counts only
+ * when it is one of the two. Nothing here runs unless the real offset changed
+ * within a day.
  */
 function wallInRealGap(
   parsed: number,
@@ -675,20 +676,12 @@ function wallInRealGap(
   const before = offsetAt(parsed - skipped * 60000, realId, east);
   if (!(before < east)) return wall;
   const other = parsed + before * 60000;
-  const named = namedWall(source, "Z", wall, other);
-  return named === undefined ? (namedWall(source, " GMT", wall, other) ?? wall) : named;
-}
-/** `wall` or `other`, whichever `source + suffix` names when read as zoned. */
-function namedWall(
-  source: string,
-  suffix: string,
-  wall: number,
-  other: number
-): number | undefined {
-  const zoned = source + suffix;
-  if (isAmbiguousDateString(zoned)) return undefined;
-  const time = dateGetTime(new OriginalDate(zoned));
-  if (MathAbs(time - other) < 1) return other;
-  if (MathAbs(time - wall) < 1) return wall;
-  return undefined;
+  for (let k = 0; ; k++) {
+    const zoned = zonedForm(source, k, stringCharCodeAt, stringSubstring);
+    if (zoned === undefined) return wall;
+    if (zoned === "" || isAmbiguousDateString(zoned)) continue;
+    const time = dateGetTime(new OriginalDate(zoned));
+    if (MathAbs(time - other) < 1) return other;
+    if (MathAbs(time - wall) < 1) return wall;
+  }
 }

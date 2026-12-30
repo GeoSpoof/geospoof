@@ -2,7 +2,7 @@
  * Wall clocks next to a transition in the spoofed zone read as in a browser in
  * that zone: a wall clock a transition repeats is the earlier instant, one it
  * skips lands after the gap. Construction from components, local date strings
- * (new Date and Date.parse) on the day of a transition, the day before and the
+ * in several forms (new Date and Date.parse) on the day of a transition, the day before and the
  * days the real zone's transitions fall on, the local setters from noon, and
  * setMinutes from each instant around the transition, in the top page, a frame
  * the page patches and a blob: worker.
@@ -33,6 +33,9 @@ const BODY = `(() => {
           pad(y, 4) + "-" + pad(m + 1, 2) + "-" + pad(d, 2) + "T" + hm,
           pad(y, 4) + "/" + pad(m + 1, 2) + "/" + pad(d, 2) + " " + hm,
           MONTHS[m] + " " + pad(d, 2) + " " + y + " " + hm + ":00",
+          MONTHS[m] + " " + d + " " + y + " " + hm + " (x",
+          MONTHS[m] + " " + d + " " + y + " " + hm + "\\u0000 GMT",
+          y + "-" + (m + 1) + "-" + d + " " + h + ":" + pad(mi, 2),
         ]) {
           const c = new Date(s);
           out["string " + s] = c.getTime() + " " + c.getTimezoneOffset() + " " + c.getHours();
