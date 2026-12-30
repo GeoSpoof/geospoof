@@ -568,24 +568,23 @@ export function isAmbiguousDateString(str: string): boolean {
  * Compute the epoch adjustment in milliseconds to shift a timestamp
  * from real-local-time interpretation to spoofed-local-time interpretation.
  *
- * The algorithm resolves the spoofed offset at the correct UTC instant
- * (the wall-clock time interpreted in the spoofed timezone) and then
- * verifies the offset at the *final* adjusted epoch, iterating until
- * stable. This guarantees that `getUTC*` component differences on the
- * adjusted date exactly match what `getTimezoneOffset` reports, even
- * for historical dates with sub-minute LMT offsets where Chrome's Intl
- * engine may return slightly different shortOffset strings for nearby
- * UTC instants.
+ * The wall clock the string named is recovered from the instant the engine
+ * chose in the real zone, and then resolved in the spoofed zone by
+ * `spoofedLocalToUtc`, the rule the constructor's components and the local
+ * setters use. Both offsets are read at full sub-minute precision, so the
+ * fractions of historical LMT offsets cancel.
  *
  * @param parsedDate - Date object parsed in real local time
  * @param timezoneId - Spoofed IANA timezone identifier
  * @param fallbackOffset - Fallback offset from timezoneData (minutes, positive = east)
+ * @param source - The string that was parsed, when there is one
  * @returns adjustment in milliseconds (add to epoch)
  */
 export function computeEpochAdjustment(
   parsedDate: Date,
   timezoneId: string,
-  fallbackOffset: number
+  fallbackOffset: number,
+  source?: string
 ): number {
   // (a) Real system offset in minutes (positive = west of UTC, getTimezoneOffset
   //     convention), resolved at FULL sub-minute precision.
@@ -616,39 +615,65 @@ export function computeEpochAdjustment(
     _realTimeZoneId = undefined;
     realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
   }
-
-  // (b) Compute the wall-clock time as a UTC epoch.
-  //     parsedDate.getTime() is the UTC instant the browser chose when parsing
-  //     the ambiguous string in the real local timezone. Adding realOffset * 60000
-  //     "undoes" the real timezone interpretation, giving us the raw wall-clock epoch.
-  const utcEpoch = dateGetTime(parsedDate) + realOffset * 60000;
-  // No fallback below: the probes are clamped to the range (offsetAt) and the
-  // zone is one this engine has, so a failure left is the engine's.
-  {
-    // (c) Create a probe date at the estimated UTC instant for the spoofed timezone.
-    //     fallbackOffset is positive-east (Intl convention), so subtract it to go from
-    //     wall-clock to UTC in the spoofed timezone.
-    const probe = utcEpoch - fallbackOffset * 60000;
-    logger.trace("computeEpochAdjustment: inputs", realOffset, utcEpoch, probe, fallbackOffset);
-    // (d) Resolve the actual spoofed offset at the probe instant (positive = east).
-    let spoofedOffset = offsetAt(probe, timezoneId, fallbackOffset);
-
-    // (e) Refine for DST boundary crossings: if the resolved offset differs
-    //     from our initial estimate, the probe was at the wrong instant. Re-probe
-    //     with the corrected offset.
-    if (spoofedOffset !== fallbackOffset) {
-      const originalOffset = spoofedOffset;
-      spoofedOffset = offsetAt(utcEpoch - spoofedOffset * 60000, timezoneId, fallbackOffset);
-      logger.debug("computeEpochAdjustment: DST refinement", originalOffset, spoofedOffset);
-    }
-
-    // (f) Every engine's native Date constructor interprets ambiguous local-time
-    //     inputs using the FULL sub-minute offset (only getTimezoneOffset() may
-    //     truncate, on a separate code path). Keeping full precision here makes
-    //     the epoch — and therefore getTime/valueOf/Date.parse/component arithmetic —
-    //     match what a real browser in the spoofed zone reports (e.g. Asia/Tokyo 1879
-    //     resolves to -558.9833, not -558 or -560). getTimezoneOffset's per-engine
-    //     truncation is applied only in its own override, not here.
-    return MathRound((-spoofedOffset - realOffset) * 60000);
+  // (b) The wall clock, as if it were UTC: the parsed instant at the real
+  //     offset it was read with.
+  const parsed = dateGetTime(parsedDate);
+  let wall = parsed - realOffset * 60000;
+  if (source !== undefined) {
+    wall = wallInRealGap(parsed, wall, -realOffset, realEastFallback, source);
   }
+  // (c) That wall clock in the spoofed zone. Every engine's native Date
+  //     constructor interprets local time at the FULL sub-minute offset (only
+  //     getTimezoneOffset() may truncate, on its own path), so no truncation
+  //     here: Asia/Tokyo 1879 resolves to -558.9833, not -558 or -560.
+  return MathRound(spoofedLocalToUtc(wall, timezoneId, fallbackOffset) - parsed);
+}
+/**
+ * The wall clock a local string named, where the real zone skipped it.
+ *
+ * The engine reads such a wall clock at the offset before the transition,
+ * which lands its instant after the gap; there the real offset maps the
+ * instant back to a wall clock as much later as the gap is wide. The string
+ * after the gap names that same instant, so the instant alone can't say which
+ * of the two it was. A zoned reading of the string can: the string with a UTC
+ * designator, when this engine reads it as zoned, gives the wall clock it
+ * named, and it is taken only when it is one of the two. Anything else keeps
+ * `wall`. Nothing here runs unless the real offset changed within a day.
+ */
+function wallInRealGap(
+  parsed: number,
+  wall: number,
+  east: number,
+  nativeEast: number,
+  source: string
+): number {
+  const dayBefore = parsed - DAY_MS;
+  if (
+    dayBefore >= -MAX_TIME_VALUE &&
+    -nativeCall(originalGetTimezoneOffset, new OriginalDate(dayBefore)) === nativeEast
+  ) {
+    return wall;
+  }
+  const realId = getRealTimeZoneId();
+  const skipped = east - offsetAt(dayBefore, realId, east);
+  if (!(skipped > 0)) return wall;
+  const before = offsetAt(parsed - skipped * 60000, realId, east);
+  if (!(before < east)) return wall;
+  const other = parsed + before * 60000;
+  const named = namedWall(source, "Z", wall, other);
+  return named === undefined ? (namedWall(source, " GMT", wall, other) ?? wall) : named;
+}
+/** `wall` or `other`, whichever `source + suffix` names when read as zoned. */
+function namedWall(
+  source: string,
+  suffix: string,
+  wall: number,
+  other: number
+): number | undefined {
+  const zoned = source + suffix;
+  if (isAmbiguousDateString(zoned)) return undefined;
+  const time = dateGetTime(new OriginalDate(zoned));
+  if (MathAbs(time - other) < 1) return other;
+  if (MathAbs(time - wall) < 1) return wall;
+  return undefined;
 }

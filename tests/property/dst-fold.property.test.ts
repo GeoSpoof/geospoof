@@ -10,7 +10,7 @@
  * own offset gives back the wall clock, and finds a skipped wall clock's
  * transition by bisection.
  */
-import { describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import fc from "fast-check";
 import { spoofedLocalToUtc } from "@/content/injected/timezone-helpers";
 
@@ -115,5 +115,77 @@ describe("spoofedLocalToUtc: wall clocks around transitions", () => {
   test("a skipped hour lands after the gap (New York, 14 March 2021, 2:30)", () => {
     const raw = Date.UTC(2021, 2, 14, 2, 30);
     expect(spoofedLocalToUtc(raw, "America/New_York", -300)).toBe(Date.UTC(2021, 2, 14, 7, 30));
+  });
+});
+
+/**
+ * A local date string reads as in a browser in the spoofed zone, with a real
+ * zone that has transitions of its own: the wall clock it names becomes the
+ * instant `UTC(t)` gives in the spoofed zone, next to the spoofed zone's
+ * transitions and the real zone's alike.
+ */
+describe("computeEpochAdjustment: local strings with a real zone west of UTC", () => {
+  const REAL = "America/Los_Angeles";
+  const savedTz = process.env.TZ;
+  let adjust: typeof import("@/content/injected/timezone-helpers").computeEpochAdjustment;
+  beforeAll(async () => {
+    process.env.TZ = REAL;
+    vi.resetModules();
+    ({ computeEpochAdjustment: adjust } = await import("@/content/injected/timezone-helpers"));
+  });
+  afterAll(() => {
+    if (savedTz === undefined) delete process.env.TZ;
+    else process.env.TZ = savedTz;
+    vi.resetModules();
+  });
+  const REAL_TRANSITIONS = transitions(REAL);
+  const pad = (n: number, w: number) => String(n).padStart(w, "0");
+  const iso = (raw: number) => {
+    const d = new Date(raw);
+    return (
+      `${pad(d.getUTCFullYear(), 4)}-${pad(d.getUTCMonth() + 1, 2)}-${pad(d.getUTCDate(), 2)}` +
+      `T${pad(d.getUTCHours(), 2)}:${pad(d.getUTCMinutes(), 2)}`
+    );
+  };
+  test("the real zone is the one the strings are read in", () => {
+    expect(new Date(2021, 0, 1).getTimezoneOffset()).toBe(480);
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(REAL);
+  });
+  test("each local string within three hours of a transition gives the engine's instant", () => {
+    const arb = fc
+      .record({
+        zone: fc.constantFrom(...ZONES),
+        // A transition of the spoofed zone, or of the real one.
+        own: fc.boolean(),
+        pick: fc.nat(),
+        delta: fc.integer({ min: -180, max: 180 }),
+      })
+      .filter(({ zone, own }) => !own || TRANSITIONS.get(zone)!.length > 0);
+    fc.assert(
+      fc.property(arb, ({ zone, own, pick, delta }) => {
+        const list = own ? TRANSITIONS.get(zone)! : REAL_TRANSITIONS;
+        const at = list[pick % list.length];
+        const near = own ? zone : REAL;
+        const raw =
+          Math.floor((at - 1 + offsetMinutes(at - 1, near) * 60000) / 60000) * 60000 +
+          delta * 60000;
+        const str = iso(raw);
+        const parsed = new Date(str);
+        expect(parsed.getTime() + adjust(parsed, zone, 0, str)).toBe(expected(raw, zone));
+      }),
+      { numRuns: 600 }
+    );
+  });
+  test("a skipped hour of the real zone is the wall clock the string names (Tokyo, 14 March 2021)", () => {
+    for (const [str, hour] of [
+      ["2021-03-14T02:30", 2],
+      ["2021-03-14T03:30", 3],
+      ["Mar 14 2021 02:30:00", 2],
+      ["2021/03/14 02:00", 2],
+    ] as const) {
+      const parsed = new Date(str);
+      const t = parsed.getTime() + adjust(parsed, "Asia/Tokyo", 540, str);
+      expect(new Date(t + 540 * 60000).getUTCHours()).toBe(hour);
+    }
   });
 });
