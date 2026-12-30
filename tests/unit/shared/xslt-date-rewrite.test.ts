@@ -191,7 +191,7 @@ describe("decodeXmlBytes, as the engine decodes a stylesheet", () => {
     const le = [0xff, 0xfe, ...Array.from("<a>é</a>", (c) => [c.charCodeAt(0), 0]).flat()];
     expect(decodeXmlBytes(le)).toBe("<a>é</a>");
     const noBom = Array.from("<a>é</a>", (c) => [c.charCodeAt(0), 0]).flat();
-    expect(decodeXmlBytes(noBom)).toBe("<a>é</a>");
+    expect(decodeXmlBytes(noBom)).toBe(null);
     const decl = '<?xml version="1.0" encoding="ISO-8859-1"?>';
     expect(decodeXmlBytes([...bytes(`${decl}<a>`), 0xe9, ...bytes("</a>")])).toBe(
       `${decl}<a>é</a>`

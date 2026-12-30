@@ -683,8 +683,9 @@ function decode(bytes: number[], label: string, from: number): string | null {
 /**
  * A stylesheet's bytes as text, decoded the way the engine decodes a stylesheet
  * it loads: by its byte order mark, else by its XML declaration, else as UTF-8.
- * The engine ignores the charset a response or a blob is labelled with, so this
- * does too. Null where the bytes don't decode.
+ * The engine ignores the charset a response or a blob is labelled with, and
+ * reads UTF-16 only after a byte order mark, so this does too. Null where the
+ * bytes don't decode.
  */
 export function decodeXmlBytes(bytes: number[]): string | null {
   const b0 = bytes.length > 0 ? bytes[0] : -1;
@@ -694,8 +695,6 @@ export function decodeXmlBytes(bytes: number[]): string | null {
   }
   if (b0 === 0xff && b1 === 0xfe) return decode(bytes, "utf-16le", 2);
   if (b0 === 0xfe && b1 === 0xff) return decode(bytes, "utf-16be", 2);
-  if (b0 === 0x3c && b1 === 0x00) return decode(bytes, "utf-16le", 0);
-  if (b0 === 0x00 && b1 === 0x3c) return decode(bytes, "utf-16be", 0);
   const declared = declaredEncoding(bytes);
   if (declared !== null) {
     const lower = stringToLowerCase(declared);
