@@ -11,7 +11,8 @@
  *   - V8: `src/date/dateparser-inl.h` (`DateParser::Parse`, `ParseES5DateTime`,
  *     the tokenizer) and `dateparser.cc` (the keyword table).
  *   - SpiderMonkey: `js/src/builtin/Date.cpp` (`ParseISOStyleDate`, then
- *     `ParseDate` with its dashed-date prefixes), Firefox ESR 153.
+ *     `ParseDate` with its dashed-date prefixes), Firefox ESR 153, and the
+ *     character-set tests of Firefox 140 to 150.
  *   - JavaScriptCore: `Source/WTF/wtf/DateMath.cpp` (`parseES5Date`, then
  *     `parseDate`), with the ES5 rules of both current WebKit and Safari 18.
  *
@@ -399,8 +400,10 @@ export function makeDateStringIsLocal(): DateStringIsLocal {
     return tzSign === NONE;
   }
 
-  // SpiderMonkey.
-  function sm(s: string, cu: CodeUnitAt): boolean {
+  // SpiderMonkey. Before Firefox 151 `ParseDate` tested its character sets
+  // with C's `strchr`, which takes a character's low byte and finds a zero
+  // byte too (`legacy`).
+  function sm(s: string, cu: CodeUnitAt, legacy: boolean): boolean {
     const len = s.length;
     function at(i: number): number {
       return cu(s, i);
@@ -415,7 +418,9 @@ export function makeDateStringIsLocal(): DateStringIsLocal {
       return c >= 65 && c <= 90 ? c + 32 : c;
     }
     function anyOf(set: string, c: number): boolean {
-      for (let k = 0; k < set.length; k++) if (cu(set, k) === c) return true;
+      const v = legacy ? c & 0xff : c;
+      if (legacy && v === 0) return true;
+      for (let k = 0; k < set.length; k++) if (cu(set, k) === v) return true;
       return false;
     }
     function monthAt(start: number, l: number): number {
@@ -1143,7 +1148,7 @@ export function makeDateStringIsLocal(): DateStringIsLocal {
   return function dateStringIsLocal(grammar: number, s: string, cu: CodeUnitAt): boolean {
     const engine = grammar & 3;
     if (engine === 1) return v8(s, cu);
-    if (engine === 2) return sm(s, cu);
+    if (engine === 2) return sm(s, cu, (grammar & 4) !== 0);
     return jsc(grammar, s, cu);
   };
 }
@@ -1158,7 +1163,7 @@ export function dateStringGrammar(parse: (s: string) => number): number {
     return v === v;
   }
   if (accepts("Nov 7 2021Z")) return 1;
-  if (accepts("Nov 7 2021 Z")) return 2;
+  if (accepts("Nov 7 2021 Z")) return 2 | (accepts("Sat\u30001 Jan 2000") ? 4 : 0);
   return (
     3 |
     (accepts("2000-1-1") ? 4 : 0) |
