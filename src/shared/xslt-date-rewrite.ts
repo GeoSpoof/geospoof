@@ -20,7 +20,6 @@
 
 import {
   MathAbs,
-  NativeAtob,
   StringFromCharCode,
   NativeDOMParser,
   NativeMap,
@@ -38,7 +37,6 @@ import {
   nodeCloneNode,
   stringStartsWith,
   stringToLowerCase,
-  stringTrim,
   textDecoderDecode,
   urlHref,
   xmlSerializerSerializeToString,
@@ -63,6 +61,7 @@ import {
   stringPadStart,
   stringSlice,
   documentElementOf,
+  ownerDocumentOf,
 } from "./intrinsics";
 
 export const EXSLT_DATES_NS = "http://exslt.org/dates-and-times";
@@ -449,37 +448,96 @@ export function blobOrDataImports(node: Node, base: string | null): ImportLink[]
   return out;
 }
 
-/** Reads the stylesheet at a blob: or data: URL, or gives null where it can't. */
-export type StylesheetReader = (url: string) => Document | null;
+/**
+ * Reads the stylesheet at a blob: or data: URL (given without its fragment),
+ * once per reading the engine could make of its bytes (`xmlReadings`). Empty
+ * where it can't be read.
+ */
+export type StylesheetReader = (url: string) => Document[];
 
 /** What was learned about each blob: or data: URL a stylesheet imports. */
 export interface ImportGraph {
-  /** The stylesheet each URL holds, as read once; null where it couldn't be read. */
-  docs: Map<string, Document | null>;
-  /** Whether the stylesheet at each URL, or one it imports, calls `date:date-time()`. */
+  /**
+   * The stylesheet each URL holds, in each reading, as read once: the
+   * document, or for a URL with a fragment the element the fragment names.
+   * Empty where it couldn't be read.
+   */
+  docs: Map<string, Node[]>;
+  /** Whether the stylesheet at each URL, or one it imports, calls `date:date-time()`, in any reading. */
   calls: Map<string, boolean>;
 }
 
 export function newImportGraph(): ImportGraph {
   return {
-    docs: new NativeMap<string, Document | null>(),
+    docs: new NativeMap<string, Node[]>(),
     calls: new NativeMap<string, boolean>(),
   };
 }
 
-function docAt(url: string, graph: ImportGraph, read: StylesheetReader): Document | null {
-  if (mapHas(graph.docs, url)) return mapGet<string, Document | null>(graph.docs, url) ?? null;
-  let doc: Document | null = null;
-  try {
-    doc = read(url);
-  } catch {
-    doc = null;
+/** The fragment of a URL (what follows its first `#`), or "" where there is none. */
+function fragmentOf(url: string): string {
+  const hash = stringIndexOf(url, "#");
+  return hash === -1 ? "" : stringSlice(url, hash + 1);
+}
+/**
+ * The element an import's fragment names, as the engine's compiler finds it:
+ * the first, in document order, whose `id` attribute (in no namespace) is the
+ * fragment as written. Null where none is.
+ */
+function embeddedStylesheet(doc: Document, id: string): Element | null {
+  const root = documentElementOf(doc);
+  let node: Node | null = root;
+  while (node !== null) {
+    if (nodeTypeOf(node) === 1) {
+      const attrs = attributesOf(node);
+      for (let a = 0; a < namedNodeMapLength(attrs); a++) {
+        const attr = namedNodeMapItem(attrs, a);
+        if (
+          attr !== null &&
+          attrNamespaceOf(attr) === null &&
+          attrLocalNameOf(attr) === "id" &&
+          attrValueOf(attr) === id
+        ) {
+          return node as Element;
+        }
+      }
+    }
+    let next: Node | null = firstChildOf(node);
+    if (next === null) {
+      let at: Node | null = node;
+      while (at !== null && at !== root && nextSiblingOf(at) === null) at = parentNodeOf(at);
+      next = at === null || at === root ? null : nextSiblingOf(at);
+    }
+    node = next;
   }
-  mapSet(graph.docs, url, doc);
-  return doc;
+  return null;
+}
+/** The stylesheet a document read from `url` holds for the engine: the document, or the element `url`'s fragment names. */
+function stylesheetAt(doc: Document, url: string): Node | null {
+  const id = fragmentOf(url);
+  return id === "" ? doc : embeddedStylesheet(doc, id);
 }
 
-/** Whether the stylesheet at `url`, or one it imports at any depth, calls the function. */
+function docsAt(url: string, graph: ImportGraph, read: StylesheetReader): Node[] {
+  const known = mapGet<string, Node[]>(graph.docs, url);
+  if (known !== undefined) return known;
+  const out: Node[] = [];
+  let docs: Document[] = [];
+  try {
+    const hash = stringIndexOf(url, "#");
+    docs = read(hash === -1 ? url : stringSlice(url, 0, hash));
+  } catch {
+    docs = [];
+  }
+  for (let i = 0; i < docs.length; i++) {
+    const node = stylesheetAt(docs[i], url);
+    if (node !== null) arrayPush(out, node);
+  }
+  mapSet(graph.docs, url, out);
+  return out;
+}
+
+/** Whether the stylesheet at `url`, or one it imports at any depth, calls the function, in any reading. */
 function urlCalls(url: string, graph: ImportGraph, read: StylesheetReader): boolean {
   const stack: string[] = [url];
   const onPath = new NativeMap<string, boolean>();
@@ -490,13 +548,12 @@ function urlCalls(url: string, graph: ImportGraph, read: StylesheetReader): bool
       continue;
     }
     mapSet(onPath, at, true);
-    const doc = docAt(at, graph, read);
-    if (doc === null) {
-      mapSet(graph.calls, at, false);
-      stack.length--;
-      continue;
+    const docs = docsAt(at, graph, read);
+    const links: ImportLink[] = [];
+    for (let d = 0; d < docs.length; d++) {
+      const own = blobOrDataImports(docs[d], at);
+      for (let i = 0; i < own.length; i++) arrayPush(links, own[i]);
     }
-    const links = blobOrDataImports(doc, at);
     let pending = false;
     for (let i = 0; i < links.length; i++) {
       const next = links[i].url;
@@ -506,7 +563,8 @@ function urlCalls(url: string, graph: ImportGraph, read: StylesheetReader): bool
       }
     }
     if (pending) continue;
-    let calls = stylesheetCallsDateTime(doc);
+    let calls = false;
+    for (let d = 0; d < docs.length && !calls; d++) calls = stylesheetCallsDateTime(docs[d]);
     for (let i = 0; i < links.length && !calls; i++) {
       calls = mapGet<string, boolean>(graph.calls, links[i].url) === true;
     }
@@ -552,6 +610,8 @@ export type StylesheetMinter = (url: string, source: string) => string;
  * Rewrite the stylesheet at `node` in place with `replacement`, and point each
  * of its blob: and data: imports that calls the function (`graph`, filled by
  * `graphCallsDateTime`) at a rewritten copy minted with `mint`, theirs likewise.
+ * Where an import can be read more than one way, the copy is made from the
+ * likeliest reading that calls the function; an import's fragment is kept.
  */
 export function rewriteStylesheetGraph(
   node: Node,
@@ -562,6 +622,17 @@ export function rewriteStylesheetGraph(
   rewriteStylesheetTree(node, replacement);
   const minted = new NativeMap<string, string>();
   const calls = (url: string): boolean => mapGet<string, boolean>(graph.calls, url) === true;
+  /** The reading of `url` to copy: the first that calls the function itself or through an import. */
+  const readingOf = (url: string): Node | null => {
+    const docs = mapGet<string, Node[]>(graph.docs, url);
+    if (docs === undefined) return null;
+    for (let d = 0; d < docs.length; d++) {
+      if (stylesheetCallsDateTime(docs[d])) return docs[d];
+      const links = blobOrDataImports(docs[d], url);
+      for (let i = 0; i < links.length; i++) if (calls(links[i].url)) return docs[d];
+    }
+    return null;
+  };
   const top = blobOrDataImports(node, null);
   for (let t = 0; t < top.length; t++) {
     if (!calls(top[t].url)) continue;
@@ -574,12 +645,23 @@ export function rewriteStylesheetGraph(
         continue;
       }
       mapSet(onPath, at, true);
-      const doc = mapGet<string, Document | null>(graph.docs, at);
-      if (doc === null || doc === undefined) {
+      const reading = readingOf(at);
+      if (reading === null) {
         stack.length--;
         continue;
       }
-      const copy = nodeCloneNode(doc, true);
+      const id = fragmentOf(at);
+      const doc = nodeTypeOf(reading) === 9 ? (reading as Document) : ownerDocumentOf(reading);
+      if (doc === null) {
+        stack.length--;
+        continue;
+      }
+      const copyDoc = nodeCloneNode(doc, true);
+      const copy = id === "" ? copyDoc : embeddedStylesheet(copyDoc, id);
+      if (copy === null) {
+        stack.length--;
+        continue;
+      }
       const links = blobOrDataImports(copy, at);
       let pending = false;
       for (let i = 0; i < links.length; i++) {
@@ -595,7 +677,8 @@ export function rewriteStylesheetGraph(
         const done = mapGet<string, string>(minted, links[i].url);
         if (done !== undefined) attrSetValue(links[i].attr, done);
       }
-      mapSet(minted, at, mint(at, serializeStylesheet(copy)));
+      const url = mint(at, serializeStylesheet(copyDoc));
+      mapSet(minted, at, id === "" ? url : `${url}#${id}`);
       stack.length--;
     }
     const done = mapGet<string, string>(minted, top[t].url);
@@ -604,6 +687,15 @@ export function rewriteStylesheetGraph(
 }
 
 // ── Reading a stylesheet's bytes as the engine does ──────────────────
+//
+// The engine picks a stylesheet's encoding from the first block of bytes it
+// receives: a byte order mark, else (for a stylesheet a document loads) the
+// charset its response is labelled with, else the XML declaration's
+// `encoding`, else UTF-8. How much arrives in that first block depends on the
+// URL's scheme and on the network, so a declaration may or may not be seen.
+// Whoever rewrites a stylesheet therefore considers every reading the engine
+// could make of its bytes, and treats the stylesheet as calling the function
+// where any of them does.
 
 function hexValue(c: number): number {
   if (c >= 0x30 && c <= 0x39) return c - 0x30;
@@ -611,14 +703,84 @@ function hexValue(c: number): number {
   if (c >= 0x61 && c <= 0x66) return c - 0x57;
   return -1;
 }
+/** Tab, line feed, form feed, carriage return and space. */
+function isAsciiWhitespace(c: number): boolean {
+  return c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x20;
+}
+/** Tab, line feed, carriage return and space. */
+function isHttpWhitespace(c: number): boolean {
+  return c === 0x09 || c === 0x0a || c === 0x0d || c === 0x20;
+}
+function base64Value(c: number): number {
+  if (c >= 0x41 && c <= 0x5a) return c - 0x41;
+  if (c >= 0x61 && c <= 0x7a) return c - 0x47;
+  if (c >= 0x30 && c <= 0x39) return c + 4;
+  if (c === 0x2b) return 62;
+  if (c === 0x2f) return 63;
+  return -1;
+}
+/** Base64 as the engine decodes a `data:` URL: whitespace removed, padding only on a whole quantum. */
+function base64Bytes(input: number[]): number[] | null {
+  const chars: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    if (!isAsciiWhitespace(input[i])) arrayPush(chars, input[i]);
+  }
+  let length = chars.length;
+  if (length > 0 && length % 4 === 0 && chars[length - 1] === 0x3d) {
+    length -= chars[length - 2] === 0x3d ? 2 : 1;
+  }
+  if (length % 4 === 1) return null;
+  const out: number[] = [];
+  let at = 0;
+  while (at < length) {
+    const n = length - at >= 4 ? 4 : length - at;
+    let bits = 0;
+    for (let k = 0; k < n; k++) {
+      const v = base64Value(chars[at + k]);
+      if (v === -1) return null;
+      bits = bits * 64 + v;
+    }
+    for (let k = n; k < 4; k++) bits *= 64;
+    arrayPush(out, MathFloor(bits / 65536) % 256);
+    if (n > 2) arrayPush(out, MathFloor(bits / 256) % 256);
+    if (n > 3) arrayPush(out, bits % 256);
+    at += n;
+  }
+  return out;
+}
+
+/**
+ * A `data:` URL's media type (before the first comma of the part before the
+ * first `#`), and its data, as the engine parses them. Null where it has no comma.
+ */
+function dataUrlParts(url: string): { type: string; base64: boolean; data: string } | null {
+  if (!stringStartsWith(url, "data:")) return null;
+  const hash = stringIndexOf(url, "#", 5);
+  const path = stringSlice(url, 5, hash === -1 ? url.length : hash);
+  const comma = stringIndexOf(path, ",");
+  if (comma === -1) return null;
+  let begin = 0;
+  let end = comma;
+  while (begin < end && isHttpWhitespace(stringCharCodeAt(path, begin))) begin++;
+  while (end > begin && isHttpWhitespace(stringCharCodeAt(path, end - 1))) end--;
+  // A trailing `;base64`, with whitespace allowed between the two.
+  let base64 = false;
+  if (end - begin >= 7 && stringToLowerCase(stringSlice(path, end - 6, end)) === "base64") {
+    let at = end - 7;
+    while (at > begin && isHttpWhitespace(stringCharCodeAt(path, at))) at--;
+    if (stringCharCodeAt(path, at) === 0x3b /* ; */) {
+      base64 = true;
+      end = at;
+    }
+  }
+  return { type: stringSlice(path, begin, end), base64, data: stringSlice(path, comma + 1) };
+}
 
 /** The bytes a `data:` URL holds (percent-decoded, then base64-decoded where it says so), or null. */
 export function dataUrlBytes(url: string): number[] | null {
-  const comma = stringIndexOf(url, ",");
-  if (comma === -1 || !stringStartsWith(url, "data:")) return null;
-  const meta = stringToLowerCase(stringTrim(stringSlice(url, 5, comma)));
-  const hash = stringIndexOf(url, "#", comma);
-  const body = stringSlice(url, comma + 1, hash === -1 ? url.length : hash);
+  const parts = dataUrlParts(url);
+  if (parts === null) return null;
+  const body = parts.data;
   const bytes: number[] = [];
   for (let i = 0; i < body.length; i++) {
     const c = stringCharCodeAt(body, i);
@@ -634,46 +796,153 @@ export function dataUrlBytes(url: string): number[] | null {
     if (c > 0xff) return null;
     arrayPush(bytes, c);
   }
-  if (meta.length < 7 || stringSlice(meta, -7) !== ";base64") return bytes;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += StringFromCharCode(bytes[i]);
-  let decoded: string;
+  return parts.base64 ? base64Bytes(bytes) : bytes;
+}
+
+/**
+ * Every `charset` a media type (a `data:` URL's, or a response's
+ * `Content-Type`) names, quotes removed. More than one where it is ambiguous:
+ * all of them are readings the engine might make.
+ */
+export function charsetLabels(type: string): string[] {
+  const out: string[] = [];
+  const lower = stringToLowerCase(type);
+  let from = 0;
+  for (;;) {
+    const at = stringIndexOf(lower, "charset", from);
+    if (at === -1) return out;
+    from = at + 7;
+    let i = from;
+    while (i < type.length && isHttpWhitespace(stringCharCodeAt(type, i))) i++;
+    if (i >= type.length || stringCharCodeAt(type, i) !== 0x3d /* = */) continue;
+    i++;
+    while (i < type.length && isHttpWhitespace(stringCharCodeAt(type, i))) i++;
+    let value: string;
+    if (i < type.length && stringCharCodeAt(type, i) === 0x22 /* " */) {
+      const close = stringIndexOf(type, '"', i + 1);
+      value = stringSlice(type, i + 1, close === -1 ? type.length : close);
+    } else {
+      let end = i;
+      while (end < type.length) {
+        const c = stringCharCodeAt(type, end);
+        if (c === 0x3b || c === 0x2c) break;
+        end++;
+      }
+      value = stringSlice(type, i, end);
+    }
+    if (value.length > 0) arrayPush(out, value);
+  }
+}
+
+function bytesMatch(bytes: number[], at: number, text: string): boolean {
+  for (let k = 0; k < text.length; k++) {
+    if (bytes[at + k] !== stringCharCodeAt(text, k)) return false;
+  }
+  return true;
+}
+/** Whether `count` bytes at `start` are a case-insensitive prefix of "UTF-16", which the engine ignores. */
+function namesUtf16(bytes: number[], start: number, count: number): boolean {
+  const name = "utf-16";
+  for (let k = 0; k < count; k++) {
+    const a = k < name.length ? stringCharCodeAt(name, k) : 0;
+    let b = bytes[start + k];
+    if (b >= 0x41 && b <= 0x5a) b += 0x20;
+    if (a !== b) return false;
+    if (a === 0) return true;
+  }
+  return true;
+}
+
+/**
+ * The encoding an XML declaration at the very start of `bytes` names, read as
+ * the engine reads it: `version` first, then `encoding`, each value between the
+ * next pair of matching quotes; a name that is "UTF-16" or a prefix of it
+ * counts as none. `end` is where the name's closing quote is. Null where there
+ * is none.
+ */
+export function xmlDeclarationLabel(bytes: number[]): { label: string; end: number } | null {
+  const length = bytes.length;
+  if (length < 5 || !bytesMatch(bytes, 0, "<?xml")) return null;
+  let versionFound = false;
+  for (let i = 6; i < length; ++i) {
+    if (bytes[i] === 0x3f && i + 1 < length && bytes[i + 1] === 0x3e) break;
+    if (!versionFound) {
+      if (bytes[i] === 0x6e /* n */ && i >= 12 && bytesMatch(bytes, i - 6, "versio")) {
+        let quote = 0;
+        for (++i; i < length; ++i) {
+          const c = bytes[i];
+          if (c === 0x27 || c === 0x22) {
+            if (quote !== 0 && quote === c) {
+              versionFound = true;
+              break;
+            }
+            quote = c;
+          }
+        }
+      }
+    } else if (bytes[i] === 0x67 /* g */ && i >= 25 && bytesMatch(bytes, i - 7, "encodin")) {
+      let start = 0;
+      let quote = 0;
+      for (++i; i < length; ++i) {
+        const c = bytes[i];
+        if (c === 0x27 || c === 0x22) {
+          if (quote !== 0 && quote === c) {
+            const count = i - start;
+            if (count === 0 || namesUtf16(bytes, start, count)) return null;
+            let label = "";
+            for (let k = start; k < i; k++) label += StringFromCharCode(bytes[k]);
+            return { label, end: i };
+          }
+          start = i + 1;
+          quote = c;
+        }
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * How far into a stylesheet's bytes the engine is sure to read its XML
+ * declaration. Measured in Firefox ESR 153: at least 4,000 bytes of a `blob:`,
+ * 200,000 of a `data:` URL and 70,000 of a response in one piece; but a response
+ * that arrives in pieces is looked at only in its first one.
+ */
+const DECLARATION_REACH = 1024;
+/** The labels of the replacement encoding, in which nothing decodes (WHATWG Encoding). */
+const REPLACEMENT_LABELS = [
+  "csiso2022kr",
+  "hz-gb-2312",
+  "iso-2022-cn",
+  "iso-2022-cn-ext",
+  "iso-2022-kr",
+  "replacement",
+];
+/** Whether `label` names an encoding: "known", the replacement encoding, or nothing ("unknown"). */
+function labelKind(label: string): "known" | "replacement" | "unknown" {
   try {
-    decoded = NativeAtob(binary);
+    const decoder = new NativeTextDecoder(label);
+    if (decoder !== null) return "known";
   } catch {
-    return null;
+    // Not an encoding the decoder has.
   }
-  const out: number[] = [];
-  for (let i = 0; i < decoded.length; i++) arrayPush(out, stringCharCodeAt(decoded, i));
-  return out;
-}
-
-/** The `encoding` of an XML declaration at the start of `bytes`, read as ASCII. */
-function declaredEncoding(bytes: number[]): string | null {
-  let head = "";
-  for (let i = 0; i < bytes.length && head.length < 256; i++) {
-    head += StringFromCharCode(bytes[i]);
-    if (stringIncludes(head, "?>")) break;
+  let begin = 0;
+  let end = label.length;
+  while (begin < end && isAsciiWhitespace(stringCharCodeAt(label, begin))) begin++;
+  while (end > begin && isAsciiWhitespace(stringCharCodeAt(label, end - 1))) end--;
+  const name = stringToLowerCase(stringSlice(label, begin, end));
+  for (let i = 0; i < REPLACEMENT_LABELS.length; i++) {
+    if (REPLACEMENT_LABELS[i] === name) return "replacement";
   }
-  if (!stringStartsWith(head, "<?xml")) return null;
-  const end = stringIndexOf(head, "?>");
-  const decl = end === -1 ? head : stringSlice(head, 0, end);
-  const at = stringIndexOf(decl, "encoding");
-  if (at === -1) return null;
-  let i = skipSpace(decl, at + 8);
-  if (i >= decl.length || stringCharCodeAt(decl, i) !== 0x3d /* = */) return null;
-  i = skipSpace(decl, i + 1);
-  const quote = stringCharCodeAt(decl, i);
-  if (quote !== 0x22 && quote !== 0x27) return null;
-  const close = stringIndexOf(decl, quote === 0x22 ? '"' : "'", i + 1);
-  return close === -1 ? null : stringSlice(decl, i + 1, close);
+  return "unknown";
 }
-
-function decode(bytes: number[], label: string, from: number): string | null {
-  const view = new NativeUint8Array(bytes.length - from);
-  for (let i = from; i < bytes.length; i++) view[i - from] = bytes[i];
+/** `bytes` decoded as `label` (its own byte order mark removed), or null where it isn't a label or they don't decode. */
+function decodeAs(bytes: number[], label: string): string | null {
+  const view = new NativeUint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) view[i] = bytes[i];
   try {
-    const decoder = new NativeTextDecoder(label, bareObject({ fatal: true, ignoreBOM: true }));
+    const decoder = new NativeTextDecoder(label, bareObject({ fatal: true }));
     return textDecoderDecode(decoder, view);
   } catch {
     return null;
@@ -681,41 +950,89 @@ function decode(bytes: number[], label: string, from: number): string | null {
 }
 
 /**
- * A stylesheet's bytes as text, decoded the way the engine decodes a stylesheet
- * it loads: by its byte order mark, else by its XML declaration, else as UTF-8.
- * The engine ignores the charset a response or a blob is labelled with, and
- * reads UTF-16 only after a byte order mark, so this does too. Null where the
- * bytes don't decode.
+ * The texts the engine could read a stylesheet's `bytes` as, the likeliest
+ * first, each once: by its byte order mark; else by the charset its response
+ * or `data:` URL is labelled with (`labels`), which the engine applies to a
+ * stylesheet a document loads (`labelsFirst`) and not to one `XSLTProcessor`
+ * loads; else by its XML declaration, where the engine sees it, with an
+ * encoding it doesn't know read as UTF-8 and the replacement encoding read as
+ * nothing; else as UTF-8. Empty where no reading decodes.
  */
-export function decodeXmlBytes(bytes: number[]): string | null {
+export function xmlReadings(
+  bytes: number[],
+  labels: readonly string[] = [],
+  labelsFirst = false
+): string[] {
+  const out: string[] = [];
+  const add = (label: string): void => {
+    const text = decodeAs(bytes, label);
+    if (text === null) return;
+    for (let i = 0; i < out.length; i++) if (out[i] === text) return;
+    arrayPush(out, text);
+  };
   const b0 = bytes.length > 0 ? bytes[0] : -1;
   const b1 = bytes.length > 1 ? bytes[1] : -1;
   if (b0 === 0xef && b1 === 0xbb && bytes.length > 2 && bytes[2] === 0xbf) {
-    return decode(bytes, "utf-8", 3);
+    add("utf-8");
+    return out;
   }
-  if (b0 === 0xff && b1 === 0xfe) return decode(bytes, "utf-16le", 2);
-  if (b0 === 0xfe && b1 === 0xff) return decode(bytes, "utf-16be", 2);
-  const declared = declaredEncoding(bytes);
-  if (declared !== null) {
-    const lower = stringToLowerCase(declared);
-    // A single-byte document can't be UTF-16, whatever it says.
-    if (lower !== "utf-16" && lower !== "utf-16le" && lower !== "utf-16be") {
-      return decode(bytes, declared, 0);
-    }
+  if (b0 === 0xff && b1 === 0xfe) {
+    add("utf-16le");
+    return out;
   }
-  return decode(bytes, "utf-8", 0);
+  if (b0 === 0xfe && b1 === 0xff) {
+    add("utf-16be");
+    return out;
+  }
+  if (labelsFirst) for (let i = 0; i < labels.length; i++) add(labels[i]);
+  const declared = xmlDeclarationLabel(bytes);
+  if (declared === null) {
+    add("utf-8");
+  } else {
+    const kind = labelKind(declared.label);
+    if (kind === "known") add(declared.label);
+    // Where the engine may not have seen the declaration, it read UTF-8.
+    if (kind === "unknown" || declared.end >= DECLARATION_REACH) add("utf-8");
+  }
+  if (!labelsFirst) for (let i = 0; i < labels.length; i++) add(labels[i]);
+  return out;
 }
 
-/** A stylesheet parsed from text, or null where it isn't well-formed. */
+/**
+ * A stylesheet parsed from text. Where it isn't well-formed this is the
+ * parser's error document, which calls nothing and imports nothing; a
+ * well-formed stylesheet is used whatever its root is named.
+ */
 export function parseStylesheet(text: string): Document | null {
-  const doc = domParserParseFromString(new NativeDOMParser(), text, "text/xml");
-  const root = documentElementOf(doc);
-  return root === null || elementLocalNameOf(root) === "parsererror" ? null : doc;
+  try {
+    return domParserParseFromString(new NativeDOMParser(), text, "text/xml");
+  } catch {
+    return null;
+  }
 }
 
-/** A stylesheet parsed from its bytes, decoded as the engine does, or null. */
-export function parseStylesheetBytes(bytes: number[] | null): Document | null {
-  if (bytes === null) return null;
-  const text = decodeXmlBytes(bytes);
-  return text === null ? null : parseStylesheet(text);
+/** Each reading of a stylesheet's bytes (`xmlReadings`), parsed. */
+export function parseStylesheetReadings(
+  bytes: number[] | null,
+  labels: readonly string[] = [],
+  labelsFirst = false
+): Document[] {
+  const out: Document[] = [];
+  if (bytes === null) return out;
+  const texts = xmlReadings(bytes, labels, labelsFirst);
+  for (let i = 0; i < texts.length; i++) {
+    const doc = parseStylesheet(texts[i]);
+    if (doc !== null) arrayPush(out, doc);
+  }
+  return out;
+}
+
+/** The readings of the stylesheet at a `data:` URL, with the charset it is labelled with. */
+export function readDataUrlStylesheet(url: string, labelsFirst = false): Document[] {
+  const parts = dataUrlParts(url);
+  return parseStylesheetReadings(
+    dataUrlBytes(url),
+    parts === null ? [] : charsetLabels(parts.type),
+    labelsFirst
+  );
 }
