@@ -94,3 +94,59 @@ describe("makeZoneNamer", () => {
     expect(name(Date.UTC(1943, 6, 15))).toBe("Eastern Daylight Time");
   });
 });
+/**
+ * What naming costs, in Intl reads, on the path SpiderMonkey and
+ * JavaScriptCore take: a date asks for about as many reads as a recent one,
+ * plus a year of offsets once per 30-day span, and a zone with no daylight
+ * time today looks for its past summer's name once.
+ */
+describe("makeZoneNamer: Intl reads", () => {
+  function counted(zone: string) {
+    let reads = 0;
+    const count =
+      <T>(f: (t: number) => T) =>
+      (t: number): T => {
+        reads++;
+        return f(t);
+      };
+    const name = makeZoneNamer(
+      count(part(zone, "long")),
+      count(offsetOf(zone)),
+      count(part(zone, "longOffset")),
+      false,
+      Date.UTC(2026, 11, 29)
+    );
+    return {
+      name,
+      reads: () => reads,
+      reset: () => {
+        reads = 0;
+      },
+    };
+  }
+  it("names a thousand dates from before 1970 with a few reads each", () => {
+    for (const zone of ["America/New_York", "Europe/Paris", "Asia/Kolkata"]) {
+      const n = counted(zone);
+      n.name(Date.UTC(1965, 0, 1));
+      n.reset();
+      // A thousand dates over about a year: 13 spans.
+      for (let i = 0; i < 1000; i++) n.name(Date.UTC(1965, 0, 1) + i * 32e6);
+      expect(n.reads(), zone).toBeLessThanOrEqual(2 * 1000 + 14 * 25);
+    }
+  });
+  it("names the same old date again with two reads", () => {
+    const n = counted("America/New_York");
+    n.name(Date.UTC(1950, 6, 15));
+    n.reset();
+    n.name(Date.UTC(1950, 6, 15, 1));
+    expect(n.reads()).toBeLessThanOrEqual(2);
+  });
+  it("finds a past summer's name once, in a zone with no daylight time today", () => {
+    const n = counted("Asia/Tokyo");
+    n.name(Date.UTC(1949, 6, 15));
+    expect(n.reads()).toBeLessThanOrEqual(1700);
+    n.reset();
+    n.name(Date.UTC(1950, 6, 15));
+    expect(n.reads()).toBeLessThanOrEqual(2 + 25);
+  });
+});

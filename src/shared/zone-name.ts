@@ -88,28 +88,50 @@ export function makeZoneNamer(
   const stdAt = offJan <= offJul ? jan : jul;
   const dstAt = offJan < offJul ? jul : jan;
   const dstOffset = offJan > offJul ? offJan : offJul;
-  function isOffsetForm(t: number, name: string): boolean {
-    return name === longOffset(t);
+  // An offset form (`GMT+09:00`, `GMT`): what Intl gives where a zone has no
+  // name. In en-US every offset form starts with "GMT" and no zone's name does.
+  // (Read by index: a string's own characters, never its prototype's.)
+  function isOffsetForm(name: string): boolean {
+    return name.length >= 3 && name[0] === "G" && name[1] === "M" && name[2] === "T";
   }
   const standard = longName(stdAt);
   let daylight: string | undefined = observesDst ? longName(dstAt) : undefined;
-  let daylightNamed = daylight !== undefined && !isOffsetForm(dstAt, daylight);
+  let daylightNamed = daylight !== undefined && !isOffsetForm(daylight);
   // A zone Intl names nowhere this year is printed by its offset today, the
   // daylight one in daylight time where the zone has daylight time today.
-  const unnamed = isOffsetForm(stdAt, standard) && !daylightNamed;
+  const unnamed = isOffsetForm(standard) && !daylightNamed;
 
+  // The lowest offset within a year either side of the 30-day span `b`, kept
+  // per span: a page that prints many dates asks for few spans. The cache is a
+  // prototype-less object, so a miss reads nothing a page can define, and it
+  // starts again once it holds LOWS entries.
+  const LOWS = 2048;
+  let lows = { __proto__: null } as unknown as Record<number, number | undefined>;
+  let lowCount = 0;
+  function lowAround(b: number): number {
+    const hit = lows[b];
+    if (hit !== undefined) return hit;
+    let low = offsetAt(b * MONTH + MONTH / 2);
+    for (let k = -12; k <= 12; k++) {
+      const u = (b + k) * MONTH + MONTH / 2;
+      if (k === 0 || u < -MAX || u > MAX) continue;
+      const v = offsetAt(u);
+      if (v < low) low = v;
+    }
+    if (lowCount >= LOWS) {
+      lows = { __proto__: null } as unknown as Record<number, number | undefined>;
+      lowCount = 0;
+    }
+    lows[b] = low;
+    lowCount++;
+    return low;
+  }
   // Daylight time by the offsets: the offset is above the lowest one within a
   // year either side by more than half an hour.
   function aboveNearby(t: number): boolean {
     const o = offsetAt(t);
-    let low = o;
-    for (let k = -12; k <= 12; k++) {
-      const u = t + k * MONTH;
-      if (u < -MAX || u > MAX) continue;
-      const v = offsetAt(u);
-      if (v < low) low = v;
-    }
-    return o - low > 30;
+    const low = lowAround(floorDiv(t, MONTH));
+    return o - (low < o ? low : o) > 30;
   }
   function isDaylight(t: number): boolean {
     // After today, the zone's rules are today's.
@@ -136,7 +158,7 @@ export function makeZoneNamer(
     // while it was named as it is today.
     for (let t = jan; t > -2208988800000; t -= MONTH) {
       const n = longName(t);
-      if (n !== standard && !isOffsetForm(t, n) && aboveNearby(t) && namedAsToday(t)) {
+      if (n !== standard && !isOffsetForm(n) && aboveNearby(t) && namedAsToday(t)) {
         daylight = n;
         daylightNamed = true;
         return n;
