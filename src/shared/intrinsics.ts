@@ -78,6 +78,9 @@ export const NativeCustomEvent = (
 export const NativeDecodeURIComponent = (
   typeof decodeURIComponent === "undefined" ? undefined : decodeURIComponent
 ) as typeof decodeURIComponent;
+export const NativeEncodeURIComponent = (
+  typeof encodeURIComponent === "undefined" ? undefined : encodeURIComponent
+) as typeof encodeURIComponent;
 export const NativeError = (typeof Error === "undefined" ? undefined : Error) as typeof Error;
 /** Recognises a TypeError by prototype identity, not `instanceof` (no page `Symbol.hasInstance`). */
 export const TypeErrorPrototype: object = TypeError.prototype;
@@ -238,6 +241,9 @@ function eventTargetProto(): EventTarget | undefined {
 const eventProto = eventTargetProto();
 
 export const eventTargetAddEventListener = uncurry(eventProto, "addEventListener");
+export const mapClear = uncurry(Map.prototype, "clear") as unknown as <K, V>(
+  map: Map<K, V>
+) => void;
 export const mapDelete = uncurry(Map.prototype, "delete") as unknown as <K>(
   self: Map<K, unknown>,
   key: K
@@ -509,6 +515,10 @@ export const nativeCreateObjectURL = (typeof URL === "function" &&
 typeof URL.createObjectURL === "function"
   ? nativeBind(URL.createObjectURL, URL)
   : undefined) as unknown as (object: Blob | MediaSource) => string;
+export const nativeRevokeObjectURL = (typeof URL === "function" &&
+typeof URL.revokeObjectURL === "function"
+  ? nativeBind(URL.revokeObjectURL, URL)
+  : undefined) as unknown as (url: string) => void;
 
 export const objectHasOwnProperty = uncurry(Object.prototype, "hasOwnProperty");
 export const objectToString = uncurry(Object.prototype, "toString");
@@ -681,6 +691,17 @@ export const textContentOf = getter<string | null>(
   typeof Node === "function" ? Node.prototype : undefined,
   "textContent"
 );
+export const baseURIOf = getter<string>(
+  typeof Node === "function" ? Node.prototype : undefined,
+  "baseURI"
+);
+export const NativeXMLSerializer = (
+  typeof XMLSerializer === "undefined" ? undefined : XMLSerializer
+) as typeof XMLSerializer;
+export const xmlSerializerSerializeToString = uncurry(
+  typeof XMLSerializer === "function" ? XMLSerializer.prototype : undefined,
+  "serializeToString"
+) as unknown as (serializer: XMLSerializer, node: Node) => string;
 export const NativeDOMParser = (
   typeof DOMParser === "undefined" ? undefined : DOMParser
 ) as typeof DOMParser;

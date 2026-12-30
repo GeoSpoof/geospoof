@@ -64,7 +64,14 @@ class FakeProcessor {
     const out = document.implementation.createDocument(null, "out", null);
     let n = 0;
     const walk = (el: Element): void => {
-      if (el.namespaceURI === XSL && el.localName === "value-of") {
+      if (el.namespaceURI === XSL && el.localName === "import") {
+        const href = el.getAttribute("href")!;
+        const imported = new DOMParser().parseFromString(
+          decodeURIComponent(href.slice(href.indexOf(",") + 1)),
+          "text/xml"
+        );
+        walk(imported.documentElement);
+      } else if (el.namespaceURI === XSL && el.localName === "value-of") {
         const v = this.evaluate(el.getAttribute("select")!);
         out.documentElement.setAttribute(`v${n++}`, v);
         out.documentElement.appendChild(out.createTextNode(v));
@@ -163,6 +170,23 @@ describe("XSLTProcessor with spoofing on", () => {
     xp.removeParameter("", "x");
     expect(values(xp.transformToDocument(source()))[0]).toMatch(/null.*\+09:00/);
     expect(xp.getParameter("", "x")).toBe(null);
+  });
+
+  test("a stylesheet imported from a data: URL uses the spoofed zone too", async () => {
+    const Processor = await load();
+    const imported = sheet(`<xsl:value-of select="substring(date:date-time(), 24)"/>`);
+    const href = `data:text/xsl,${encodeURIComponent(new XMLSerializer().serializeToString(imported))}`;
+    const main = new DOMParser().parseFromString(
+      `<xsl:stylesheet version="1.0" xmlns:xsl="${XSL}"><xsl:import href="${href}"/></xsl:stylesheet>`,
+      "text/xml"
+    );
+    const xp = new Processor();
+    xp.importStylesheet(main);
+    const out = values(xp.transformToDocument(source()));
+    expect(out[0]).toContain("+09:00");
+    expect(out[0]).not.toContain("-08:00");
+    // The page's stylesheet still points at its own URL.
+    expect(main.documentElement.firstElementChild!.getAttribute("href")).toBe(href);
   });
 
   test("a stylesheet changed after it was imported is used as it is now", async () => {

@@ -25,9 +25,44 @@
 
 import {
   ArrayIsArray,
+  NativeAtob,
+  NativeBlob,
+  NativeDecodeURIComponent,
+  NativeEncodeURIComponent,
+  NativeMap,
+  NativeTextDecoder,
+  NativeURL,
+  NativeUint8Array,
   NativeWeakMap,
+  NativeXMLSerializer,
   argAt,
   arrayPush,
+  attrLocalNameOf,
+  attrNamespaceOf,
+  attrSetValue,
+  attrValueOf,
+  attributesOf,
+  bareObject,
+  baseURIOf,
+  elementLocalNameOf,
+  elementNamespaceOf,
+  mapClear,
+  mapGet,
+  mapHas,
+  mapSet,
+  namedNodeMapItem,
+  namedNodeMapLength,
+  nativeCreateObjectURL,
+  nativeRevokeObjectURL,
+  readBlobUrl,
+  stringCharCodeAt,
+  stringIndexOf,
+  stringSlice,
+  stringStartsWith,
+  stringToLowerCase,
+  textDecoderDecode,
+  urlHref,
+  xmlSerializerSerializeToString,
   NativeDOMParser,
   dateGetTime,
   documentElementOf,
@@ -111,6 +146,138 @@ function copyInContext(node: Node): Node {
   return copy;
 }
 
+// ── Stylesheets imported from blob: and data: URLs ───────────────────
+//
+// The engine loads an `xsl:import` / `xsl:include` itself. One at a `blob:` or
+// `data:` URL never reaches the network, so it is read here, and in the copy
+// its URL is replaced by one of the same scheme holding the rewritten
+// stylesheet (its own such imports likewise). A URL's content never changes,
+// so what each one holds is read once.
+
+const MAX_IMPORT_DEPTH = 4;
+const IMPORT_CACHE_LIMIT = 64;
+/** The text at a blob: or data: URL, or null where it can't be read. */
+const importTexts = new NativeMap<string, string | null>();
+/** Whether the stylesheet at a blob: or data: URL, or one it imports, calls `date:date-time()`. */
+const importCalls = new NativeMap<string, boolean>();
+let importCacheCount = 0;
+
+function decodeDataUrl(url: string): string | null {
+  const comma = stringIndexOf(url, ",");
+  if (comma === -1) return null;
+  const meta = stringToLowerCase(stringSlice(url, 5, comma));
+  const body = stringSlice(url, comma + 1);
+  try {
+    if (stringSlice(meta, -7) !== ";base64") return NativeDecodeURIComponent(body);
+    const binary = NativeAtob(NativeDecodeURIComponent(body));
+    const bytes = new NativeUint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = stringCharCodeAt(binary, i);
+    return textDecoderDecode(new NativeTextDecoder(), bytes);
+  } catch {
+    return null;
+  }
+}
+
+function importText(url: string): string | null {
+  if (mapHas(importTexts, url)) return mapGet<string, string | null>(importTexts, url) ?? null;
+  const text = stringStartsWith(url, "blob:")
+    ? (readBlobUrl(url)?.text ?? null)
+    : decodeDataUrl(url);
+  if (++importCacheCount > IMPORT_CACHE_LIMIT) {
+    mapClear(importTexts);
+    mapClear(importCalls);
+    importCacheCount = 1;
+  }
+  mapSet(importTexts, url, text);
+  return text;
+}
+
+function parseStylesheet(text: string): Document | null {
+  const doc = domParserParseFromString(new NativeDOMParser(), text, "text/xml");
+  const root = documentElementOf(doc);
+  return root === null || elementLocalNameOf(root) === "parsererror" ? null : doc;
+}
+
+interface ImportLink {
+  attr: Attr;
+  url: string;
+}
+
+/** The `xsl:import` / `xsl:include` elements of the stylesheet at `node` that load a blob: or data: URL. */
+function blobOrDataImports(node: Node): ImportLink[] {
+  const out: ImportLink[] = [];
+  const root = nodeTypeOf(node) === 9 ? documentElementOf(node) : (node as Element);
+  if (root === null || nodeTypeOf(root) !== 1) return out;
+  for (let child = firstChildOf(root); child !== null; child = nextSiblingOf(child)) {
+    if (nodeTypeOf(child) !== 1 || elementNamespaceOf(child) !== XSLT_NS) continue;
+    const local = elementLocalNameOf(child);
+    if (local !== "import" && local !== "include") continue;
+    const attrs = attributesOf(child);
+    for (let a = 0; a < namedNodeMapLength(attrs); a++) {
+      const attr = namedNodeMapItem(attrs, a);
+      if (attr === null || attrNamespaceOf(attr) !== null || attrLocalNameOf(attr) !== "href") {
+        continue;
+      }
+      let url: string;
+      try {
+        url = urlHref(new NativeURL(attrValueOf(attr), baseURIOf(child)));
+      } catch {
+        continue;
+      }
+      if (stringStartsWith(url, "blob:") || stringStartsWith(url, "data:")) {
+        arrayPush(out, { attr, url });
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether the stylesheet at `node`, or one it imports from a blob: or data: URL, calls `date:date-time()`. */
+function callsDateTime(node: Node, depth: number): boolean {
+  if (stylesheetCallsDateTime(node)) return true;
+  if (depth >= MAX_IMPORT_DEPTH) return false;
+  const links = blobOrDataImports(node);
+  for (let i = 0; i < links.length; i++) {
+    const url = links[i].url;
+    if (!mapHas(importCalls, url)) {
+      const text = importText(url);
+      const doc = text === null ? null : parseStylesheet(text);
+      mapSet(importCalls, url, doc !== null && callsDateTime(doc, depth + 1));
+    }
+    if (mapGet<string, boolean>(importCalls, url) === true) return true;
+  }
+  return false;
+}
+
+/**
+ * Point each blob: or data: import of the stylesheet at `node` that calls
+ * `date:date-time()` at a rewritten copy. Blob URLs made here go in `created`.
+ */
+function rewriteImports(node: Node, now: string, depth: number, created: string[]): void {
+  if (depth >= MAX_IMPORT_DEPTH) return;
+  const links = blobOrDataImports(node);
+  for (let i = 0; i < links.length; i++) {
+    const { attr, url } = links[i];
+    if (mapGet<string, boolean>(importCalls, url) !== true) continue;
+    const text = importText(url);
+    const doc = text === null ? null : parseStylesheet(text);
+    if (doc === null) continue;
+    rewriteStylesheetTree(doc, now);
+    rewriteImports(doc, now, depth + 1, created);
+    const source = xmlSerializerSerializeToString(new NativeXMLSerializer(), doc);
+    let next: string;
+    if (stringStartsWith(url, "blob:")) {
+      next = nativeCreateObjectURL(
+        new NativeBlob(sequenceOf([source]), bareObject({ type: "text/xml" }))
+      );
+      arrayPush(created, next);
+    } else {
+      next = `data:text/xml;charset=utf-8,${NativeEncodeURIComponent(source)}`;
+    }
+    attrSetValue(attr, next);
+  }
+}
+
 /**
  * Install the XSLT/EXSLT date-time overrides on the current realm's
  * `XSLTProcessor.prototype`. No-op when XSLTProcessor is unavailable.
@@ -182,14 +349,21 @@ export function installXsltOverridesOn(ProcessorCtor: typeof XSLTProcessor): voi
     const spoofingProcessor = (page: unknown): XSLTProcessor | null => {
       if (!spoofingEnabled || !timezoneData) return null;
       const style = weakMapGet(stylesheets, page as object);
-      if (style === undefined || !stylesheetCallsDateTime(style)) return null;
+      if (style === undefined || !callsDateTime(style, 0)) return null;
       if (!engineHasDateTime()) return null;
       const now = spoofedNow();
       if (now === null) return null;
       const copy = copyInContext(style);
       rewriteStylesheetTree(copy, now);
+      const created: string[] = [];
       const processor = nativeConstruct(ProcessorCtor, []);
-      callNative(originalImportStylesheet, processor, [copy]);
+      try {
+        rewriteImports(copy, now, 0, created);
+        // The engine loads imports while it compiles, so they can go after.
+        callNative(originalImportStylesheet, processor, [copy]);
+      } finally {
+        for (let i = 0; i < created.length; i++) nativeRevokeObjectURL(created[i]);
+      }
       const names = weakMapGet(parameterNames, page as object);
       if (names !== undefined) {
         for (let i = 0; i < names.length; i++) {
