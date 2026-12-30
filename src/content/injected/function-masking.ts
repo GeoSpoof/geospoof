@@ -396,7 +396,32 @@ export function isConstructible(fn: unknown): boolean {
   }
 }
 
-export function stripConstruct(fn: AnyFunction): AnyFunction {
+/**
+ * A native a wrapper hands a call back to when the native refuses the
+ * receiver. `rejects` answers, with no side effect, whether `native` throws
+ * for that receiver before it reads any argument.
+ */
+export interface ReceiverRetry {
+  native: AnyFunction;
+  rejects: (self: unknown) => boolean;
+}
+
+/**
+ * Whether the realm's native getter `get` throws for `self`. A getter reads no
+ * argument, so the call has no effect beyond its answer.
+ */
+function getterRejects(get: AnyFunction): (self: unknown) => boolean {
+  return (self) => {
+    try {
+      nativeApply(get, self, []);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+}
+
+export function stripConstruct(fn: AnyFunction, retry?: ReceiverRetry): AnyFunction {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: method shorthand destructuring for anti-fingerprint (no prototype/[[Construct]])
   return {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -432,6 +457,15 @@ export function stripConstruct(fn: AnyFunction): AnyFunction {
         // shows a chrome-extension:// frame; Firefox/Safari already anonymize).
         // The scrub early-returns when there's no stack/URL, so the success path
         // and non-leaking engines pay nothing.
+        //
+        // JavaScriptCore: a receiver the native refuses goes back to the native,
+        // called in tail position (the bundle is strict), so the native's error
+        // is thrown from the page's own call and reaches the page's error
+        // listeners as it would with no extension.
+        if (__SAFARI__ && retry !== undefined && retry.rejects(this)) {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-return, prefer-rest-params
+          return nativeApply(retry.native, this, arraySlice(arguments as unknown as unknown[]));
+        }
         stripExtensionFramesFromStack(err);
         throw err;
       }
@@ -461,7 +495,8 @@ export function installOverride(
   target: object,
   prop: string,
   overrideFn: AnyFunction,
-  nativeLength?: number
+  nativeLength?: number,
+  rejects?: (self: unknown) => boolean
 ): void {
   const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
 
@@ -499,7 +534,12 @@ export function installOverride(
   if ("prototype" in overrideFn && !replacesConstructor) {
     const protoDesc = ObjectGetOwnPropertyDescriptor(overrideFn, "prototype");
     if (protoDesc && !protoDesc.configurable) {
-      finalFn = stripConstruct(overrideFn);
+      finalFn = stripConstruct(
+        overrideFn,
+        __SAFARI__ && rejects !== undefined && typeof original === "function"
+          ? { native: original as AnyFunction, rejects }
+          : undefined
+      );
     }
   }
 
@@ -703,7 +743,14 @@ export function installScrubbedAccessor(
   const get = objectHasOwnProperty(accessors, "get") ? accessors.get : undefined;
   const set = objectHasOwnProperty(accessors, "set") ? accessors.set : undefined;
   if (get) {
-    const wrappedGet = stripConstruct(get);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- the realm's native getter, called with a receiver
+    const nativeGet = originalDescriptor?.get as AnyFunction | undefined;
+    const wrappedGet = stripConstruct(
+      get,
+      __SAFARI__ && typeof nativeGet === "function"
+        ? { native: nativeGet, rejects: getterRejects(nativeGet) }
+        : undefined
+    );
     // The MASK name drops the `get ` prefix on engines whose native accessors do
     // (SpiderMonkey); the `.name` keeps it on every engine. See accessorMaskName.
     registerOverride(wrappedGet, accessorMaskName("get", prop));
@@ -773,6 +820,9 @@ export function initFunctionMasking(): void {
       try {
         source = nativeCall(originalFunctionToString, this);
       } catch (err) {
+        // JavaScriptCore: the native again, in tail position, so its error is
+        // thrown from the page's own call (see stripConstruct).
+        if (__SAFARI__) return nativeCall(originalFunctionToString, this);
         stripExtensionFramesFromStack(err);
         throw err;
       }

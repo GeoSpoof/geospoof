@@ -72,7 +72,7 @@ import {
   spoofedLocalToUtc,
   wallClockAt,
 } from "./timezone-helpers";
-import { receiverTimeValue } from "./date-receiver";
+import { notADate, receiverTimeValue } from "./date-receiver";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -171,7 +171,8 @@ function installSetter(
       logger.trace(name + ": spoofed write", { from: epoch, to: next });
       return nativeCall(setTime, this, next);
     },
-    length
+    length,
+    notADate
   );
 }
 
@@ -251,7 +252,8 @@ function installSetYear(
       const rawLocal = nativeCall(setUTCFullYear, scratch, full);
       return nativeCall(setTime, this, spoofedLocalToUtc(rawLocal, zone.identifier, zone.offset));
     },
-    1
+    1,
+    notADate
   );
 }
 
