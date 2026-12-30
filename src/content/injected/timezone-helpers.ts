@@ -653,8 +653,12 @@ export function computeEpochAdjustment(
  * after the gap names that same instant, so the instant alone can't say which
  * of the two it was. The string's own fields read as UTC can (`zonedForm`
  * writes them so the parser reads the designator), and a reading counts only
- * when it is one of the two. Nothing here runs unless the real offset changed
- * within a day.
+ * when it is one of the two.
+ *
+ * Every local string does the same work here, wherever the real zone's
+ * transitions fall: the offsets a day before and before the gap, and the
+ * re-readings until one gives either wall clock (outside a gap both are the
+ * same), are read for every string, and only then is the gap decided.
  */
 function wallInRealGap(
   parsed: number,
@@ -664,18 +668,15 @@ function wallInRealGap(
   source: string
 ): number {
   const dayBefore = parsed - DAY_MS;
-  if (
-    dayBefore >= -MAX_TIME_VALUE &&
-    -nativeCall(originalGetTimezoneOffset, new OriginalDate(dayBefore)) === nativeEast
-  ) {
-    return wall;
-  }
+  const nativeDayBefore =
+    dayBefore >= -MAX_TIME_VALUE
+      ? -nativeCall(originalGetTimezoneOffset, new OriginalDate(dayBefore))
+      : NaN;
   const realId = getRealTimeZoneId();
   const skipped = east - offsetAt(dayBefore, realId, east);
-  if (!(skipped > 0)) return wall;
-  const before = offsetAt(parsed - skipped * 60000, realId, east);
-  if (!(before < east)) return wall;
-  const other = parsed + before * 60000;
+  const before = offsetAt(parsed - (skipped > 0 ? skipped : 0) * 60000, realId, east);
+  const inGap = nativeDayBefore !== nativeEast && skipped > 0 && before < east;
+  const other = inGap ? parsed + before * 60000 : wall;
   for (let k = 0; ; k++) {
     const zoned = zonedForm(source, k, stringCharCodeAt, stringSubstring);
     if (zoned === undefined) return wall;
