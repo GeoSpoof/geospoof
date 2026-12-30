@@ -11,13 +11,13 @@
 import {
   isNativePromise,
   NativeError,
+  NativeNumber,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
   ObjectSetPrototypeOf,
   ReflectOwnKeys,
-  arrayFilter,
   arrayJoin,
   arrayPush,
   arraySlice,
@@ -27,6 +27,7 @@ import {
   nativeConstruct,
   objectHasOwnProperty,
   promiseThen,
+  regExpExec,
   stringIncludes,
   stringMatch,
   stringSplit,
@@ -40,7 +41,7 @@ import { overrideRegistry, originalFunctionToString } from "./state";
  * This injected script's own URL, captured once at module load from a throwaway
  * stack. In a `world: "MAIN"` content script this is the
  * `chrome-extension://<id>/…` (or `moz-extension://…` / `safari-web-extension://…`)
- * resource URL. Used by `stripExtensionFramesFromStack` to remove our own frames
+ * resource URL; Safari shows every extension script as `webkit-masked-url://hidden/`. Used by `stripExtensionFramesFromStack` to remove our own frames
  * from thrown-error stacks so a page can't read the extension id off an error a
  * fingerprinter provokes. `null` when it can't be determined (scrubbing then
  * no-ops). Restricted to extension schemes so we never strip a page's own frames.
@@ -51,7 +52,7 @@ const SELF_SCRIPT_URL: string | null = (() => {
     if (typeof stack !== "string") return null;
     const match = stringMatch(
       stack,
-      /((?:chrome-extension|moz-extension|safari-web-extension):\/\/[^\s):]+)/
+      /((?:chrome-extension|moz-extension|safari-web-extension|webkit-masked-url):\/\/[^\s):]+)/
     );
     return match ? match[1] : null;
   } catch {
@@ -64,8 +65,8 @@ const SELF_SCRIPT_URL: string | null = (() => {
  * error, in place. After scrubbing, an error the browser threw from inside one
  * of our overrides looks like the native throw a page would see with no
  * extension present (message + the page's own frames). No-op when the self URL
- * is unknown or the stack isn't a writable string. Blink-relevant: Firefox and
- * Safari already anonymize content-script frames, but scrubbing is harmless there.
+ * is unknown or the stack isn't a writable string. Firefox shows our frames
+ * without a URL, so it has nothing to match there.
  */
 export function stripExtensionFramesFromStack(err: unknown): void {
   // Duck-type instead of `instanceof Error`: an error thrown in an iframe realm
@@ -76,14 +77,54 @@ export function stripExtensionFramesFromStack(err: unknown): void {
   if (!SELF_SCRIPT_URL || err === null || typeof err !== "object") return;
   const e = err as { stack?: unknown };
   if (typeof e.stack !== "string") return;
-  const cleaned = arrayJoin(
-    arrayFilter(stringSplit(e.stack, "\n"), (line) => !stringIncludes(line, SELF_SCRIPT_URL)),
-    "\n"
-  );
+  const self = SELF_SCRIPT_URL;
+  const lines = stringSplit(e.stack, "\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!stringIncludes(line, self)) {
+      arrayPush(kept, line);
+      continue;
+    }
+    // JavaScriptCore lists the `Reflect.construct` a wrapper constructs the
+    // native through, between the native that threw and the wrapper's frame.
+    // The page constructs the native itself, so it has no such frame.
+    if (kept.length > 1 && kept[kept.length - 1] === "construct@[native code]") kept.length--;
+  }
   try {
-    e.stack = cleaned;
+    e.stack = arrayJoin(kept, "\n");
   } catch {
     // `stack` is non-configurable on some engines — leave it as-is.
+  }
+  movePositionToCaller(err, kept, self);
+}
+
+/**
+ * JavaScriptCore also records where an error was thrown on the error itself:
+ * own `sourceURL`, `line` and `column`, taken from the topmost frame that isn't
+ * native code. When that frame was ours, they become the first remaining
+ * frame's (`fn@url:line:column`), the page's call site, which is what the
+ * engine records when the page calls the native itself. Other engines have no
+ * own `sourceURL`, so nothing changes there.
+ */
+function movePositionToCaller(err: object, frames: string[], self: string): void {
+  try {
+    const source = ObjectGetOwnPropertyDescriptor(err, "sourceURL");
+    if (!source || typeof source.value !== "string" || !stringIncludes(source.value, self)) return;
+    for (let i = 0; i < frames.length; i++) {
+      const match = regExpExec(/^[^@]*@(.+):(\d+):(\d+)$/, frames[i]);
+      if (!match) continue;
+      const set = (key: string, value: unknown): void => {
+        const desc = ObjectGetOwnPropertyDescriptor(err, key);
+        if (desc && "value" in desc) ObjectDefineProperty(err, key, { ...desc, value });
+      };
+      set("sourceURL", match[1]);
+      set("line", NativeNumber(match[2]));
+      set("column", NativeNumber(match[3]));
+      return;
+    }
+  } catch {
+    // A frozen error keeps the engine's position.
   }
 }
 
