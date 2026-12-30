@@ -93,9 +93,9 @@ Installed on `Permissions.prototype` preserving native descriptor flags.
 | -------------------------------- | ------------------------------------------------------- |
 | `Date` (global)                  | Replaced entirely — spoofing-aware constructor          |
 | `Date()` constructor (no-arg)    | Passthrough (current time)                              |
-| `Date(string)` — ambiguous       | Epoch adjusted by offset difference                     |
+| `Date(string)` — local time      | Epoch adjusted by offset difference                     |
 | `Date(object)`                   | Converted once, then as for its primitive               |
-| `Date(string)` — explicit tz     | Passthrough                                             |
+| `Date(string)` — names its zone  | Passthrough                                             |
 | `Date(y, m, d, ...)` — multi-arg | Wall clock read in the spoofed zone                     |
 | `Date.parse(string)`             | Same adjustment as constructor                          |
 | `Date.now`                       | Behavior passthrough; registered for `toString` masking |
@@ -103,6 +103,8 @@ Installed on `Permissions.prototype` preserving native descriptor flags.
 | `Date.prototype.constructor`     | Re-pointed to the replacement constructor               |
 
 A wall clock is turned into an instant as ECMA-262's `UTC(t)` does it, and as the engines do: where a transition in the spoofed zone repeats a wall clock (the hour after the clocks go back) it means the earlier instant, and where a transition skips one it is read at the offset before the transition, which lands after the gap. The multi-argument constructor, every local setter and every local date string (`new Date(string)` and `Date.parse`) go through it (`spoofedLocalToUtc` in `timezone-helpers.ts`, `__spoofedLocalToUtc` in the worker payload). A local string's wall clock is the one the string names: the instant the browser parsed it to, at the real offset it was read with, and where the real zone skipped that wall clock, the string read with a UTC designator says which wall clock it named (`computeEpochAdjustment`, `__computeEpochAdjustment`).
+
+Which strings are local time is the browser's own parser's decision, and V8, SpiderMonkey and JavaScriptCore decide differently. `src/shared/date-string-zone.ts` follows each parser's grammar where it decides the zone (V8's `dateparser`, SpiderMonkey's `ParseISOStyleDate` and `ParseDate`, JavaScriptCore's `parseES5Date` and `parseDate`, with Safari 18's ES5 rules as well as current WebKit's), and tells the engine from strings only one of them accepts. So a string names its zone exactly when the engine reads one in it: `Z`, an offset (also before a parenthesised comment or another word), `UT`, `UTC`, `GMT`, the US abbreviations `EST` … `PDT` in any case, and the ISO date-only forms (`2021`, `2021-11`, `2021-11-07`, `+002021-11-07`), which are UTC. The page and every worker run the same code: the worker payload embeds its source text. `tests/fixtures/date-string-zones.json` records how each engine reads about 3,000 strings, measured by parsing each in two zones.
 
 Every argument is converted once, as the browser converts it, and by the realm's own builtins: the multi-argument form hands the page's arguments to that realm's `Date.UTC` (so `null`, `undefined` and missing arguments mean what they mean natively) and reads the result as a wall clock in the spoofed zone; an object argument is converted with one read of its `Symbol.toPrimitive`, or by the realm's `Date.prototype[Symbol.toPrimitive]`; `Date.parse` converts its argument to a string once and parses that string. A conversion that fails throws the browser's error from the realm the call was made in, and nothing is retried. The local setters (`setHours` … `setFullYear`) work the same way through the realm's `setUTC*` twins. In Chromium, the message for an object whose `Symbol.toPrimitive` isn't callable can describe a few kinds of object (functions, boxed primitives, typed arrays, objects with their own `constructor`) differently from the browser. To give that error the object's description, GeoSpoof reads the object's prototype, which the browser doesn't do there.
 
@@ -594,7 +596,7 @@ Pure utility functions (no side effects on globals):
 - `getIntlBasedOffset(date, timezoneId, fallback)` — Resolve UTC offset via `Intl.DateTimeFormat` with `shortOffset`
 - `formatGMTOffset(offsetMinutes)` — Convert offset to `GMT±HHMM` string, in whole minutes truncated toward zero as every engine prints it
 - `getLongTimezoneName(date, timezoneId)` — Extract long timezone name (e.g. "Pacific Daylight Time")
-- `isAmbiguousDateString(str)` — Detect date strings without explicit timezone indicator
+- `isAmbiguousDateString(str)` — Whether this engine reads the string as local time (`src/shared/date-string-zone.ts`)
 - `computeEpochAdjustment(parsedDate, timezoneId, fallback, source?)` — Compute the ms adjustment that turns a local string's real-zone instant into the spoofed zone's, through `spoofedLocalToUtc`
 - `parseGMTOffset(gmtString)` — Parse `GMT+5:30` style strings to minutes
 - `validateTimezoneData(tz)` — Runtime type guard for TimezoneData
