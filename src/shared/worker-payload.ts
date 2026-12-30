@@ -479,20 +479,25 @@ var explicitTzInstances = new __i_globalWeakSet();
 function SpoofedDTF() {
   var args = __i_slice(arguments);
   // Honor new.target so subclassing / Reflect.construct preserve the subclass
-  // prototype; when called without new (DateTimeFormat() still returns an
-  // instance) fall back to the native constructor as the target.
-  var nt = new.target || OrigDTF;
+  // prototype. Called without new, the native is called as a function with the
+  // page's this, so its own legacy chaining runs (it returns this when this
+  // inherits from the prototype, a new instance otherwise).
+  var nt = new.target;
+  var self = this;
+  function make(l, o) {
+    return nt ? __i_construct(OrigDTF, [l, o], nt) : __i_apply(OrigDTF, self, [l, o]);
+  }
   var opts = __i_arg(args, 1);
   // Inject the spoofed locale in this same wrapper so resolvedOptions() reports
   // a coherent {locale, timeZone} pair and everything ICU derives from the
   // locale matches the tag we claim. No-op when locale spoofing is off, and an
   // explicit caller locale always wins.
   // The native throws for null options; merging them would hide that.
-  if (opts === null) return __i_construct(OrigDTF, [__i_arg(args, 0), opts], nt);
+  if (opts === null) return make(__i_arg(args, 0), opts);
   // Locales first, then options: the order the native reads them in.
   var loc = __locales(__i_arg(args, 0));
   var zoned = __zoned(opts, __tz_id);
-  var instance = __i_construct(OrigDTF, [loc.locales, zoned.options], nt);
+  var instance = make(loc.locales, zoned.options);
   if (zoned.explicit) __i_weakSetAdd(explicitTzInstances, instance);
   return __noteLocale(instance, loc.injected);
 }
@@ -1349,6 +1354,17 @@ if (__locale && __locale.tag) {
           }
         }.get;
         __register(g, "get " + name);
+        // toString prints the form the native getter prints: SpiderMonkey and
+        // JavaScriptCore print a WebIDL getter without the "get " prefix.
+        try {
+          var nativeSrc = __i_call(__nativeToString, nativeGet);
+          if (__i_stringIndexOf(nativeSrc, "[native code]") !== -1 &&
+              __i_stringIndexOf(nativeSrc, "get " + name + "(") === -1) {
+            __i_mapSet(__overrideRegistry, g, name);
+          }
+        } catch (e) {
+          // Keep the prefixed form.
+        }
         __define(__navProto, name, {
           get: g,
           set: d.set,
@@ -1392,7 +1408,7 @@ if (__locale && __locale.tag) {
           function SpoofedIntlCtor() {
             // The others throw without new: let the native do it.
             if (!new.target && !callableWithoutNew) return __i_apply(Native, this, []);
-            var nt = new.target || Native;
+            var nt = new.target;
             // Inject only when the caller requested no locale (an empty list,
             // read once; see __snapshotLocales); an explicit request goes to the
             // native as the copy that was read. Nothing is retried: an error
@@ -1400,7 +1416,12 @@ if (__locale && __locale.tag) {
             var loc = __locales(__i_arg(arguments, 0));
             // Note the injected tag so resolvedOptions() reports it verbatim
             // instead of the engine's per-service truncation.
-            return __noteLocale(__i_construct(Native, [loc.locales, __i_arg(arguments, 1)], nt), loc.injected);
+            // Without new, call the native with the page's this, so
+            // NumberFormat's own legacy chaining runs as natively.
+            var made = nt
+              ? __i_construct(Native, [loc.locales, __i_arg(arguments, 1)], nt)
+              : __i_apply(Native, this, [loc.locales, __i_arg(arguments, 1)]);
+            return __noteLocale(made, loc.injected);
           }
           __register(SpoofedIntlCtor, name);
           try {

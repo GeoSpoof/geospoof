@@ -236,9 +236,24 @@ const nativeAccessorToStringIsPrefixed: boolean = (() => {
  * The name an accessor override should be MASKED as, for `toString()` purposes.
  *
  * Not the same as its `.name`, which keeps the `get `/`set ` prefix on every
- * engine — see {@link nativeAccessorToStringIsPrefixed}.
+ * engine — see {@link nativeAccessorToStringIsPrefixed}. Engines also differ by
+ * kind of accessor: JavaScriptCore prints a JS builtin's getter with the prefix
+ * and a WebIDL attribute's without it. So the form comes from `native`, the
+ * accessor being replaced, when it is a native function; the `Map.prototype.size`
+ * form is the fallback.
  */
-export function accessorMaskName(kind: "get" | "set", prop: string): string {
+export function accessorMaskName(kind: "get" | "set", prop: string, native?: unknown): string {
+  if (typeof native === "function") {
+    try {
+      // The captured original: our own toString patch may already be live.
+      const src: unknown = nativeCall(originalFunctionToString, native);
+      if (typeof src === "string" && stringIncludes(src, "[native code]")) {
+        return stringIncludes(src, `${kind} ${prop}(`) ? `${kind} ${prop}` : prop;
+      }
+    } catch {
+      // Fall back to the engine-wide form below.
+    }
+  }
   return nativeAccessorToStringIsPrefixed ? `${kind} ${prop}` : prop;
 }
 
@@ -648,13 +663,15 @@ export function installScrubbedAccessor(
     const wrappedGet = stripConstruct(get);
     // The MASK name drops the `get ` prefix on engines whose native accessors do
     // (SpiderMonkey); the `.name` keeps it on every engine. See accessorMaskName.
-    registerOverride(wrappedGet, accessorMaskName("get", prop));
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: the native accessor is only passed to toString
+    registerOverride(wrappedGet, accessorMaskName("get", prop, originalDescriptor?.get));
     disguiseAsNative(wrappedGet, `get ${prop}`, 0);
     descriptor.get = wrappedGet as () => unknown;
   }
   if (set) {
     const wrappedSet = stripConstruct(set);
-    registerOverride(wrappedSet, accessorMaskName("set", prop));
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: the native accessor is only passed to toString
+    registerOverride(wrappedSet, accessorMaskName("set", prop, originalDescriptor?.set));
     disguiseAsNative(wrappedSet, `set ${prop}`, 1);
     descriptor.set = wrappedSet as (value: unknown) => void;
   }
