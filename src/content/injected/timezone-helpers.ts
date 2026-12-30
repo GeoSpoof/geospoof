@@ -20,14 +20,14 @@ import {
   dateSetUTCFullYear,
   dateTimeFormatFormatToParts,
   nativeCall,
-  regExpTest,
+  stringCharCodeAt,
   stringMatch,
   stringPadStart,
-  stringTrim,
   NativeMap,
   mapGet,
   mapSet,
 } from "@/shared/intrinsics";
+import { dateStringGrammar, makeDateStringIsLocal } from "@/shared/date-string-zone";
 import { makeZoneNamer, type ZoneNamer } from "@/shared/zone-name";
 import type { TimezoneData } from "./types";
 import {
@@ -522,8 +522,6 @@ export function offsetAt(ms: number, timezoneId: string, fallbackOffset: number)
 
 const longOffsetFormatters = new NativeMap<string, Intl.DateTimeFormat>();
 const zoneNamers = new NativeMap<string, ZoneNamer>();
-/** Only V8 reads this string as a date. */
-const engineIsV8 = !NativeIsNaN(nativeCall(OriginalDateParse, OriginalDate, "Nov 7 2021Z"));
 
 function timeZoneNamePart(formatter: Intl.DateTimeFormat, t: number): string {
   const parts = dateTimeFormatFormatToParts(formatter, new OriginalDate(t));
@@ -548,7 +546,7 @@ export function getLongTimezoneName(date: Date, timezoneId: string): string {
       (t) => timeZoneNamePart(long, t),
       (t) => offsetAt(t, timezoneId, 0),
       (t) => timeZoneNamePart(longOffset, t),
-      engineIsV8,
+      dateGrammar === 1, // V8
       dateGetTime(new OriginalDate())
     );
     mapSet(zoneNamers, timezoneId, namer);
@@ -558,30 +556,18 @@ export function getLongTimezoneName(date: Date, timezoneId: string): string {
 
 // ── Date constructor helpers ─────────────────────────────────────────
 
+const dateStringIsLocal = makeDateStringIsLocal();
+const dateGrammar = dateStringGrammar((s) => nativeCall(OriginalDateParse, OriginalDate, s));
+
 /**
- * Determine if a date string lacks an explicit timezone indicator.
- * Returns true if the string is "ambiguous" (no tz info), meaning
- * the JS engine will parse it using the local timezone.
- *
- * Explicit indicators: Z, UTC, GMT, ±HH:MM, ±HHMM, ±HH (at end)
- * ISO 8601 date-only (e.g. "2024-01-15") is treated as explicit (UTC per spec).
+ * Whether this engine reads a date string as local time, by its own parser's
+ * rules (`src/shared/date-string-zone.ts`): only such a string is moved into
+ * the spoofed zone. A string that names its zone (a `Z`, an offset, one of the
+ * engine's zone words, an ISO date-only form) means the same instant in every
+ * zone and is left as the engine read it.
  */
 export function isAmbiguousDateString(str: string): boolean {
-  // ISO 8601 date-only: YYYY-MM-DD with no time component → UTC per ECMAScript spec
-  if (regExpTest(/^\d{4}-\d{2}-\d{2}$/, stringTrim(str))) {
-    return false;
-  }
-
-  // Check for explicit timezone indicators
-  const hasExplicitTz =
-    // Trailing Z (UTC designator) — e.g. "2024-01-15T12:00:00Z"
-    regExpTest(/Z$/i, stringTrim(str)) ||
-    // UTC or GMT keywords (case-insensitive)
-    regExpTest(/\b(?:UTC|GMT)\b/i, str) ||
-    // ±HH:MM, ±HHMM, or ±HH at end of string
-    regExpTest(/[+-]\d{2}(?::?\d{2})?$/, stringTrim(str));
-
-  return !hasExplicitTz;
+  return dateStringIsLocal(dateGrammar, str, stringCharCodeAt);
 }
 
 /**

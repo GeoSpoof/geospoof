@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import vm from "node:vm";
 import { buildStandaloneWorkerPayload } from "@/shared/worker-payload";
+import dateStringZones from "../../fixtures/date-string-zones.json";
 import {
   LMT_CASES,
   TZP_INSTANTS,
@@ -113,6 +114,35 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
   it("returns a string when called without new", () => {
     const { Date: D } = spoofedDateInRealm("Asia/Kolkata");
     expect(typeof (D as unknown as () => unknown)()).toBe("string");
+  });
+});
+
+describe("worker payload SPOOF_CORE — strings that name their zone", () => {
+  // Node is V8, so the fixture's V8 column is how this realm's Date.parse reads
+  // each string. A string that names its zone means the same instant in every
+  // zone: the spoofed realm's answer is the host's. One read as local time is
+  // the same wall clock in the spoofed zone.
+  const rows = (dateStringZones.rows as [string, string | null][]).filter((r) => r[1] !== null);
+  it("passes every string that names its zone through unchanged", () => {
+    const { Date: D } = spoofedDateInRealm("Asia/Tokyo");
+    const wrong: string[] = [];
+    for (const [s, reading] of rows) {
+      if (reading !== "zone") continue;
+      if (D.parse(s) !== Date.parse(s) || new D(s).getTime() !== new Date(s).getTime())
+        wrong.push(s);
+    }
+    expect(wrong).toEqual([]);
+  });
+  it("moves a string read as local time into the spoofed zone", () => {
+    const { Date: D } = spoofedDateInRealm("Asia/Tokyo");
+    for (const s of [
+      "Nov 7 2021 1:30",
+      "Nov 7 2021 1:30 (EST)",
+      "11/07/2021 01:30",
+      "2021-11-07T01:30",
+    ]) {
+      expect(D.parse(s), s).toBe(Date.UTC(2021, 10, 6, 16, 30));
+    }
   });
 });
 
