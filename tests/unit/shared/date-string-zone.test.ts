@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import vm from "node:vm";
 import fixture from "../../fixtures/date-string-zones.json";
+import firefox140 from "../../fixtures/date-string-zones-firefox140.json";
 import {
   dateStringGrammar,
   makeDateStringIsLocal,
@@ -71,6 +72,20 @@ describe("date strings are read as each engine reads them", () => {
   });
 });
 
+describe("SpiderMonkey before Firefox 151", () => {
+  it("reads each string as Firefox 140 reads it, and as Firefox 153 where that parses it", () => {
+    const rows = firefox140.rows as [string, "local" | "zone", Reading][];
+    expect(rows.length).toBeGreaterThan(40);
+    const wrong: string[] = [];
+    for (const [s, old, current] of rows) {
+      if (isLocal(2 | 4, s, cu) !== (old === "local")) wrong.push(`140 ${JSON.stringify(s)}`);
+      if (current !== null && isLocal(2, s, cu) !== (current === "local")) {
+        wrong.push(`153 ${JSON.stringify(s)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
 describe("dateStringGrammar", () => {
   it("tells V8 from what Node's own Date.parse accepts", () => {
     expect(dateStringGrammar((s) => Date.parse(s))).toBe(1);
@@ -79,6 +94,7 @@ describe("dateStringGrammar", () => {
   it("tells the others apart by which probe strings they accept", () => {
     const accepting = (ok: string[]) => (s: string) => (ok.includes(s) ? 0 : NaN);
     expect(dateStringGrammar(accepting(["Nov 7 2021 Z"]))).toBe(2);
+    expect(dateStringGrammar(accepting(["Nov 7 2021 Z", "Sat\u30001 Jan 2000"]))).toBe(2 | 4);
     expect(dateStringGrammar(accepting([]))).toBe(3);
     expect(dateStringGrammar(accepting(["2000-1-1", "Jan 1 2000 00:00 +-0500"]))).toBe(3 | 4 | 16);
     expect(dateStringGrammar(accepting(["2000-01-01T00:00+24:00"]))).toBe(3 | 8);
