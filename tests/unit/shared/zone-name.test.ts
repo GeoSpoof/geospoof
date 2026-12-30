@@ -17,6 +17,9 @@ const ZONES = [
   "Asia/Tokyo",
   "Australia/Lord_Howe",
   "Pacific/Apia",
+  "Europe/Istanbul",
+  "America/Whitehorse",
+  "America/Punta_Arenas",
 ];
 const YEARS = [
   1800, 1883, 1918, 1943, 1945, 1950, 1970, 1974, 2005, 2021, 2039, 2500, 10000, 275000,

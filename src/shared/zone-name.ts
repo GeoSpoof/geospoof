@@ -94,7 +94,8 @@ export function makeZoneNamer(
   const standard = longName(stdAt);
   let daylight: string | undefined = observesDst ? longName(dstAt) : undefined;
   let daylightNamed = daylight !== undefined && !isOffsetForm(dstAt, daylight);
-  // A zone Intl names nowhere this year is left to Intl's own name.
+  // A zone Intl names nowhere this year is printed by its offset today, the
+  // daylight one in daylight time where the zone has daylight time today.
   const unnamed = isOffsetForm(stdAt, standard) && !daylightNamed;
 
   // Daylight time by the offsets: the offset is above the lowest one within a
@@ -118,12 +119,24 @@ export function makeZoneNamer(
     if (daylightNamed && n === daylight) return true;
     return aboveNearby(t);
   }
+  // Whether a standard time within a year of t had today's standard name, so
+  // the zone was named then as it is today.
+  function namedAsToday(t: number): boolean {
+    const o = offsetAt(t);
+    for (let k = -12; k <= 12; k++) {
+      const u = t + k * MONTH;
+      if (u < -MAX || u > MAX) continue;
+      if (offsetAt(u) < o && longName(u) === standard) return true;
+    }
+    return false;
+  }
   function daylightName(): string {
     if (daylight !== undefined) return daylight;
-    // No daylight time this year: the name a past summer of the zone had.
+    // No daylight time this year: the name a past summer of the zone had,
+    // while it was named as it is today.
     for (let t = jan; t > -2208988800000; t -= MONTH) {
       const n = longName(t);
-      if (n !== standard && !isOffsetForm(t, n) && aboveNearby(t)) {
+      if (n !== standard && !isOffsetForm(t, n) && aboveNearby(t) && namedAsToday(t)) {
         daylight = n;
         daylightNamed = true;
         return n;
@@ -133,8 +146,8 @@ export function makeZoneNamer(
     return daylight;
   }
   return function zoneName(t: number): string {
-    if (unnamed) return longName(t);
     const at = v8 && (t < 0 || t > 2147483647000) ? equivalentTime(t) : t;
+    if (unnamed) return observesDst && isDaylight(at) ? longOffset(dstAt) : standard;
     return isDaylight(at) ? daylightName() : standard;
   };
 }

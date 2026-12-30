@@ -3,7 +3,8 @@
  * own zone is the spoofed one, in every year: before standard time, in war
  * time, in years Intl names only by offset, far in the future and at both ends
  * of the time range. In the top page and a blob: worker, for zones with and
- * without daylight time, east and west of UTC.
+ * without daylight time, east and west of UTC, and zones Intl names only by
+ * offset or whose names changed.
  */
 import { test, expect } from "./fixtures";
 import type { Page } from "@playwright/test";
@@ -21,6 +22,8 @@ const ZONES = [
   { identifier: "Asia/Tokyo", offset: 540, dstOffset: 0 },
   { identifier: "Australia/Lord_Howe", offset: 630, dstOffset: 30 },
   { identifier: "Pacific/Apia", offset: 780, dstOffset: 0 },
+  { identifier: "Europe/Istanbul", offset: 180, dstOffset: 0 },
+  { identifier: "America/Whitehorse", offset: -420, dstOffset: 0 },
 ] as const;
 
 const BODY = `(() => {
