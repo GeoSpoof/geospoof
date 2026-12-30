@@ -26,6 +26,7 @@ import {
   nativeCall,
   nativeConstruct,
   objectHasOwnProperty,
+  ownStackOf,
   promiseThen,
   regExpExec,
   stringIncludes,
@@ -76,9 +77,12 @@ export function stripExtensionFramesFromStack(err: unknown): void {
   // qualifies, which is exactly what we need cross-realm.
   if (!SELF_SCRIPT_URL || err === null || typeof err !== "object") return;
   const e = err as { stack?: unknown };
-  if (typeof e.stack !== "string") return;
+  // Only an own `stack`: a thrown value without one would be read through
+  // Object.prototype, where the page can put a getter.
+  const stack = ownStackOf(err);
+  if (typeof stack !== "string") return;
   const self = SELF_SCRIPT_URL;
-  const lines = stringSplit(e.stack, "\n");
+  const lines = stringSplit(stack, "\n");
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
