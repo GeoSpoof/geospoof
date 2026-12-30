@@ -1091,6 +1091,16 @@ Pages that applied the old revision then drop deliveries until they reload or na
 
 **Same-document navigation across an unrelated save.** A History API navigation pushes the new route's Filters and site-location decision, built from settings read at that moment. If a save that doesn't broadcast (favorites, theme, UI language, onboarding, the Safari app's `autoSyncBlocked` or favorites) lands between that read and the read for a `GET_SETTINGS` reply built for the old URL, and the reply arrives first, the route push carries the lower revision and is dropped. The page keeps the previous route's decision until the next push or navigation. This needs path-scoped patterns, an early `replaceState` and an unrelated save in that gap.
 
+### The `Accept-Language` header
+
+With a Reported Language set, the background rewrites `Accept-Language` on every request a page causes, with the value the page's `navigator.languages` comes from (`resolveAcceptLanguageFor`, `src/background/accept-language.ts`):
+
+- **Firefox:** a blocking `webRequest.onBeforeSendHeaders` listener for `http`, `https`, `ws` and `wss` URLs, so WebSocket handshakes carry it as well as navigations, subresources, beacons, `<object>` and `<embed>` documents and CSP reports.
+- **Chromium:** a `declarativeNetRequest` session rule naming every resource type Chromium has: `main_frame`, `sub_frame`, `xmlhttprequest`, `script`, `stylesheet`, `image`, `font`, `media`, `websocket`, `other`, `ping` (beacons and `<a ping>`), `csp_report`, `object` (`<object>` and `<embed>`), `webtransport` and `webbundle`. A browser that refuses the rule with the last five types gets it with the first ten from then on.
+- **Safari:** the same rule with the first ten types, which every supported Safari takes. WebKit accepts a rule naming a type it doesn't know and then applies it to almost nothing, so a type is added there only once Safari 18 is known to take it.
+
+Measured with `de-DE` as the Reported Language: in Chromium 160, navigations, `fetch`, images, beacons, `<a ping>`, `<object>` and `<embed>` documents, CSP reports and WebSocket handshakes all carried `de-DE`; in Firefox ESR 153, WebSocket handshakes too.
+
 ### Per-site locations
 
 Per-site locations (`siteLocations`) give specific sites their own location. They're a second axis next to Site Filters: Filters decide **whether** GeoSpoof is on for a tab, and a matching entry (a `SiteLocation`, "site location" below) decides **which** location it reports there. Neither changes the IP address, which is what most services use for region decisions.
