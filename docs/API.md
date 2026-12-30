@@ -857,12 +857,13 @@ Nulls `location` / `timezone` / `locationName` and broadcasts to content scripts
 
 Response: `{ injected: boolean, error: string | null }`.
 
-#### SET_DEBUG_LOGGING / SET_VERBOSITY_LEVEL / SET_THEME
+#### SET_DEBUG_LOGGING / SET_VERBOSITY_LEVEL / SET_THEME / SET_SHOW_ADDRESS
 
 ```typescript
 { type: "SET_DEBUG_LOGGING", payload: { enabled: boolean } }
 { type: "SET_VERBOSITY_LEVEL", payload: { level: string } }
 { type: "SET_THEME", payload: { theme: "system" | "light" | "dark" } }
+{ type: "SET_SHOW_ADDRESS", payload: { enabled: boolean } } // popup display only
 ```
 
 #### SAVE_FAVORITE / REMOVE_FAVORITE / RENAME_FAVORITE
@@ -1023,6 +1024,7 @@ Persisted in `browser.storage.local` under the key `"settings"`.
   debugLogging: boolean,            // verbose logging toggle
   verbosityLevel: string,           // debug logger threshold (e.g. "INFO")
   theme: "system" | "light" | "dark",
+  showAddress: boolean,             // popup's "Show full address"; default true; never bridged or sent to pages
   favorites: Favorite[],            // up to 50 saved locations
   locationPrecision: { mode: "exact" } | { mode: "approximate", radiusMeters: number },
   precisionSeed: number,            // per-install seed for the approximate offset; 0 = unseeded

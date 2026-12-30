@@ -35,6 +35,7 @@ export type MessageType =
   | "SET_DEBUG_LOGGING"
   | "SET_VERBOSITY_LEVEL"
   | "SET_THEME"
+  | "SET_SHOW_ADDRESS"
   | "SET_UI_LANGUAGE"
   | "SAVE_FAVORITE"
   | "REMOVE_FAVORITE"
@@ -152,6 +153,11 @@ export interface SetVerbosityLevelPayload {
 
 export interface SetThemePayload {
   theme: "system" | "light" | "dark";
+}
+
+/** The popup's "Show full address" switch. */
+export interface SetShowAddressPayload {
+  enabled: boolean;
 }
 
 /**
