@@ -227,6 +227,8 @@ The payload reaches **full parity with the main realm** — every timezone-affec
 
 **Native-method shape fidelity.** Every non-constructor override above is installed through a concise-method wrapper (`__nativeMethod`, the worker-payload twin of the main realm's `stripConstruct`), so it has **no own `prototype` and no `[[Construct]]` slot** — matching native methods, where `new Date.prototype.getHours()` and `Reflect.construct(Date.prototype.getHours, [])` throw `TypeError` — and carries the correct native `name` / `length` / `[native code]` toString. The two real constructors (`Date`, `Intl.DateTimeFormat`) keep their own `prototype` and `[[Construct]]`. Without this, a naive `function(){}` override would carry a `prototype` and be constructable, a worker-side tell distinct from the timezone value.
 
+**Frames with their own copy.** A same-origin frame loaded from a URL runs its own copy of the injected script, which can install its overrides before the parent's copy reaches the frame. The parent's `Function.prototype.toString` prints those as the browser's own functions too (`tests/e2e/frame-masking.spec.ts`).
+
 Not applicable in worker scope (correctly absent): geolocation, permissions, `document.lastModified`, WebRTC, XSLT, iframe / DOM cascade — those APIs don't exist there.
 
 ### Document overrides
