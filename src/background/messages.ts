@@ -18,6 +18,7 @@ import type {
   SetDebugLoggingPayload,
   SetVerbosityLevelPayload,
   SetThemePayload,
+  SetShowAddressPayload,
   SetUiLanguagePayload,
   SaveFavoritePayload,
   RemoveFavoritePayload,
@@ -401,6 +402,12 @@ export async function handleMessage(
       case "SET_THEME": {
         const { theme } = message.payload as SetThemePayload;
         await updateSettings({ theme });
+        return { success: true };
+      }
+      case "SET_SHOW_ADDRESS": {
+        // Popup display only: no tab or background behavior depends on it.
+        const { enabled } = message.payload as SetShowAddressPayload;
+        await updateSettings({ showAddress: enabled === true });
         return { success: true };
       }
 

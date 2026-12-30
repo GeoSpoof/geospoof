@@ -641,6 +641,63 @@ export const tagNameOf = getter<string>(
   typeof Element === "function" ? Element.prototype : undefined,
   "tagName"
 );
+/**
+ * `ErrorEvent.prototype`'s readers. Each throws for any other event, so it also
+ * tells an error report from a plain `Event` named "error" without reading a
+ * field the event lacks (which would reach `Object.prototype`).
+ */
+const errorEventProto = typeof ErrorEvent === "function" ? ErrorEvent.prototype : undefined;
+export const errorEventFilename = getter<string>(errorEventProto, "filename");
+export const errorEventMessage = getter<string>(errorEventProto, "message");
+export const errorEventError = getter<unknown>(errorEventProto, "error");
+/** `PromiseRejectionEvent.prototype.reason`'s getter, or `undefined` where there is none. */
+export const promiseRejectionReason = getter<unknown>(
+  typeof PromiseRejectionEvent === "function" ? PromiseRejectionEvent.prototype : undefined,
+  "reason"
+) as ((event: unknown) => unknown) | undefined;
+const eventProtoForFlags = typeof Event === "function" ? Event.prototype : undefined;
+export const eventBubbles = getter<boolean>(eventProtoForFlags, "bubbles");
+export const eventCancelable = getter<boolean>(eventProtoForFlags, "cancelable");
+export const eventComposed = getter<boolean>(eventProtoForFlags, "composed");
+/**
+ * The engine's own `stack` getter (V8 gives every error an own `stack`
+ * accessor, one getter per realm), with its source text and name, or
+ * `undefined` where `stack` is a data property (JavaScriptCore) or inherited
+ * (SpiderMonkey).
+ */
+const nativeStackGetter = (() => {
+  try {
+    const get = ObjectGetOwnPropertyDescriptor(new NativeError(), "stack")?.get;
+    if (typeof get !== "function") return undefined;
+    const source = functionToString(get);
+    const name: unknown = ObjectGetOwnPropertyDescriptor(get, "name")?.value;
+    return { get, source, name };
+  } catch {
+    return undefined;
+  }
+})();
+/**
+ * An error's own `stack`, never an inherited one, and never through a getter
+ * that isn't the engine's: a thrown value without its own `stack` would
+ * otherwise be read through `Object.prototype`, where the page can put a
+ * getter. An error from another realm (a frame's) carries that realm's copy of
+ * the engine's getter, the same native source with the same name.
+ */
+export function ownStackOf(value: object): unknown {
+  // Descriptors with no prototype: a field the descriptor lacks reads as
+  // absent, never through `Object.prototype`.
+  const desc = ObjectGetOwnPropertyDescriptor(value, "stack");
+  if (!desc) return undefined;
+  if ("value" in desc) return desc.value;
+  const get = desc.get;
+  const native = nativeStackGetter;
+  if (typeof get !== "function" || !native) return undefined;
+  if (get !== native.get) {
+    if (functionToString(get) !== native.source) return undefined;
+    if (ObjectGetOwnPropertyDescriptor(get, "name")?.value !== native.name) return undefined;
+  }
+  return reflectApply(get, value, []);
+}
 export const eventTargetOf = getter<EventTarget | null>(
   typeof Event === "function" ? Event.prototype : undefined,
   "target"

@@ -137,3 +137,39 @@ describe("installScrubbedAccessor produces a native-shaped accessor", () => {
     expect(() => Reflect.construct(get as unknown as new () => object, [])).toThrow();
   });
 });
+describe("the masked toString follows the accessor it replaces", () => {
+  /** Install over `native` as the original getter (and setter) of `prop`. */
+  function over(prop: string, native: (...a: unknown[]) => unknown): PropertyDescriptor {
+    const target: Record<string, unknown> = {};
+    Object.defineProperty(target, prop, { get: native, set: native, configurable: true });
+    installScrubbedAccessor(target, prop, { get: () => "x", set: () => undefined });
+    const desc = Object.getOwnPropertyDescriptor(target, prop);
+    if (!desc) throw new Error("descriptor missing after install");
+    return desc;
+  }
+  test("a native printed without the prefix is masked without it", () => {
+    // A bound function prints `function () { [native code] }`: native code with
+    // no `get ` prefix, the form JavaScriptCore and SpiderMonkey give a WebIDL
+    // attribute's accessor.
+    const unprefixed = function () {
+      return undefined;
+    }.bind(null);
+    const desc = over("probe", unprefixed);
+    expect(desc.get!.toString()).toContain("probe()");
+    expect(desc.get!.toString()).not.toContain("get probe");
+    expect(desc.set!.toString()).not.toContain("set probe");
+    expect(desc.get!.name).toBe("get probe");
+    expect(desc.set!.name).toBe("set probe");
+  });
+  test("a native printed with the prefix is masked with it", () => {
+    const size = nativeControl();
+    const desc = over("size", size.get);
+    expect(desc.get!.toString().includes("get size(")).toBe(size.toStringSrc.includes("get size("));
+  });
+  test("a replaced accessor that isn't native falls back to the engine's form", () => {
+    const desc = over("probe", () => "page");
+    expect(desc.get!.toString().includes("get probe")).toBe(
+      nativeControl().toStringSrc.includes("get size")
+    );
+  });
+});

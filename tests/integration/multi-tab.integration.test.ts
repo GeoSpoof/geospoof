@@ -322,7 +322,7 @@ describe("Multi-Tab Integration Tests", () => {
       // stored "1.0" object to schema "1.2" (Advanced Filtering Req 13.2), so
       // the delivered payload matches the stored settings with the bumped
       // version. validateSettings also repairs the absent settings revision
-      // to 0.
+      // to 0, and fills in the absent showAddress with its default, true.
       expect(messagesSent).toHaveLength(1);
       expect(messagesSent[0].tabId).toBe(tabId);
       expect(messagesSent[0].message.type).toBe("UPDATE_SETTINGS");
@@ -330,6 +330,7 @@ describe("Multi-Tab Integration Tests", () => {
         ...settings,
         version: "1.2",
         revision: 0,
+        showAddress: true,
       });
     });
 

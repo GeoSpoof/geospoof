@@ -58,6 +58,8 @@ const ACCESSOR_RUN = `async () => {
     "hourCycle", "localeMatcher", "timeZoneName", "toJSON", "type", "endings", "credentials", "name",
     "value", "get", "set", "writable", "enumerable", "configurable", "then", "languages", "baseName",
     "length", "maximumAge", "timeout", "enableHighAccuracy", "iceServers", "urls", "detail",
+    // Error report fields: an ErrorEvent's, a rejection's, an error's.
+    "filename", "message", "error", "lineno", "colno", "reason", "stack",
     // Date-time fields, position JSON keys, the observer, listener and event
     // dictionaries, and WebRTC stats address fields.
     ${DICTIONARY_MEMBERS}];
@@ -139,6 +141,12 @@ const ACCESSOR_RUN = `async () => {
     await run("new Worker(data:)", () => new Promise((r) => { const w = new Worker("data:text/javascript,postMessage(1)"); w.onmessage = () => { w.terminate(); r(); }; setTimeout(r, 3000); }));
     await run("new Worker(url)", () => new Promise((r) => { const w = new Worker("/worker.js"); w.onmessage = () => { w.terminate(); r(); }; w.onerror = () => r(); setTimeout(r, 3000); }));
     await run("SharedWorker", () => new SharedWorker(script).port.close());
+    await run("image load error", () => new Promise((r) => {
+      const i = document.createElement("img"); i.onerror = r; i.src = "/missing-image.png"; document.body.append(i);
+    }));
+    await run("error Event", () => window.dispatchEvent(new Event("error")));
+    await run("wrong receiver", () => Date.prototype.getTimezoneOffset.call({}));
+    await run("unhandled rejection", () => { Promise.reject({}); Promise.reject(1); Promise.reject(new Error("page rejection")); return wait(100); });
   } finally {
     for (let i = traps.length - 1; i >= 0; i--) {
       const [target, key, d] = traps[i];
@@ -243,6 +251,46 @@ interface Accessors {
   threw: Record<string, string>;
 }
 
+/** Counts calls to the error-report events' getters while errors are reported. */
+const REPORT_GETTERS = `async () => {
+  const calls = {};
+  const restore = [];
+  const hook = (proto, key) => {
+    const d = Object.getOwnPropertyDescriptor(proto, key);
+    restore.push([proto, key, d]);
+    Object.defineProperty(proto, key, { ...d, get() { calls[key] = (calls[key] || 0) + 1; return d.get.call(this); } });
+  };
+  for (const k of ["filename", "message", "error", "lineno", "colno"]) hook(ErrorEvent.prototype, k);
+  if (typeof PromiseRejectionEvent === "function") hook(PromiseRejectionEvent.prototype, "reason");
+  for (const k of ["bubbles", "cancelable", "composed"]) hook(Event.prototype, k);
+  try {
+    setTimeout(() => { throw new Error("page error"); });
+    window.dispatchEvent(new ErrorEvent("error", Object.assign(Object.create(null), { message: "dispatched" })));
+    Promise.reject(new Error("page rejection"));
+    await new Promise((r) => setTimeout(r, 200));
+  } finally {
+    for (const [proto, key, d] of restore) Object.defineProperty(proto, key, d);
+  }
+  return calls;
+}`;
+test.describe("error reports", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof();
+  });
+  test("GeoSpoof calls none of the event's getters a page can replace", async ({
+    context,
+    reference,
+    server,
+  }) => {
+    const page = await context.newPage();
+    await spoofedPage(page, server.origin);
+    const native = await nativePage(reference, server.origin);
+    const spoofed = await page.evaluate<Record<string, number>>(`(${REPORT_GETTERS})()`);
+    const expected = await native.evaluate<Record<string, number>>(`(${REPORT_GETTERS})()`);
+    await native.close();
+    expect(spoofed).toEqual(expected);
+  });
+});
 for (const reportedLanguage of [false, true]) {
   test.describe(reportedLanguage ? "with Reported Language" : "without Reported Language", () => {
     test.beforeEach(async ({ extension }) => {
