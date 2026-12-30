@@ -949,17 +949,16 @@ function __realOffsetEastAt(ms) {
 // instant after the gap maps back to a wall clock as much later as the gap is
 // wide, and the string after the gap names the same instant. The string's own
 // fields read as UTC (__zonedForm) say which of the two it named. Twin of
-// wallInRealGap; nothing here runs unless the real offset changed within a day.
+// wallInRealGap: every local string does the same work, wherever the real
+// zone's transitions fall, and only then is the gap decided.
 function __wallInRealGap(parsed, wall, east, source) {
   var dayBefore = parsed - 86400000;
-  if (dayBefore >= -__MAX_TIME && -__i_call(origGTZO, new OrigDate(dayBefore)) === -__i_call(origGTZO, new OrigDate(parsed))) {
-    return wall;
-  }
+  var nativeDayBefore = dayBefore >= -__MAX_TIME ? -__i_call(origGTZO, new OrigDate(dayBefore)) : NaN;
+  var nativeNow = -__i_call(origGTZO, new OrigDate(parsed));
   var skipped = east - __realOffsetEastAt(dayBefore);
-  if (!(skipped > 0)) return wall;
-  var before = __realOffsetEastAt(parsed - skipped * 60000);
-  if (!(before < east)) return wall;
-  var other = parsed + before * 60000;
+  var before = __realOffsetEastAt(parsed - (skipped > 0 ? skipped : 0) * 60000);
+  var inGap = nativeDayBefore !== nativeNow && skipped > 0 && before < east;
+  var other = inGap ? parsed + before * 60000 : wall;
   for (var k = 0; ; k++) {
     var zoned = __zonedForm(source, k, __i_stringCharCodeAt, __i_stringSubstring);
     if (zoned === undefined) return wall;
