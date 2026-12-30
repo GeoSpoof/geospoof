@@ -953,8 +953,8 @@ function decodeAs(bytes: number[], label: string): string | null {
  * The texts the engine could read a stylesheet's `bytes` as, the likeliest
  * first, each once: by its byte order mark; else by the charset its response
  * or `data:` URL is labelled with (`labels`), which the engine applies to a
- * stylesheet a document loads (`labelsFirst`) and not to one `XSLTProcessor`
- * loads; else by its XML declaration, where the engine sees it, with an
+ * stylesheet a document loads (`labelsFirst`, where one such charset is the
+ * only reading) and not to one `XSLTProcessor` loads; else by its XML declaration, where the engine sees it, with an
  * encoding it doesn't know read as UTF-8 and the replacement encoding read as
  * nothing; else as UTF-8. Empty where no reading decodes.
  */
@@ -984,7 +984,11 @@ export function xmlReadings(
     add("utf-16be");
     return out;
   }
-  if (labelsFirst) for (let i = 0; i < labels.length; i++) add(labels[i]);
+  if (labelsFirst) {
+    for (let i = 0; i < labels.length; i++) add(labels[i]);
+    // One charset the engine knows is the only one it reads by.
+    if (labels.length === 1 && labelKind(labels[0]) === "known") return out;
+  }
   const declared = xmlDeclarationLabel(bytes);
   if (declared === null) {
     add("utf-8");

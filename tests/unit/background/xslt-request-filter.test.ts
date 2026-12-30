@@ -245,6 +245,21 @@ describe("stylesheet loads", () => {
     expect(out).not.toContain("date:date-time()");
     expect(out).toMatch(/\+09:00'/);
   });
+  test("an element that isn't a stylesheet is left alone, whatever its id", async () => {
+    const host =
+      `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:o="urn:o">` +
+      `<o:data id="x" xmlns:date="http://exslt.org/dates-and-times" v="{date:date-time()}"/>` +
+      `<xsl:template match="/"/></xsl:stylesheet>`;
+    expect(await load(host)).toBe(host);
+    const simplified = host.replace('<o:data id="x" ', '<o:data id="x" xsl:version="1.0" ');
+    expect(await load(simplified)).toMatch(/v="\{'[^']+\+09:00'\}"/);
+  });
+  test("a document's stylesheet with one known charset is read only by it", async () => {
+    // Not Shift_JIS (0x82 then "<"), but UTF-8.
+    const text = STYLESHEET.replace("<p>", "<p>\u3042");
+    expect(await load(text, {}, "text/xsl; charset=Shift_JIS")).toBe(text);
+    expect(await load(text, { tabId: -1 }, "text/xsl; charset=Shift_JIS")).toMatch(/\+09:00'/);
+  });
   test("without a call, the response is passed through unchanged", async () => {
     const plain = STYLESHEET.replace("date:date-time()", "'x'");
     expect(await load(plain)).toBe(plain);

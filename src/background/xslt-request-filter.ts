@@ -29,6 +29,7 @@ import {
   readDataUrlStylesheet,
   rewriteStylesheetGraph,
   serializeStylesheet,
+  XSLT_NS,
   type ImportGraph,
 } from "@/shared/xslt-date-rewrite";
 import { resolveSiteSettings } from "@/shared/utils/site-locations";
@@ -170,13 +171,21 @@ export function exsltNowIn(zone: string, now: number): string {
 
 /**
  * The stylesheets in `doc` the engine could compile: the document, and each
- * element a URL's fragment could name (one with an `id`), which the engine
- * compiles as an embedded stylesheet.
+ * stylesheet a URL's fragment could name (an `xsl:stylesheet`, an
+ * `xsl:transform` or an element with `xsl:version`, with an `id`), which the
+ * engine compiles as an embedded stylesheet.
  */
 function stylesheetsIn(doc: Document): Node[] {
   const out: Node[] = [doc];
   for (const el of Array.from(doc.getElementsByTagName("*"))) {
-    if (el.hasAttributeNS(null, "id")) out.push(el);
+    if (!el.hasAttributeNS(null, "id")) continue;
+    const xslt = el.namespaceURI === XSLT_NS;
+    if (
+      (xslt && (el.localName === "stylesheet" || el.localName === "transform")) ||
+      (!xslt && el.hasAttributeNS(XSLT_NS, "version"))
+    ) {
+      out.push(el);
+    }
   }
   return out;
 }
