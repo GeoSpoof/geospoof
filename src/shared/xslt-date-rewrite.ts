@@ -800,12 +800,19 @@ export function dataUrlBytes(url: string): number[] | null {
 }
 
 /**
- * Every `charset` a media type (a `data:` URL's, or a response's
- * `Content-Type`) names, quotes removed. More than one where it is ambiguous:
- * all of them are readings the engine might make.
+ * The names of an encoding a media type (a `data:` URL's, or a response's
+ * `Content-Type`) holds, quotes removed: every `charset` value it contains,
+ * each as written, with a quoted string's escapes removed, and cut at the
+ * first space. More than any one parser takes, on purpose: each is a reading
+ * the engine might make.
  */
 export function charsetLabels(type: string): string[] {
   const out: string[] = [];
+  const add = (value: string): void => {
+    if (value.length === 0) return;
+    for (let k = 0; k < out.length; k++) if (out[k] === value) return;
+    arrayPush(out, value);
+  };
   const lower = stringToLowerCase(type);
   let from = 0;
   for (;;) {
@@ -817,10 +824,17 @@ export function charsetLabels(type: string): string[] {
     if (i >= type.length || stringCharCodeAt(type, i) !== 0x3d /* = */) continue;
     i++;
     while (i < type.length && isHttpWhitespace(stringCharCodeAt(type, i))) i++;
-    let value: string;
     if (i < type.length && stringCharCodeAt(type, i) === 0x22 /* " */) {
       const close = stringIndexOf(type, '"', i + 1);
-      value = stringSlice(type, i + 1, close === -1 ? type.length : close);
+      add(stringSlice(type, i + 1, close === -1 ? type.length : close));
+      let unescaped = "";
+      for (let k = i + 1; k < type.length; k++) {
+        const c = stringCharCodeAt(type, k);
+        if (c === 0x22) break;
+        if (c === 0x5c /* \ */ && k + 1 < type.length) k++;
+        unescaped += StringFromCharCode(stringCharCodeAt(type, k));
+      }
+      add(unescaped);
     } else {
       let end = i;
       while (end < type.length) {
@@ -828,10 +842,339 @@ export function charsetLabels(type: string): string[] {
         if (c === 0x3b || c === 0x2c) break;
         end++;
       }
-      value = stringSlice(type, i, end);
+      add(stringSlice(type, i, end));
+      let word = i;
+      while (word < end && !isHttpWhitespace(stringCharCodeAt(type, word))) word++;
+      add(stringSlice(type, i, word));
     }
-    if (value.length > 0) arrayPush(out, value);
   }
+}
+
+/**
+ * The charsets a stylesheet's response or `data:` URL could be read by:
+ * `engine`, the one the engine takes from its media type (null where it takes
+ * none), and `all`, every name the media type holds (`charsetLabels`), the
+ * engine's own and its fallbacks included.
+ */
+export interface MediaCharsets {
+  readonly engine: string | null;
+  readonly all: readonly string[];
+}
+export const NO_CHARSETS: MediaCharsets = bareObject({ engine: null, all: [] });
+
+function isHttpTokenPoint(c: number): boolean {
+  if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) {
+    return true;
+  }
+  return c < 0x80 && stringIndexOf("!#$%&'*+-.^_`|~", StringFromCharCode(c)) !== -1;
+}
+function isHttpQuotedStringPoint(c: number): boolean {
+  return c === 0x09 || (c >= 0x20 && c <= 0x7e) || (c >= 0x80 && c <= 0xff);
+}
+/** Space and tab. */
+function isLws(c: number): boolean {
+  return c === 0x20 || c === 0x09;
+}
+
+/**
+ * A MIME type's essence and `charset` parameter (null where it has none), or
+ * null where it isn't one: the WHATWG MIME Sniffing parser, as Gecko's
+ * `CMimeType::Parse` implements it.
+ */
+function parseMimeType(input: string): { essence: string; charset: string | null } | null {
+  let pos = 0;
+  let end = input.length;
+  const at = (k: number): number => stringCharCodeAt(input, k);
+  while (pos < end && isHttpWhitespace(at(pos))) pos++;
+  if (pos === end) return null;
+  while (end > pos && isHttpWhitespace(at(end - 1))) end--;
+  const typeStart = pos;
+  while (pos < end && at(pos) !== 0x2f /* / */) {
+    if (!isHttpTokenPoint(at(pos))) return null;
+    pos++;
+  }
+  const typeEnd = pos;
+  if (typeStart === typeEnd || pos === end) return null;
+  pos++;
+  const subtypeStart = pos;
+  let subtypeEnd = -1;
+  while (pos < end && at(pos) !== 0x3b /* ; */) {
+    if (!isHttpTokenPoint(at(pos))) {
+      // Only whitespace may follow the subtype before a parameter.
+      if (!isHttpWhitespace(at(pos))) return null;
+      subtypeEnd = pos;
+      pos++;
+      while (pos < end && at(pos) !== 0x3b) {
+        if (!isHttpWhitespace(at(pos))) return null;
+        pos++;
+      }
+      break;
+    }
+    pos++;
+  }
+  if (subtypeEnd === -1) subtypeEnd = pos;
+  if (subtypeStart === subtypeEnd) return null;
+  const essence =
+    stringToLowerCase(stringSlice(input, typeStart, typeEnd)) +
+    "/" +
+    stringToLowerCase(stringSlice(input, subtypeStart, subtypeEnd));
+  let charset: string | null = null;
+  while (pos < end) {
+    pos++;
+    while (pos < end && isHttpWhitespace(at(pos))) pos++;
+    const nameStart = pos;
+    let valid = true;
+    while (pos < end && at(pos) !== 0x3b && at(pos) !== 0x3d /* = */) {
+      if (!isHttpTokenPoint(at(pos))) valid = false;
+      pos++;
+    }
+    const name = stringToLowerCase(stringSlice(input, nameStart, pos));
+    if (pos < end) {
+      if (at(pos) === 0x3b) continue;
+      pos++;
+    }
+    if (pos === end) break;
+    let value = "";
+    if (at(pos) === 0x22 /* " */) {
+      pos++;
+      for (;;) {
+        while (pos < end && at(pos) !== 0x22 && at(pos) !== 0x5c /* \ */) {
+          if (!isHttpQuotedStringPoint(at(pos))) valid = false;
+          value += StringFromCharCode(at(pos));
+          pos++;
+        }
+        if (pos < end && at(pos) === 0x5c) {
+          pos++;
+          if (pos < end) {
+            if (!isHttpQuotedStringPoint(at(pos))) valid = false;
+            value += StringFromCharCode(at(pos));
+            pos++;
+            continue;
+          }
+          value += "\\";
+        }
+        break;
+      }
+      while (pos < end && at(pos) !== 0x3b) pos++;
+    } else {
+      const valueStart = pos;
+      while (pos < end && at(pos) !== 0x3b) pos++;
+      let last = pos - 1;
+      while (last >= valueStart && isHttpWhitespace(at(last))) last--;
+      if (valueStart > last) continue;
+      for (let k = valueStart; k <= last; k++) if (!isHttpQuotedStringPoint(at(k))) valid = false;
+      value = stringSlice(input, valueStart, last + 1);
+    }
+    // The first valid charset parameter is the one kept.
+    if (valid && charset === null && name === "charset") charset = value;
+  }
+  return { essence, charset };
+}
+
+/** The media types in a header value, split at commas outside quoted strings (Gecko's `SplitMimetype`). */
+function splitMimeTypes(value: string): string[] {
+  const out: string[] = [];
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = stringCharCodeAt(value, i);
+    if (quoted && c === 0x5c) i++;
+    else if (c === 0x22) quoted = !quoted;
+    else if (c === 0x2c && !quoted) {
+      arrayPush(out, stringSlice(value, start, i));
+      start = i + 1;
+    }
+  }
+  if (start < value.length) arrayPush(out, stringSlice(value, start));
+  return out;
+}
+
+/**
+ * The charset Fetch's "extract a MIME type" takes from a `Content-Type`
+ * value, as Gecko's `CMimeType::Parse` does, or null where no media type in
+ * it parses.
+ */
+function extractedCharset(value: string): string | null {
+  const parts = splitMimeTypes(value);
+  let essence = "";
+  let charset = "";
+  let previousType = "";
+  let previousCharset = "";
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] === "error") continue;
+    const parsed = parseMimeType(parts[i]);
+    if (parsed === null) continue;
+    essence = parsed.essence;
+    if (essence === "*/*") {
+      essence = previousType;
+      continue;
+    }
+    const same = previousType !== "" && essence === previousType;
+    if (!same) previousType = essence;
+    const has = parsed.charset !== null;
+    charset = has ? (parsed.charset as string) : same ? previousCharset : "";
+    if ((!same && previousCharset !== "") || has) previousCharset = charset;
+  }
+  return essence === "" ? null : charset;
+}
+
+/** Where the quoted string starting at `start` ends (Necko's `net_FindStringEnd`). */
+function quotedStringEnd(value: string, start: number): number {
+  let from = start;
+  for (;;) {
+    let i = from + 1;
+    while (i < value.length) {
+      const c = stringCharCodeAt(value, i);
+      if (c === 0x22 || c === 0x5c) break;
+      i++;
+    }
+    if (i >= value.length) return value.length;
+    if (stringCharCodeAt(value, i) !== 0x5c) return i;
+    from = i + 1;
+    if (from === value.length) return from;
+  }
+}
+/** The next `delimiter` at or after `from` outside quoted strings (Necko's `net_FindMediaDelimiter`). */
+function mediaDelimiter(value: string, from: number, delimiter: number): number {
+  let search = from;
+  for (;;) {
+    let i = search;
+    while (i < value.length) {
+      const c = stringCharCodeAt(value, i);
+      if (c === delimiter || c === 0x22) break;
+      i++;
+    }
+    if (i >= value.length) return value.length;
+    if (stringCharCodeAt(value, i) === delimiter) return i;
+    search = quotedStringEnd(value, i);
+    if (search === value.length) return search;
+    search++;
+  }
+}
+/**
+ * The charset Necko's older `net_ParseContentType` takes from a
+ * `Content-Type` value, which Gecko falls back to where no media type in it
+ * parses.
+ */
+function neckoParsedCharset(value: string): string {
+  let type = "";
+  let charset = "";
+  let had = false;
+  let typeStart = 0;
+  do {
+    const typeEnd = mediaDelimiter(value, typeStart, 0x2c /* , */);
+    const s = stringSlice(value, typeStart, typeEnd);
+    typeStart = typeEnd + 1;
+    let begin = 0;
+    while (begin < s.length && isLws(stringCharCodeAt(s, begin))) begin++;
+    let end = begin;
+    while (
+      end < s.length &&
+      !isLws(stringCharCodeAt(s, end)) &&
+      stringCharCodeAt(s, end) !== 0x3b
+    ) {
+      end++;
+    }
+    let valueStart = 0;
+    let valueEnd = 0;
+    let has = false;
+    const params = stringIndexOf(s, ";", end);
+    if (params !== -1) {
+      let at = params + 1;
+      do {
+        const paramEnd = mediaDelimiter(s, at, 0x3b);
+        let name = at;
+        while (name < paramEnd && isLws(stringCharCodeAt(s, name))) name++;
+        if (stringToLowerCase(stringSlice(s, name, name + 8)) === "charset=") {
+          valueStart = name + 8;
+          valueEnd = paramEnd;
+          has = true;
+        }
+        at = paramEnd + 1;
+      } while (at < s.length);
+    }
+    let quoted = false;
+    if (has) {
+      while (valueStart < valueEnd && isLws(stringCharCodeAt(s, valueStart))) valueStart++;
+      if (valueStart < s.length && stringCharCodeAt(s, valueStart) === 0x22) {
+        quoted = true;
+        valueEnd = quotedStringEnd(s, valueStart);
+        valueStart++;
+      } else {
+        let k = valueStart;
+        while (k < valueEnd && !isLws(stringCharCodeAt(s, k)) && stringCharCodeAt(s, k) !== 0x3b) {
+          k++;
+        }
+        valueEnd = k;
+      }
+    }
+    const written = stringSlice(s, begin, end);
+    if (
+      end > begin &&
+      stringIndexOf(written, "/") !== -1 &&
+      !(written.length <= 3 && stringStartsWith("*/*", written))
+    ) {
+      const lowered = stringToLowerCase(written);
+      const same = type !== "" && type === lowered;
+      if (!same) type = lowered;
+      if ((!same && had) || has) {
+        had = true;
+        if (!has) {
+          charset = "";
+        } else if (quoted) {
+          charset = "";
+          for (let k = valueStart; k < valueEnd; k++) {
+            if (stringCharCodeAt(s, k) === 0x5c && k + 1 !== valueEnd) k++;
+            charset += StringFromCharCode(stringCharCodeAt(s, k));
+          }
+        } else {
+          charset = stringSlice(s, valueStart, valueEnd);
+        }
+      }
+    }
+  } while (typeStart < value.length);
+  return charset;
+}
+
+function withLabel(labels: string[], label: string | null): string[] {
+  if (label === null || label.length === 0) return labels;
+  for (let i = 0; i < labels.length; i++) if (labels[i] === label) return labels;
+  arrayPush(labels, label);
+  return labels;
+}
+
+/**
+ * The charsets of a response with these `Content-Type` values: the engine's
+ * own as Gecko takes it (the values joined, read by Fetch's MIME type
+ * extraction, else by Necko's older parser), and every name they hold.
+ */
+export function responseCharsets(values: readonly string[]): MediaCharsets {
+  let joined = "";
+  const all: string[] = [];
+  for (let i = 0; i < values.length; i++) {
+    joined += i === 0 ? values[i] : `,${values[i]}`;
+    const labels = charsetLabels(values[i]);
+    for (let k = 0; k < labels.length; k++) withLabel(all, labels[k]);
+  }
+  let engine = extractedCharset(joined);
+  if (engine === null)
+    engine = values.length > 0 ? neckoParsedCharset(values[values.length - 1]) : "";
+  withLabel(all, engine);
+  return bareObject({ engine: engine === "" ? null : engine, all });
+}
+
+/**
+ * The charsets of a `data:` URL with this media type (`dataUrlParts`): the
+ * engine's own (its `charset` parameter; US-ASCII, which is windows-1252,
+ * where the type doesn't parse), and every name it holds, windows-1252 always.
+ */
+export function dataUrlCharsets(type: string): MediaCharsets {
+  const parsed = parseMimeType(
+    type.length > 0 && stringCharCodeAt(type, 0) === 0x3b ? `text/plain${type}` : type
+  );
+  const engine = parsed === null ? "windows-1252" : parsed.charset;
+  const all = withLabel(withLabel(charsetLabels(type), engine), "windows-1252");
+  return bareObject({ engine: engine === "" ? null : engine, all });
 }
 
 function bytesMatch(bytes: number[], at: number, text: string): boolean {
@@ -951,17 +1294,23 @@ function decodeAs(bytes: number[], label: string): string | null {
 
 /**
  * The texts the engine could read a stylesheet's `bytes` as, the likeliest
- * first, each once: by its byte order mark; else by the charset its response
- * or `data:` URL is labelled with (`labels`), which the engine applies to a
- * stylesheet a document loads (`labelsFirst`, where one such charset is the
- * only reading) and not to one `XSLTProcessor` loads; else by its XML declaration, where the engine sees it, with an
- * encoding it doesn't know read as UTF-8 and the replacement encoding read as
- * nothing; else as UTF-8. Empty where no reading decodes.
+ * first, each once. A byte order mark decides alone. Otherwise: the charset
+ * the engine takes from the response or `data:` URL (`charsets.engine`),
+ * which it applies to a stylesheet a document loads (`applied`) and not to
+ * one `XSLTProcessor` loads; the XML declaration, with an encoding the engine
+ * doesn't know read as UTF-8 and the replacement encoding read as nothing;
+ * UTF-8 where there is no declaration, or where the engine may not have seen
+ * it: first where it doesn't end in the first piece of a response
+ * (`firstPiece` bytes long), after it where it is long; then
+ * every other charset the media type names (`charsets.all`). Reading too many
+ * ways only costs time; missing the engine's way would leave a call alone.
+ * Empty where no reading decodes.
  */
 export function xmlReadings(
   bytes: number[],
-  labels: readonly string[] = [],
-  labelsFirst = false
+  charsets: MediaCharsets = NO_CHARSETS,
+  applied = false,
+  firstPiece = Infinity
 ): string[] {
   const out: string[] = [];
   const add = (label: string): void => {
@@ -984,21 +1333,19 @@ export function xmlReadings(
     add("utf-16be");
     return out;
   }
-  if (labelsFirst) {
-    for (let i = 0; i < labels.length; i++) add(labels[i]);
-    // One charset the engine knows is the only one it reads by.
-    if (labels.length === 1 && labelKind(labels[0]) === "known") return out;
-  }
+  if (applied && charsets.engine !== null) add(charsets.engine);
   const declared = xmlDeclarationLabel(bytes);
   if (declared === null) {
     add("utf-8");
   } else {
     const kind = labelKind(declared.label);
+    // A declaration that doesn't end in the first piece is unseen: UTF-8.
+    if (kind === "unknown" || declared.end >= firstPiece) add("utf-8");
     if (kind === "known") add(declared.label);
-    // Where the engine may not have seen the declaration, it read UTF-8.
-    if (kind === "unknown" || declared.end >= DECLARATION_REACH) add("utf-8");
+    // A long one may be unseen too.
+    if (declared.end >= DECLARATION_REACH) add("utf-8");
   }
-  if (!labelsFirst) for (let i = 0; i < labels.length; i++) add(labels[i]);
+  for (let i = 0; i < charsets.all.length; i++) add(charsets.all[i]);
   return out;
 }
 
@@ -1018,12 +1365,13 @@ export function parseStylesheet(text: string): Document | null {
 /** Each reading of a stylesheet's bytes (`xmlReadings`), parsed. */
 export function parseStylesheetReadings(
   bytes: number[] | null,
-  labels: readonly string[] = [],
-  labelsFirst = false
+  charsets: MediaCharsets = NO_CHARSETS,
+  applied = false,
+  firstPiece = Infinity
 ): Document[] {
   const out: Document[] = [];
   if (bytes === null) return out;
-  const texts = xmlReadings(bytes, labels, labelsFirst);
+  const texts = xmlReadings(bytes, charsets, applied, firstPiece);
   for (let i = 0; i < texts.length; i++) {
     const doc = parseStylesheet(texts[i]);
     if (doc !== null) arrayPush(out, doc);
@@ -1031,12 +1379,12 @@ export function parseStylesheetReadings(
   return out;
 }
 
-/** The readings of the stylesheet at a `data:` URL, with the charset it is labelled with. */
-export function readDataUrlStylesheet(url: string, labelsFirst = false): Document[] {
+/** The readings of the stylesheet at a `data:` URL, with the charsets its media type names. */
+export function readDataUrlStylesheet(url: string, applied = false): Document[] {
   const parts = dataUrlParts(url);
   return parseStylesheetReadings(
     dataUrlBytes(url),
-    parts === null ? [] : charsetLabels(parts.type),
-    labelsFirst
+    parts === null ? NO_CHARSETS : dataUrlCharsets(parts.type),
+    applied
   );
 }

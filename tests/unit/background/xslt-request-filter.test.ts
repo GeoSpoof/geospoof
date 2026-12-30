@@ -251,18 +251,80 @@ describe("stylesheet loads", () => {
       `<o:data id="x" xmlns:date="http://exslt.org/dates-and-times" v="{date:date-time()}"/>` +
       `<xsl:template match="/"/></xsl:stylesheet>`;
     expect(await load(host)).toBe(host);
+    // The engine compiles only xsl:stylesheet or xsl:transform as an embedded stylesheet.
     const simplified = host.replace('<o:data id="x" ', '<o:data id="x" xsl:version="1.0" ');
-    expect(await load(simplified)).toMatch(/v="\{'[^']+\+09:00'\}"/);
+    expect(await load(simplified)).toBe(simplified);
   });
-  test("a document's stylesheet with one known charset is read only by it", async () => {
-    // Not Shift_JIS (0x82 then "<"), but UTF-8.
+  test("a document's stylesheet is read in every way its response's type could give", async () => {
+    // UTF-8 that isn't Shift_JIS (0x82 then "<").
     const text = STYLESHEET.replace("<p>", "<p>\u3042");
-    expect(await load(text, {}, "text/xsl; charset=Shift_JIS")).toBe(text);
-    expect(await load(text, { tabId: -1 }, "text/xsl; charset=Shift_JIS")).toMatch(/\+09:00'/);
+    for (const type of [
+      "text/xsl; charset=Shift_JIS",
+      "text/plain; charset=Shift_JIS, text/xsl",
+      "text/xsl; charset=Shift_JIS, application/xml",
+      "text/xsl; x-charset=Shift_JIS",
+      "text/xsl; charset =Shift_JIS",
+    ]) {
+      for (const tabId of [3, -1]) {
+        const out = await load(text, { tabId }, type);
+        expect(out, `${type} ${tabId}`).toMatch(/\+09:00'/);
+        expect(out, `${type} ${tabId}`).toContain("<p>\u3042");
+      }
+    }
+  });
+  test("a quoted charset is read with its escapes removed", async () => {
+    const text = STYLESHEET.replace('<?xml version="1.0"?>', "").replace("<p>", "<p>\u3042");
+    const sjis = Uint8Array.from(
+      text
+        .split("\u3042")
+        .flatMap((part, i) => [
+          ...(i > 0 ? [0x82, 0xa0] : []),
+          ...Array.from(part, (c) => c.charCodeAt(0)),
+        ])
+    );
+    const out = await load(sjis, {}, 'text/xsl; charset="Shift\\_JIS"');
+    expect(out).toMatch(/\+09:00'/);
+    expect(out).toContain("<p>\u3042");
+  });
+  test("a declared encoding is read as UTF-8 too where the first piece ends inside it", async () => {
+    const decl = '<?xml version="1.0" encoding="Shift_JIS"?>';
+    const text = STYLESHEET.replace('<?xml version="1.0"?>', decl).replace("<p>", "<p>\u3042");
+    // Bytes arrive as 10 bytes, then the rest; text after the call.
+    const out = await load(new TextEncoder().encode(text));
+    expect(out).toMatch(/\+09:00'/);
+    expect(out).toContain("<p>\u3042");
+    expect(await load(text)).toBe(text);
+  });
+  test("a data: import is read by its media type as the engine reads it", async () => {
+    const imported = STYLESHEET.replace('<?xml version="1.0"?>', "");
+    const host = (href: string): string =>
+      `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">` +
+      `<xsl:import href="${href}"/></xsl:stylesheet>`;
+    const inner = (out: string | null): string => {
+      const href = /href="([^"]+)"/.exec(out!)![1];
+      return decodeURIComponent(href.slice(href.indexOf(",") + 1).replace(/&amp;/g, "&"));
+    };
+    // A media type that doesn't parse is US-ASCII, which is windows-1252: 0xE9 is "é".
+    const latin = encodeURIComponent(imported.replace("<p>", "<p>\u00e9")).replace("%C3%A9", "%E9");
+    for (const type of ["", "foo;charset=UTF-8", "xml;charset=UTF-8"]) {
+      const text = inner(await load(host(`data:${type},${latin}`)));
+      expect(text, type).toMatch(/\+09:00'/);
+      expect(text, type).toContain("<p>\u00e9");
+    }
+    const kana = encodeURIComponent(imported.replace("<p>", "<p>\u3042"));
+    const text = inner(await load(host(`data:text/xml;x-charset=Shift_JIS,${kana}`)));
+    expect(text).toMatch(/\+09:00'/);
+    expect(text).toContain("<p>\u3042");
   });
   test("without a call, the response is passed through unchanged", async () => {
     const plain = STYLESHEET.replace("date:date-time()", "'x'");
     expect(await load(plain)).toBe(plain);
+    // In the pieces it came in, where the engine looks for the declaration.
+    const cut = plain.indexOf("date-time") + 3;
+    expect(filters[filters.length - 1].written.map((c) => new TextDecoder().decode(c))).toEqual([
+      plain.slice(0, cut),
+      plain.slice(cut),
+    ]);
   });
 
   test("a page GeoSpoof is off for gets no filter", async () => {

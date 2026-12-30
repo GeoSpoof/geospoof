@@ -7,30 +7,33 @@
  * reports these loads as `type: "xslt"`, so the background reads each such
  * response with `webRequest.filterResponseData`, decodes and parses it in
  * every way the engine could (`shared/xslt-date-rewrite.ts`: by a byte order
- * mark, the charset the response is labelled with, the XML declaration, or as
- * UTF-8), and where the stylesheet, a stylesheet embedded in it, or a
- * stylesheet it imports from a `data:` URL calls `date:date-time()` in any of
- * them, serves that reading with each call replaced by the current instant in
- * the zone the requesting page is spoofed to: the same rewrite `XSLTProcessor`
- * gets in the page (`content/injected/xslt-overrides.ts`). It is served as
- * UTF-8 with a byte order mark, which the engine reads before anything else.
+ * mark, the charset the engine takes from the response's type and every other
+ * one the type names, the XML declaration, and UTF-8), and where the
+ * stylesheet, a stylesheet embedded in it, or a stylesheet it imports from a
+ * `data:` URL calls `date:date-time()` in any of them, serves that reading
+ * with each call replaced by the current instant in the zone the requesting
+ * page is spoofed to: the same rewrite `XSLTProcessor` gets in the page
+ * (`content/injected/xslt-overrides.ts`). It is served as UTF-8 with a byte
+ * order mark, which the engine reads before anything else.
  *
  * A stylesheet that doesn't call it and a page GeoSpoof is off for get the
- * response exactly as it arrived. Uses the permissions the worker script
- * filter already holds.
+ * response exactly as it arrived, in the same pieces. Uses the permissions
+ * the worker script filter already holds.
  */
 import type { Settings } from "@/shared/types/settings";
 import {
   formatExsltDateTime,
   graphCallsDateTime,
-  charsetLabels,
   newImportGraph,
+  NO_CHARSETS,
   parseStylesheetReadings,
   readDataUrlStylesheet,
+  responseCharsets,
   rewriteStylesheetGraph,
   serializeStylesheet,
   XSLT_NS,
   type ImportGraph,
+  type MediaCharsets,
 } from "@/shared/xslt-date-rewrite";
 import { resolveSiteSettings } from "@/shared/utils/site-locations";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -171,18 +174,17 @@ export function exsltNowIn(zone: string, now: number): string {
 
 /**
  * The stylesheets in `doc` the engine could compile: the document, and each
- * stylesheet a URL's fragment could name (an `xsl:stylesheet`, an
- * `xsl:transform` or an element with `xsl:version`, with an `id`), which the
- * engine compiles as an embedded stylesheet.
+ * stylesheet a URL's fragment could name (an `xsl:stylesheet` or an
+ * `xsl:transform` with an `id`), which the engine compiles as an embedded
+ * stylesheet.
  */
 function stylesheetsIn(doc: Document): Node[] {
   const out: Node[] = [doc];
   for (const el of Array.from(doc.getElementsByTagName("*"))) {
-    if (!el.hasAttributeNS(null, "id")) continue;
-    const xslt = el.namespaceURI === XSLT_NS;
     if (
-      (xslt && (el.localName === "stylesheet" || el.localName === "transform")) ||
-      (!xslt && el.hasAttributeNS(XSLT_NS, "version"))
+      el.hasAttributeNS(null, "id") &&
+      el.namespaceURI === XSLT_NS &&
+      (el.localName === "stylesheet" || el.localName === "transform")
     ) {
       out.push(el);
     }
@@ -194,20 +196,23 @@ function stylesheetsIn(doc: Document): Node[] {
  * The stylesheet in `body` with each `date:date-time()` call (its own, those
  * of the stylesheets embedded in it, and those of the stylesheets it imports
  * from `data:` URLs, which are re-encoded in place) replaced by `literal`, or
- * null when nothing calls it in any reading of the body. `labels` are the
- * charsets the response is labelled with, which the engine applies first to a
- * stylesheet a document loads (`labelsFirst`).
+ * null when nothing calls it in any reading of the body. `charsets` are those
+ * of the response's type; the engine applies its own to a stylesheet a
+ * document loads (`applied`). `firstPiece` is the length of the response's
+ * first piece, the only one the engine looks for the XML declaration in.
  */
 export function rewriteStylesheetBytes(
   body: Uint8Array,
   literal: string,
-  labels: readonly string[] = [],
-  labelsFirst = false
+  charsets: MediaCharsets = NO_CHARSETS,
+  applied = false,
+  firstPiece = body.length
 ): Uint8Array | null {
   const graph: ImportGraph = newImportGraph();
   const read = (url: string): Document[] =>
-    url.startsWith("data:") ? readDataUrlStylesheet(url, labelsFirst) : [];
-  for (const doc of parseStylesheetReadings(Array.from(body), labels, labelsFirst)) {
+    url.startsWith("data:") ? readDataUrlStylesheet(url, applied) : [];
+  const readings = parseStylesheetReadings(Array.from(body), charsets, applied, firstPiece);
+  for (const doc of readings) {
     const calling = stylesheetsIn(doc).filter((node) => graphCallsDateTime(node, graph, read));
     if (calling.length === 0) continue;
     for (const node of calling) {
@@ -289,7 +294,9 @@ function onBeforeXsltRequest(details: XsltRequestDetails): void {
   filter.onstop = () => {
     void (async () => {
       const body = concat(chunks);
-      chunks.length = 0;
+      // Kept to pass the response through in the pieces it came in: the
+      // engine reads the XML declaration only in the first.
+      const pieces = chunks.splice(0);
       const types = responseTypes.get(details.requestId) ?? [];
       responseTypes.delete(details.requestId);
       let rewritten: Uint8Array | null = null;
@@ -300,17 +307,19 @@ function onBeforeXsltRequest(details: XsltRequestDetails): void {
           rewritten = rewriteStylesheetBytes(
             body,
             exsltNowIn(zone, Date.now()),
-            types.flatMap(charsetLabels),
+            responseCharsets(types),
             // A document's own stylesheet comes with its tab; the engine
             // applies the response's charset to those.
-            details.tabId >= 0
+            details.tabId >= 0,
+            pieces.length > 0 ? pieces[0].length : 0
           );
         }
       } catch (err) {
         logger.debug("[xslt-filter] rewrite failed:", err);
       }
       try {
-        filter.write(rewritten ?? body);
+        if (rewritten !== null) filter.write(rewritten);
+        else for (const piece of pieces) filter.write(piece);
         filter.close();
       } catch (err) {
         logger.debug("[xslt-filter] write failed:", err);
