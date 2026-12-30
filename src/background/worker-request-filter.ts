@@ -354,6 +354,11 @@ export function updateWorkerFilterSettings(settings: Settings): void {
   if (r !== undefined) cachedRevision = r;
 }
 
+/** The cached settings snapshot, or undefined until it is primed (`xslt-request-filter.ts`). */
+export function currentWorkerFilterSettings(): Settings | undefined {
+  return cachedSettings;
+}
+
 /** Test seam: forget the cached settings snapshot and its revision. */
 export function _resetWorkerFilterSettingsForTest(): void {
   cachedSettings = undefined;
