@@ -211,12 +211,14 @@ const isPageAuthoredOpaqueDocument = !__SAFARI__ && isCrossOriginFrame && pageAu
 
 // 12. Iframe patching (contentWindow/contentDocument getter overrides)
 import {
+  installFrameLoadPatching,
   installIframePatching,
   installPluginFramePatching,
   installWindowOpenPatching,
 } from "./iframe-patching";
 if (!isCrossOriginFrame) installIframePatching();
 if (__SAFARI__ && !isCrossOriginFrame) installPluginFramePatching(window);
+if (__FIREFOX__ && !isCrossOriginFrame) installFrameLoadPatching(window);
 
 // 12b. window.open() / document.open(): patch the window before the page gets
 //      it. In cross-origin frames too, unlike iframe patching: a frame can open
