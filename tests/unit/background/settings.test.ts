@@ -629,3 +629,26 @@ describe("ensureValidPrecisionSeed", () => {
     expect(seed).not.toBe(0);
   });
 });
+describe("showAddress (the popup's Show full address setting)", () => {
+  test("is on by default and when stored settings predate it", async () => {
+    const { loadSettings, DEFAULT_SETTINGS } = await importBackground();
+    expect(DEFAULT_SETTINGS.showAddress).toBe(true);
+    storageData.settings = { enabled: false };
+    expect((await loadSettings()).showAddress).toBe(true);
+  });
+  test("keeps a stored false and ignores a non-boolean", async () => {
+    const { loadSettings } = await importBackground();
+    storageData.settings = { showAddress: false };
+    expect((await loadSettings()).showAddress).toBe(false);
+    storageData.settings = { showAddress: "no" };
+    expect((await loadSettings()).showAddress).toBe(true);
+  });
+  test("SET_SHOW_ADDRESS saves it", async () => {
+    const { handleMessage, loadSettings } = await importBackground();
+    storageData.settings = { onboardingCompleted: true };
+    await handleMessage({ type: "SET_SHOW_ADDRESS", payload: { enabled: false } }, {});
+    expect((await loadSettings()).showAddress).toBe(false);
+    await handleMessage({ type: "SET_SHOW_ADDRESS", payload: { enabled: true } }, {});
+    expect((await loadSettings()).showAddress).toBe(true);
+  });
+});

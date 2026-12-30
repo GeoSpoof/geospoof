@@ -191,7 +191,7 @@ What the fallback can get wrong: a user agent that claims a different Chrome maj
 
 ### Constructor subclassing fidelity (`new.target`)
 
-Every constructor the extension replaces (`Date`, `Intl.DateTimeFormat`, the other `Intl` constructors when locale spoofing is on, `Worker`, `SharedWorker` and `RTCPeerConnection`) has to construct like the native one. They route through `Reflect.construct(Original, args, new.target)`, so `class X extends Date {}` or `class X extends Worker {}`, and `Reflect.construct(Date, args, F)`, yield an instance carrying the caller's prototype: `new X() instanceof X` is `true` and `Object.getPrototypeOf(new X()) === X.prototype`, while the spoofing still applies through the subclass. A wrapper that returned `new Original(...)` would discard `new.target`, which breaks the page's subclass and is a deterministic tell (`Worker` and `SharedWorker` did this until [#311](https://github.com/GeoSpoof/geospoof/issues/311)). Constructors that natively throw without `new` (`Worker`, `SharedWorker`, `RTCPeerConnection`, and every `Intl` constructor except `DateTimeFormat`, `NumberFormat` and `Collator`) let the native throw its own `TypeError`. `tests/e2e/constructors.spec.ts` compares all of them with the same Chromium running without the extension, in the top window, a same-origin iframe and `blob:`/`data:` workers.
+Every constructor the extension replaces (`Date`, `Intl.DateTimeFormat`, the other `Intl` constructors when locale spoofing is on, `Worker`, `SharedWorker` and `RTCPeerConnection`) has to construct like the native one. They route through `Reflect.construct(Original, args, new.target)`, so `class X extends Date {}` or `class X extends Worker {}`, and `Reflect.construct(Date, args, F)`, yield an instance carrying the caller's prototype: `new X() instanceof X` is `true` and `Object.getPrototypeOf(new X()) === X.prototype`, while the spoofing still applies through the subclass. A wrapper that returned `new Original(...)` would discard `new.target`, which breaks the page's subclass and is a deterministic tell (`Worker` and `SharedWorker` did this until [#311](https://github.com/GeoSpoof/geospoof/issues/311)). Constructors that natively throw without `new` (`Worker`, `SharedWorker`, `RTCPeerConnection`, and every `Intl` constructor except `DateTimeFormat`, `NumberFormat` and `Collator`) let the native throw its own `TypeError`. Called without `new`, `DateTimeFormat`, `NumberFormat` and `Collator` call the native as a function with the caller's `this`, so ECMA-402's legacy chaining behaves natively: `Intl.DateTimeFormat.call(Object.create(Intl.DateTimeFormat.prototype))` returns its receiver, which formats in the spoofed zone and locale. `tests/e2e/constructors.spec.ts` compares all of them with the same Chromium running without the extension, in the top window, a same-origin iframe and `blob:`/`data:` workers.
 
 ### Temporal (feature-detected)
 
@@ -857,12 +857,13 @@ Nulls `location` / `timezone` / `locationName` and broadcasts to content scripts
 
 Response: `{ injected: boolean, error: string | null }`.
 
-#### SET_DEBUG_LOGGING / SET_VERBOSITY_LEVEL / SET_THEME
+#### SET_DEBUG_LOGGING / SET_VERBOSITY_LEVEL / SET_THEME / SET_SHOW_ADDRESS
 
 ```typescript
 { type: "SET_DEBUG_LOGGING", payload: { enabled: boolean } }
 { type: "SET_VERBOSITY_LEVEL", payload: { level: string } }
 { type: "SET_THEME", payload: { theme: "system" | "light" | "dark" } }
+{ type: "SET_SHOW_ADDRESS", payload: { enabled: boolean } } // popup display only
 ```
 
 #### SAVE_FAVORITE / REMOVE_FAVORITE / RENAME_FAVORITE
@@ -1023,6 +1024,7 @@ Persisted in `browser.storage.local` under the key `"settings"`.
   debugLogging: boolean,            // verbose logging toggle
   verbosityLevel: string,           // debug logger threshold (e.g. "INFO")
   theme: "system" | "light" | "dark",
+  showAddress: boolean,             // popup's "Show full address"; default true; never bridged or sent to pages
   favorites: Favorite[],            // up to 50 saved locations
   locationPrecision: { mode: "exact" } | { mode: "approximate", radiusMeters: number },
   precisionSeed: number,            // per-install seed for the approximate offset; 0 = unseeded
@@ -1049,6 +1051,8 @@ Persisted in `browser.storage.local` under the key `"settings"`.
 | List from a link | `list:` + `new URL(input).href` without the hash; https only, no credentials, ≤ 2048 chars                      | `list:https://example.com/list.txt`     |
 
 `parsePattern` and `parseSiteLocationPattern` reject the three new forms and are unchanged, so `tests/fixtures/pattern-vectors.json` and `site-location-vectors.json` still hold. The superset parsers are `parseFilterEntry` and `parseSiteLocationEntry` in `src/shared/utils/filter-entries.ts`; `tests/fixtures/site-group-vectors.json` pins their cases, the matcher, the list-format parser and precedence for other implementations. A bare `https://...` with no kind stays a typed pattern; only the popup's add field sends `list:`, when what was typed starts with `list:` or is an `https://` link to a list file (`detectEntryKind`).
+
+**Ports.** A typed pattern's port is the port the page is served on. The URL parser drops a special scheme's default port (`ftp` 21, `http` and `ws` 80, `https` and `wss` 443), so `patternToInits` (`src/shared/utils/scope.ts`) adds a `URLPattern` with port `""` for each scheme the pattern allows whose default is its port: `example.com:80` matches `http://example.com/` but not `https://example.com/`, `example.com:443` the reverse, and `*://example.com:443` also matches `wss://example.com/`. URLPattern itself already drops a literal special scheme's default (`https://example.com:443`). Stored patterns keep the port as typed. A per-site location's Filters probe (`filterProbeUrl`) is a real URL, `https://host/` on port 443, so a denylisted `example.com:443` matches it; the app's `SiteLocationFiltersCheck.entryMatchesProbe` compares the probe's port the same way.
 
 **Matching.** A token matches when the top-level URL's `hostname` (ASCII) equals a `full` entry, or equals or ends in `.` + a `domain` entry. Filters take the union: in Allowlist mode a URL is on when any typed entry matches or any group contains its host; in Denylist mode it's off on the same condition. A token whose data is missing matches nothing on every surface (Filters, per-site locations, the Firefox bootstrap), so in Allowlist mode those sites aren't spoofed and in Denylist mode they are. Validation keeps every syntactically valid token. Every resolver (`computeEffectiveEnabled`, `resolveSiteSettings`, `matchSiteLocation`, `planBootstrapScripts`) takes an optional lookup defaulting to `NO_SITE_GROUPS`; every production caller passes `currentSiteGroups()` (`tests/unit/background/site-groups-wiring.test.ts` checks this).
 
