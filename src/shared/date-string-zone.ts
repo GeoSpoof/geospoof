@@ -1007,6 +1007,18 @@ export function makeDateStringIsLocal(): DateStringIsLocal {
       }
       return -1;
     }
+    // A word's length as the parser counts it, in UTF-8 bytes (U+202F is a
+    // space by then, and a lone surrogate becomes U+FFFD), up to 3.
+    function wordBytes(from: number, to: number): number {
+      let b = 0;
+      for (let i = from; i < to && b < 3; i++) {
+        const c = cu(s, i);
+        if (c < 0x80 || c === 0x202f) b += 1;
+        else if (c < 0x800) b += 2;
+        else b += 3;
+      }
+      return b;
+    }
     function letters(word: string): boolean {
       if (len - p < word.length) return false;
       for (let k = 0; k < word.length; k++) if (lower(at(p + k)) !== cu(word, k)) return false;
@@ -1019,7 +1031,7 @@ export function makeDateStringIsLocal(): DateStringIsLocal {
     let wordStart = p;
     while (p < len && !digit(at(p))) {
       if (white(at(p)) || at(p) === 40) {
-        if (p - wordStart >= 3) month = findMonth(wordStart);
+        if (wordBytes(wordStart, p) >= 3) month = findMonth(wordStart);
         skipSpacesAndComments();
         wordStart = p;
       } else {
