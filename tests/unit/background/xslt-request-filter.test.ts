@@ -48,6 +48,9 @@ let filters: FakeFilter[] = [];
 const lastWritten = (): Uint8Array =>
   Uint8Array.from(filters[filters.length - 1].written.flatMap((c) => Array.from(c)));
 let listener: ((details: XsltRequestDetails) => void) | undefined;
+let headersListener:
+  | ((details: { requestId: string; responseHeaders?: { name: string; value?: string }[] }) => void)
+  | undefined;
 let registered: { urls: string[]; types: string[] } | undefined;
 let n = 0;
 
@@ -70,11 +73,13 @@ function makeFilter(): FakeFilter {
 /** One stylesheet response through the listener; the text the page receives, or null if no filter was attached. */
 async function load(
   body: string | Uint8Array,
-  overrides: Partial<XsltRequestDetails> = {}
+  overrides: Partial<XsltRequestDetails> = {},
+  contentType?: string
 ): Promise<string | null> {
   const before = filters.length;
+  const requestId = `x-${++n}`;
   listener!({
-    requestId: `x-${++n}`,
+    requestId,
     url: "https://example.org/s.xsl",
     type: "xslt",
     tabId: 3,
@@ -85,6 +90,12 @@ async function load(
   });
   const filter = filters[before];
   if (!filter) return null;
+  if (contentType !== undefined) {
+    headersListener!({
+      requestId,
+      responseHeaders: [{ name: "Content-Type", value: contentType }],
+    });
+  }
   const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
   // Two chunks, split inside the call.
   const cut = typeof body === "string" ? body.indexOf("date-time") + 3 : 10;
@@ -111,6 +122,12 @@ beforeEach(() => {
       ) => {
         listener = fn;
         registered = filter;
+      },
+      removeListener: () => undefined,
+    },
+    onHeadersReceived: {
+      addListener: (fn: typeof headersListener) => {
+        headersListener = fn;
       },
       removeListener: () => undefined,
     },
@@ -187,6 +204,46 @@ describe("stylesheet loads", () => {
       ...Array.from(STYLESHEET, (c) => [c.charCodeAt(0), 0]).flat(),
     ]);
     expect(await load(le)).toMatch(/\+09:00'/);
+  });
+  test("an encoding the engine doesn't know is read as UTF-8", async () => {
+    const foo = STYLESHEET.replace('<?xml version="1.0"?>', '<?xml version="1.0" encoding="foo"?>');
+    expect(await load(foo)).toMatch(/\+09:00'/);
+  });
+  test("the declaration's encoding is read however long the declaration is", async () => {
+    const decl = `<?xml version="1.0"${" ".repeat(400)}encoding="windows-1252"?>`;
+    const text = STYLESHEET.replace('<?xml version="1.0"?>', decl).replace("<p>", "<p>\u00e9");
+    const out = await load(Uint8Array.from(text, (c) => c.charCodeAt(0)));
+    expect(out).toMatch(/\+09:00'/);
+    expect(out).toContain("<p>é");
+  });
+  test("a simplified stylesheet whose root element is named parsererror", async () => {
+    const lre =
+      `<parsererror xsl:version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"` +
+      ` xmlns:date="http://exslt.org/dates-and-times" v="{date:date-time()}"/>`;
+    expect(await load(lre)).toMatch(/v="\{'[^']+\+09:00'\}"/);
+  });
+  test("a document's stylesheet is read by the charset its response is labelled with", async () => {
+    const text = STYLESHEET.replace('<?xml version="1.0"?>', "").replace("<p>", "<p>\u3042");
+    const sjis = Uint8Array.from(
+      text
+        .split("\u3042")
+        .flatMap((part, i) => [
+          ...(i > 0 ? [0x82, 0xa0] : []),
+          ...Array.from(part, (c) => c.charCodeAt(0)),
+        ])
+    );
+    const out = await load(sjis, {}, 'text/xsl; charset="Shift_JIS"');
+    expect(out).toMatch(/\+09:00'/);
+    expect(out).toContain("<p>あ");
+  });
+  test("a stylesheet embedded in it, which a URL's fragment can name, is rewritten", async () => {
+    const host =
+      `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:o="urn:o">` +
+      `<o:data>${STYLESHEET.replace('<?xml version="1.0"?>', "").replace("<xsl:stylesheet ", '<xsl:stylesheet id="s" ')}</o:data>` +
+      `</xsl:stylesheet>`;
+    const out = await load(host);
+    expect(out).not.toContain("date:date-time()");
+    expect(out).toMatch(/\+09:00'/);
   });
   test("without a call, the response is passed through unchanged", async () => {
     const plain = STYLESHEET.replace("date:date-time()", "'x'");

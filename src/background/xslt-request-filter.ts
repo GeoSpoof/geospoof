@@ -5,11 +5,13 @@
  * are fetched and compiled by the engine, where no page-world override reaches
  * them, and EXSLT's `date:date-time()` there gives the system zone. Firefox
  * reports these loads as `type: "xslt"`, so the background reads each such
- * response with `webRequest.filterResponseData`, decodes and parses it as the
- * engine does (`shared/xslt-date-rewrite.ts`), and where the stylesheet, or a
- * stylesheet it imports from a `data:` URL, calls `date:date-time()`, serves
- * the parsed stylesheet with each call replaced by the current instant in the
- * zone the requesting page is spoofed to: the same rewrite `XSLTProcessor`
+ * response with `webRequest.filterResponseData`, decodes and parses it in
+ * every way the engine could (`shared/xslt-date-rewrite.ts`: by a byte order
+ * mark, the charset the response is labelled with, the XML declaration, or as
+ * UTF-8), and where the stylesheet, a stylesheet embedded in it, or a
+ * stylesheet it imports from a `data:` URL calls `date:date-time()` in any of
+ * them, serves that reading with each call replaced by the current instant in
+ * the zone the requesting page is spoofed to: the same rewrite `XSLTProcessor`
  * gets in the page (`content/injected/xslt-overrides.ts`). It is served as
  * UTF-8 with a byte order mark, which the engine reads before anything else.
  *
@@ -19,13 +21,15 @@
  */
 import type { Settings } from "@/shared/types/settings";
 import {
-  dataUrlBytes,
   formatExsltDateTime,
   graphCallsDateTime,
+  charsetLabels,
   newImportGraph,
-  parseStylesheetBytes,
+  parseStylesheetReadings,
+  readDataUrlStylesheet,
   rewriteStylesheetGraph,
   serializeStylesheet,
+  type ImportGraph,
 } from "@/shared/xslt-date-rewrite";
 import { resolveSiteSettings } from "@/shared/utils/site-locations";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -65,8 +69,21 @@ export interface XsltRequestDetails {
   thirdParty?: boolean;
 }
 
+interface XsltHeadersDetails {
+  requestId: string;
+  responseHeaders?: { name: string; value?: string }[];
+}
+
 interface WebRequestWithFilter {
   filterResponseData?: (requestId: string) => StreamFilter;
+  onHeadersReceived?: {
+    addListener: (
+      listener: (details: XsltHeadersDetails) => void,
+      filter: { urls: string[]; types: string[] },
+      extraInfoSpec?: string[]
+    ) => void;
+    removeListener: (listener: (details: XsltHeadersDetails) => void) => void;
+  };
   onBeforeRequest?: {
     addListener: (
       listener: (details: XsltRequestDetails) => void,
@@ -152,25 +169,53 @@ export function exsltNowIn(zone: string, now: number): string {
 }
 
 /**
- * The stylesheet in `body` with each `date:date-time()` call (its own, and
- * those of the stylesheets it imports from `data:` URLs, which are re-encoded
- * in place) replaced by `literal`, or null when nothing calls it or the body
- * isn't a stylesheet the engine could read.
+ * The stylesheets in `doc` the engine could compile: the document, and each
+ * element a URL's fragment could name (one with an `id`), which the engine
+ * compiles as an embedded stylesheet.
  */
-export function rewriteStylesheetBytes(body: Uint8Array, literal: string): Uint8Array | null {
-  const doc = parseStylesheetBytes(Array.from(body));
-  if (doc === null) return null;
-  const graph = newImportGraph();
-  const read = (url: string): Document | null =>
-    url.startsWith("data:") ? parseStylesheetBytes(dataUrlBytes(url)) : null;
-  if (!graphCallsDateTime(doc, graph, read)) return null;
-  rewriteStylesheetGraph(
-    doc,
-    `'${literal}'`,
-    graph,
-    (_url, source) => `data:text/xml,${encodeURIComponent(source)}`
-  );
-  const text = new TextEncoder().encode(serializeStylesheet(doc));
+function stylesheetsIn(doc: Document): Node[] {
+  const out: Node[] = [doc];
+  for (const el of Array.from(doc.getElementsByTagName("*"))) {
+    if (el.hasAttributeNS(null, "id")) out.push(el);
+  }
+  return out;
+}
+
+/**
+ * The stylesheet in `body` with each `date:date-time()` call (its own, those
+ * of the stylesheets embedded in it, and those of the stylesheets it imports
+ * from `data:` URLs, which are re-encoded in place) replaced by `literal`, or
+ * null when nothing calls it in any reading of the body. `labels` are the
+ * charsets the response is labelled with, which the engine applies first to a
+ * stylesheet a document loads (`labelsFirst`).
+ */
+export function rewriteStylesheetBytes(
+  body: Uint8Array,
+  literal: string,
+  labels: readonly string[] = [],
+  labelsFirst = false
+): Uint8Array | null {
+  const graph: ImportGraph = newImportGraph();
+  const read = (url: string): Document[] =>
+    url.startsWith("data:") ? readDataUrlStylesheet(url, labelsFirst) : [];
+  for (const doc of parseStylesheetReadings(Array.from(body), labels, labelsFirst)) {
+    const calling = stylesheetsIn(doc).filter((node) => graphCallsDateTime(node, graph, read));
+    if (calling.length === 0) continue;
+    for (const node of calling) {
+      rewriteStylesheetGraph(
+        node,
+        `'${literal}'`,
+        graph,
+        (_url, source) => `data:text/xml,${encodeURIComponent(source)}`
+      );
+    }
+    return withByteOrderMark(serializeStylesheet(doc));
+  }
+  return null;
+}
+/** `text` as UTF-8 after a byte order mark. */
+function withByteOrderMark(source: string): Uint8Array {
+  const text = new TextEncoder().encode(source);
   const out = new Uint8Array(text.length + 3);
   out.set([0xef, 0xbb, 0xbf]);
   out.set(text, 3);
@@ -200,6 +245,17 @@ function zoneForRequest(settings: Settings, details: XsltRequestDetails): string
   );
 }
 
+/** The `Content-Type` values of each response a filter is attached to, until it ends. */
+const responseTypes = new Map<string, string[]>();
+function onXsltHeaders(details: XsltHeadersDetails): void {
+  if (!responseTypes.has(details.requestId)) return;
+  const types: string[] = [];
+  for (const header of details.responseHeaders ?? []) {
+    if (header.name.toLowerCase() === "content-type" && header.value) types.push(header.value);
+  }
+  responseTypes.set(details.requestId, types);
+}
+
 function onBeforeXsltRequest(details: XsltRequestDetails): void {
   if (details.type !== "xslt" || !/^https?:\/\//.test(details.url)) return;
   // Before the settings are primed (a cold start) the filter is attached
@@ -217,6 +273,7 @@ function onBeforeXsltRequest(details: XsltRequestDetails): void {
     return;
   }
   const chunks: Uint8Array[] = [];
+  responseTypes.set(details.requestId, []);
   filter.ondata = (event) => {
     chunks.push(new Uint8Array(event.data));
   };
@@ -224,11 +281,22 @@ function onBeforeXsltRequest(details: XsltRequestDetails): void {
     void (async () => {
       const body = concat(chunks);
       chunks.length = 0;
+      const types = responseTypes.get(details.requestId) ?? [];
+      responseTypes.delete(details.requestId);
       let rewritten: Uint8Array | null = null;
       try {
         const settings = currentWorkerFilterSettings() ?? (await loadSettings());
         const zone = zoneForRequest(settings, details);
-        if (zone !== null) rewritten = rewriteStylesheetBytes(body, exsltNowIn(zone, Date.now()));
+        if (zone !== null) {
+          rewritten = rewriteStylesheetBytes(
+            body,
+            exsltNowIn(zone, Date.now()),
+            types.flatMap(charsetLabels),
+            // A document's own stylesheet comes with its tab; the engine
+            // applies the response's charset to those.
+            details.tabId >= 0
+          );
+        }
       } catch (err) {
         logger.debug("[xslt-filter] rewrite failed:", err);
       }
@@ -247,10 +315,12 @@ function onBeforeXsltRequest(details: XsltRequestDetails): void {
   };
   filter.onerror = () => {
     chunks.length = 0;
+    responseTypes.delete(details.requestId);
   };
 }
 
 let listener: ((details: XsltRequestDetails) => void) | null = null;
+let headersListener: ((details: XsltHeadersDetails) => void) | null = null;
 
 /**
  * Register the listener. Synchronous, so it is in place when the background
@@ -267,6 +337,16 @@ export function installXsltRequestFilter(): void {
       { urls: ["http://*/*", "https://*/*"], types: ["xslt"] },
       ["blocking"]
     );
+    if (wr.onHeadersReceived) {
+      headersListener = onXsltHeaders;
+      // Blocking, so the headers are read before the response's data reaches
+      // the filter (a non-blocking event can arrive after it ends).
+      wr.onHeadersReceived.addListener(
+        headersListener,
+        { urls: ["http://*/*", "https://*/*"], types: ["xslt"] },
+        ["blocking", "responseHeaders"]
+      );
+    }
   } catch (err) {
     listener = null;
     logger.warn("[xslt-filter] install failed:", err instanceof Error ? err.message : String(err));
@@ -276,13 +356,13 @@ export function installXsltRequestFilter(): void {
 /** Remove the listener (tests). */
 export function uninstallXsltRequestFilter(): void {
   try {
-    if (listener) {
-      (browser.webRequest as unknown as WebRequestWithFilter).onBeforeRequest?.removeListener(
-        listener
-      );
-    }
+    const wr = browser.webRequest as unknown as WebRequestWithFilter;
+    if (listener) wr.onBeforeRequest?.removeListener(listener);
+    if (headersListener) wr.onHeadersReceived?.removeListener(headersListener);
   } catch {
     /* not installed */
   }
   listener = null;
+  headersListener = null;
+  responseTypes.clear();
 }
