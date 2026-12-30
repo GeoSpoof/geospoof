@@ -662,10 +662,10 @@ export const eventComposed = getter<boolean>(eventProtoForFlags, "composed");
  */
 const nativeStackGetter = (() => {
   try {
-    const get = nativeGetDescriptor(new NativeError(), "stack")?.get;
+    const get = ObjectGetOwnPropertyDescriptor(new NativeError(), "stack")?.get;
     if (typeof get !== "function") return undefined;
     const source = functionToString(get);
-    const name: unknown = nativeGetDescriptor(get, "name")?.value;
+    const name: unknown = ObjectGetOwnPropertyDescriptor(get, "name")?.value;
     return { get, source, name };
   } catch {
     return undefined;
@@ -679,7 +679,9 @@ const nativeStackGetter = (() => {
  * the engine's getter, the same native source with the same name.
  */
 export function ownStackOf(value: object): unknown {
-  const desc = nativeGetDescriptor(value, "stack");
+  // Descriptors with no prototype: a field the descriptor lacks reads as
+  // absent, never through `Object.prototype`.
+  const desc = ObjectGetOwnPropertyDescriptor(value, "stack");
   if (!desc) return undefined;
   if ("value" in desc) return desc.value;
   const get = desc.get;
@@ -687,7 +689,7 @@ export function ownStackOf(value: object): unknown {
   if (typeof get !== "function" || !native) return undefined;
   if (get !== native.get) {
     if (functionToString(get) !== native.source) return undefined;
-    if (nativeGetDescriptor(get, "name")?.value !== native.name) return undefined;
+    if (ObjectGetOwnPropertyDescriptor(get, "name")?.value !== native.name) return undefined;
   }
   return reflectApply(get, value, []);
 }
