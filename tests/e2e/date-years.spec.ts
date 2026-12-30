@@ -16,9 +16,7 @@ const BODY = `(() => {
     out[key + " getFullYear"] = t(() => d().getFullYear());
     out[key + " getYear"] = t(() => d().getYear());
     out[key + " getMonth/Date/Day/Hours"] = t(() => { const x = d(); return [x.getMonth(), x.getDate(), x.getDay(), x.getHours(), x.getMinutes()].join(); });
-    // The zone name in parentheses is left out: where Intl has no name for the
-    // zone at that instant, the browser prints a name GeoSpoof doesn't derive.
-    out[key + " toString"] = t(() => String(d()).replace(/ \\([^)]*\\)$/, ""));
+    out[key + " toString"] = t(() => String(d()));
     out[key + " toDateString"] = t(() => d().toDateString());
     out[key + " getTimezoneOffset"] = t(() => d().getTimezoneOffset());
     out[key + " setHours(getHours())"] = t(() => { const x = d(); x.setHours(x.getHours()); return x.getTime() - ms; });

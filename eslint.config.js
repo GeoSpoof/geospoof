@@ -138,6 +138,7 @@ export default [
       "src/shared/utils/debug-logger.ts",
       "src/shared/utils/safe-time.ts",
       "src/shared/worker-payload.ts",
+      "src/shared/zone-name.ts",
     ],
     rules: {
       "no-restricted-syntax": [
