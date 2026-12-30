@@ -234,6 +234,15 @@ function handler(otherOrigin: () => string) {
           `<!doctype html><html><head><title>parent</title></head><body>` +
             `<iframe id="xo" src="${otherOrigin()}/blank"></iframe></body></html>`
         );
+      case "/slow-frame":
+        // A frame page whose first script has run long before it finishes
+        // loading: its load event comes 1.5 s later.
+        res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+        res.write(
+          `<!doctype html><html><head><script>window.__early = true;</script></head><body>`
+        );
+        setTimeout(() => res.end(`</body></html>`), 1500);
+        return;
       case "/favicon.ico":
         res.writeHead(204);
         return res.end();

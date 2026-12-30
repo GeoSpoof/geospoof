@@ -11,6 +11,7 @@
 import {
   isNativePromise,
   NativeError,
+  NativeMap,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
@@ -25,6 +26,8 @@ import {
   nativeApply,
   nativeCall,
   nativeConstruct,
+  mapGet,
+  mapSet,
   objectHasOwnProperty,
   promiseThen,
   stringIncludes,
@@ -105,10 +108,61 @@ export function getSelfScriptUrl(): string | null {
  */
 let overrideCollector: AnyFunction[] | null = null;
 
+/**
+ * The source text of each function this script registers outside a frame
+ * patch, with the names it is masked as. Another copy of this script (a
+ * frame's own, which ran before this one reached the frame) installs functions
+ * with the same source text, registered in its own registry, which this
+ * realm's `toString` can't see; those print masked too.
+ */
+const overrideSources = new NativeMap<string, string[]>();
+
 /** Register a function in the override registry for toString masking. */
 export function registerOverride(fn: AnyFunction, nativeName: string): void {
   weakMapSet(overrideRegistry, fn, nativeName);
+  // A frame patch installs this script's own functions again: same sources.
   if (overrideCollector) arrayPush(overrideCollector, fn);
+  else noteOverrideSource(fn, nativeName);
+}
+
+function noteOverrideSource(fn: AnyFunction, name: string): void {
+  let source: unknown;
+  try {
+    source = nativeCall(originalFunctionToString, fn);
+  } catch {
+    return;
+  }
+  // A registered native prints as itself in any realm.
+  if (typeof source !== "string" || stringIncludes(source, "[native code]")) return;
+  const names = mapGet<string, string[]>(overrideSources, source);
+  if (names === undefined) {
+    const list: string[] = [];
+    arrayPush(list, name);
+    mapSet(overrideSources, source, list);
+    return;
+  }
+  for (let i = 0; i < names.length; i++) if (names[i] === name) return;
+  arrayPush(names, name);
+}
+
+/**
+ * The name to mask `fn` as when another copy of this script installed it:
+ * its source text is one of this script's, and its own `name` is one that
+ * source is masked as (an accessor's `name` carries the `get `/`set ` prefix
+ * its mask may not). `undefined` for every other function.
+ */
+function otherCopysMask(fn: object, source: string): string | undefined {
+  const names = mapGet<string, string[]>(overrideSources, source);
+  if (names === undefined) return undefined;
+  if (names.length === 1) return names[0];
+  const own = ObjectGetOwnPropertyDescriptor(fn, "name");
+  const name: unknown = own && "value" in own ? own.value : undefined;
+  if (typeof name !== "string") return undefined;
+  for (let i = 0; i < names.length; i++) {
+    const mask = names[i];
+    if (name === mask || name === "get " + mask || name === "set " + mask) return mask;
+  }
+  return undefined;
 }
 
 /**
@@ -670,12 +724,17 @@ export function initFunctionMasking(): void {
       // the delegate-then-scrub pattern every other override path already uses
       // (see reproduceNativeGeoError, the permissions query override, and the
       // stripConstruct wrapper).
+      let source: string;
       try {
-        return nativeCall(originalFunctionToString, this);
+        source = nativeCall(originalFunctionToString, this);
       } catch (err) {
         stripExtensionFramesFromStack(err);
         throw err;
       }
+      // One of this script's functions that another copy of it installed (a
+      // frame's own copy): masked as that copy masks it.
+      const mask = otherCopysMask(this as object, source);
+      return mask === undefined ? source : nativeP1 + mask + nativeP2;
     },
   }.toString;
   registerOverride(toStringMethod, "toString");
