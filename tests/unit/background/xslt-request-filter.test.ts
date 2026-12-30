@@ -106,6 +106,25 @@ async function load(
   return new TextDecoder().decode(Uint8Array.from(filter.written.flatMap((c) => Array.from(c))));
 }
 
+/** One response delivered in these pieces; the writes the page receives. */
+async function deliver(pieces: Uint8Array[]): Promise<number[][]> {
+  const before = filters.length;
+  listener!({
+    requestId: `x-${++n}`,
+    url: "https://example.org/s.xsl",
+    type: "xslt",
+    tabId: -1,
+    frameId: 0,
+    documentUrl: "https://example.org/doc.html",
+    frameAncestors: [],
+  });
+  const filter = filters[before];
+  for (const piece of pieces) filter.ondata!({ data: piece.slice().buffer });
+  filter.onstop!();
+  await vi.waitFor(() => expect(filter.closed).toBe(true));
+  return filter.written.map((c) => Array.from(c));
+}
+
 beforeEach(() => {
   filters = [];
   listener = undefined;
@@ -324,6 +343,32 @@ describe("stylesheet loads", () => {
     expect(filters[filters.length - 1].written.map((c) => new TextDecoder().decode(c))).toEqual([
       plain.slice(0, cut),
       plain.slice(cut),
+    ]);
+  });
+
+  test("passed through, a later piece never starts with a byte order mark or a declaration", async () => {
+    const ascii = (text: string): number[] => Array.from(new TextEncoder().encode(text));
+    const utf16le = (text: string): number[] =>
+      Array.from(text).flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8]);
+    const [open, close] = STYLESHEET.replace('<?xml version="1.0"?>', "").split("<xsl:template");
+    const head = ascii(`<?xml version="1.0"?>${open}<!--`);
+    const body = `--><xsl:template${close}`;
+    const seconds = [
+      [0xff, 0xfe, ...utf16le(body)],
+      [0xfe, 0xff, ...utf16le(body).map((_, i, a) => a[i ^ 1])],
+      [0xef, 0xbb, 0xbf, 0x82, 0xa0, ...ascii(body)],
+      [...ascii('<?xml version="1.0" encoding="Shift_JIS"?>'), 0x82, 0xa0, ...ascii(body)],
+    ];
+    const tail = ascii(" ");
+    for (const second of seconds) {
+      const pieces = [head, second, tail].map((p) => Uint8Array.from(p));
+      expect(await deliver(pieces)).toEqual([[...head, ...second], tail]);
+    }
+    // Other pieces, and an empty one, as they came.
+    expect(await deliver([head, [], ascii("<?xm"), tail].map((p) => Uint8Array.from(p)))).toEqual([
+      head,
+      ascii("<?xm"),
+      tail,
     ]);
   });
 

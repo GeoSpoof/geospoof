@@ -38,6 +38,7 @@ import {
   stringStartsWith,
   stringToLowerCase,
   textDecoderDecode,
+  textDecoderEncodingOf,
   urlHref,
   xmlSerializerSerializeToString,
   MathFloor,
@@ -808,9 +809,10 @@ export function dataUrlBytes(url: string): number[] | null {
  */
 export function charsetLabels(type: string): string[] {
   const out: string[] = [];
+  const seen = new NativeMap<string, true>();
   const add = (value: string): void => {
-    if (value.length === 0) return;
-    for (let k = 0; k < out.length; k++) if (out[k] === value) return;
+    if (value.length === 0 || mapHas(seen, value)) return;
+    mapSet(seen, value, true);
     arrayPush(out, value);
   };
   const lower = stringToLowerCase(type);
@@ -1136,11 +1138,17 @@ function neckoParsedCharset(value: string): string {
   return charset;
 }
 
-function withLabel(labels: string[], label: string | null): string[] {
-  if (label === null || label.length === 0) return labels;
-  for (let i = 0; i < labels.length; i++) if (labels[i] === label) return labels;
-  arrayPush(labels, label);
-  return labels;
+/** `labels` with each label once, in order, empty ones left out. */
+function uniqueLabels(labels: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new NativeMap<string, true>();
+  for (let i = 0; i < labels.length; i++) {
+    const label = labels[i];
+    if (label.length === 0 || mapHas(seen, label)) continue;
+    mapSet(seen, label, true);
+    arrayPush(out, label);
+  }
+  return out;
 }
 
 /**
@@ -1154,13 +1162,13 @@ export function responseCharsets(values: readonly string[]): MediaCharsets {
   for (let i = 0; i < values.length; i++) {
     joined += i === 0 ? values[i] : `,${values[i]}`;
     const labels = charsetLabels(values[i]);
-    for (let k = 0; k < labels.length; k++) withLabel(all, labels[k]);
+    for (let k = 0; k < labels.length; k++) arrayPush(all, labels[k]);
   }
   let engine = extractedCharset(joined);
   if (engine === null)
     engine = values.length > 0 ? neckoParsedCharset(values[values.length - 1]) : "";
-  withLabel(all, engine);
-  return bareObject({ engine: engine === "" ? null : engine, all });
+  arrayPush(all, engine);
+  return bareObject({ engine: engine === "" ? null : engine, all: uniqueLabels(all) });
 }
 
 /**
@@ -1173,8 +1181,10 @@ export function dataUrlCharsets(type: string): MediaCharsets {
     type.length > 0 && stringCharCodeAt(type, 0) === 0x3b ? `text/plain${type}` : type
   );
   const engine = parsed === null ? "windows-1252" : parsed.charset;
-  const all = withLabel(withLabel(charsetLabels(type), engine), "windows-1252");
-  return bareObject({ engine: engine === "" ? null : engine, all });
+  const all = charsetLabels(type);
+  if (engine !== null) arrayPush(all, engine);
+  arrayPush(all, "windows-1252");
+  return bareObject({ engine: engine === "" ? null : engine, all: uniqueLabels(all) });
 }
 
 function bytesMatch(bytes: number[], at: number, text: string): boolean {
@@ -1280,12 +1290,19 @@ function labelKind(label: string): "known" | "replacement" | "unknown" {
   }
   return "unknown";
 }
-/** `bytes` decoded as `label` (its own byte order mark removed), or null where it isn't a label or they don't decode. */
-function decodeAs(bytes: number[], label: string): string | null {
+/** A decoder for `label` that fails on bytes it can't decode, or null where it isn't a label. */
+function fatalDecoder(label: string): TextDecoder | null {
+  try {
+    return new NativeTextDecoder(label, bareObject({ fatal: true }));
+  } catch {
+    return null;
+  }
+}
+/** `bytes` decoded by `decoder` (its own byte order mark removed), or null where they don't decode. */
+function decodeWith(bytes: number[], decoder: TextDecoder): string | null {
   const view = new NativeUint8Array(bytes.length);
   for (let i = 0; i < bytes.length; i++) view[i] = bytes[i];
   try {
-    const decoder = new NativeTextDecoder(label, bareObject({ fatal: true }));
     return textDecoderDecode(decoder, view);
   } catch {
     return null;
@@ -1302,9 +1319,9 @@ function decodeAs(bytes: number[], label: string): string | null {
  * UTF-8 where there is no declaration, or where the engine may not have seen
  * it: first where it doesn't end in the first piece of a response
  * (`firstPiece` bytes long), after it where it is long; then
- * every other charset the media type names (`charsets.all`). Reading too many
- * ways only costs time; missing the engine's way would leave a call alone.
- * Empty where no reading decodes.
+ * every other charset the media type names (`charsets.all`). Every reading
+ * the engine could make is included; leaving one out would leave a call
+ * alone. Each encoding is read once. Empty where no reading decodes.
  */
 export function xmlReadings(
   bytes: number[],
@@ -1313,8 +1330,18 @@ export function xmlReadings(
   firstPiece = Infinity
 ): string[] {
   const out: string[] = [];
+  // Labels and encodings already read: a media type can name many of each.
+  const labels = new NativeMap<string, true>();
+  const encodings = new NativeMap<string, true>();
   const add = (label: string): void => {
-    const text = decodeAs(bytes, label);
+    if (mapHas(labels, label)) return;
+    mapSet(labels, label, true);
+    const decoder = fatalDecoder(label);
+    if (decoder === null) return;
+    const encoding = textDecoderEncodingOf(decoder);
+    if (mapHas(encodings, encoding)) return;
+    mapSet(encodings, encoding, true);
+    const text = decodeWith(bytes, decoder);
     if (text === null) return;
     for (let i = 0; i < out.length; i++) if (out[i] === text) return;
     arrayPush(out, text);

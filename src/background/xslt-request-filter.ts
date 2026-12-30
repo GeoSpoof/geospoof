@@ -17,8 +17,9 @@
  * order mark, which the engine reads before anything else.
  *
  * A stylesheet that doesn't call it and a page GeoSpoof is off for get the
- * response exactly as it arrived, in the same pieces. Uses the permissions
- * the worker script filter already holds.
+ * response's bytes exactly as they arrived, in the same pieces apart from
+ * `passThroughWrites`. Uses the permissions the worker script filter already
+ * holds.
  */
 import type { Settings } from "@/shared/types/settings";
 import {
@@ -235,6 +236,28 @@ function withByteOrderMark(source: string): Uint8Array {
   out.set(text, 3);
   return out;
 }
+/** Whether `piece` starts with a byte order mark or an XML declaration. */
+function startsWithEncodingMark(piece: Uint8Array): boolean {
+  const [a, b, c] = piece;
+  if ((a === 0xff && b === 0xfe) || (a === 0xfe && b === 0xff)) return true;
+  if (a === 0xef && b === 0xbb && c === 0xbf) return true;
+  return String.fromCharCode(...piece.subarray(0, 5)) === "<?xml";
+}
+/**
+ * The writes that pass a response through: its pieces as they came, empty
+ * ones dropped, with each piece after the first that starts with a byte order
+ * mark or an XML declaration joined to the write before it, so the engine
+ * reads the response's encoding at its start only, as `xmlReadings` does.
+ */
+export function passThroughWrites(pieces: readonly Uint8Array[]): Uint8Array[] {
+  const groups: Uint8Array[][] = [];
+  for (const piece of pieces) {
+    if (piece.length === 0) continue;
+    if (groups.length > 0 && startsWithEncodingMark(piece)) groups[groups.length - 1].push(piece);
+    else groups.push([piece]);
+  }
+  return groups.map((group) => (group.length === 1 ? group[0] : concat(group)));
+}
 function concat(chunks: Uint8Array[]): Uint8Array {
   let length = 0;
   for (const c of chunks) length += c.length;
@@ -296,7 +319,7 @@ function onBeforeXsltRequest(details: XsltRequestDetails): void {
       const body = concat(chunks);
       // Kept to pass the response through in the pieces it came in: the
       // engine reads the XML declaration only in the first.
-      const pieces = chunks.splice(0);
+      const pieces = passThroughWrites(chunks.splice(0));
       const types = responseTypes.get(details.requestId) ?? [];
       responseTypes.delete(details.requestId);
       let rewritten: Uint8Array | null = null;
