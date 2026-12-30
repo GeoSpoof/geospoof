@@ -23,7 +23,7 @@
  * non-strict-mode behaviours.
  */
 
-import { dateStringGrammar, makeDateStringIsLocal } from "@/shared/date-string-zone";
+import { dateStringGrammar, makeDateStringIsLocal, zonedForm } from "@/shared/date-string-zone";
 import { JSONStringify, bareJSON, functionToString, stringReplace } from "@/shared/intrinsics";
 import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 
@@ -446,6 +446,7 @@ function __applyReportedLocale(instance, resolved) {
 /** Source text of the date-string classifier, embedded in the timezone body. */
 const DATE_STRING_IS_LOCAL_SOURCE = functionToString(makeDateStringIsLocal);
 const DATE_STRING_GRAMMAR_SOURCE = functionToString(dateStringGrammar);
+const ZONED_FORM_SOURCE = functionToString(zonedForm);
 
 const SPOOF_TZ_BODY = `
 var __tz_id = __SPOOF_TZ_ID__;
@@ -847,6 +848,7 @@ function __wallClockAt(wall) {
 // by source text so page and worker can't disagree.
 var __dateStringIsLocal = (${DATE_STRING_IS_LOCAL_SOURCE})();
 var __dateGrammar = (${DATE_STRING_GRAMMAR_SOURCE})(OrigDateParse);
+var __zonedForm = ${ZONED_FORM_SOURCE};
 function __isAmbiguousDateString(str) {
   return __dateStringIsLocal(__dateGrammar, str, __i_stringCharCodeAt);
 }
@@ -902,21 +904,46 @@ function __realOffsetEast(date) {
 }
 
 // ms to add to an epoch so a real-zone interpretation becomes a spoofed-zone
-// one. Mirrors computeEpochAdjustment: resolve real + spoofed offsets at the
-// same (full) precision, refine once for DST boundaries. No truncation here —
-// both engines' constructors interpret local time at full precision; only
-// getTimezoneOffset rounds, and it does so on its own path.
-function __computeEpochAdjustment(parsedDate) {
-  var realOffset = -__realOffsetEast(parsedDate); // minutes, positive = west, full precision
-  var utcEpoch = __i_dateGetTime(parsedDate) + realOffset * 60000;
-  var est = __offsetAt(utcEpoch, 0);
-  var spoofedOffset = __offsetAt(utcEpoch - est * 60000, est);
-  if (spoofedOffset !== est) {
-    spoofedOffset = __offsetAt(utcEpoch - spoofedOffset * 60000, spoofedOffset);
-  }
-  return __i_mathRound((-spoofedOffset - realOffset) * 60000);
+// one. Twin of computeEpochAdjustment: the wall clock the string named, from
+// the parsed instant at the real offset it was read with (full precision), then
+// resolved in the spoofed zone as the constructor's components are.
+function __computeEpochAdjustment(parsedDate, source) {
+  var east = __realOffsetEast(parsedDate); // minutes, positive = east, full precision
+  var parsed = __i_dateGetTime(parsedDate);
+  var wall = parsed + east * 60000;
+  if (source !== undefined) wall = __wallInRealGap(parsed, wall, east, source);
+  return __i_mathRound(__spoofedLocalToUtc(wall) - parsed);
 }
-
+// The real zone's offset (minutes east, full precision) at the instant ms,
+// taken at the nearer end of the time range past it.
+function __realOffsetEastAt(ms) {
+  var c = ms > __MAX_TIME ? __MAX_TIME : ms < -__MAX_TIME ? -__MAX_TIME : ms;
+  return __realOffsetEastFor(new OrigDate(c), __getRealTzId());
+}
+// The wall clock a local string named where the real zone skipped it: the
+// instant after the gap maps back to a wall clock as much later as the gap is
+// wide, and the string after the gap names the same instant. The string's own
+// fields read as UTC (__zonedForm) say which of the two it named. Twin of
+// wallInRealGap; nothing here runs unless the real offset changed within a day.
+function __wallInRealGap(parsed, wall, east, source) {
+  var dayBefore = parsed - 86400000;
+  if (dayBefore >= -__MAX_TIME && -__i_call(origGTZO, new OrigDate(dayBefore)) === -__i_call(origGTZO, new OrigDate(parsed))) {
+    return wall;
+  }
+  var skipped = east - __realOffsetEastAt(dayBefore);
+  if (!(skipped > 0)) return wall;
+  var before = __realOffsetEastAt(parsed - skipped * 60000);
+  if (!(before < east)) return wall;
+  var other = parsed + before * 60000;
+  for (var k = 0; ; k++) {
+    var zoned = __zonedForm(source, k, __i_stringCharCodeAt, __i_stringSubstring);
+    if (zoned === undefined) return wall;
+    if (zoned === "" || __isAmbiguousDateString(zoned)) continue;
+    var time = __i_dateGetTime(new OrigDate(zoned));
+    if (__i_mathAbs(time - other) < 1) return other;
+    if (__i_mathAbs(time - wall) < 1) return wall;
+  }
+}
 // The receiver rule, twin of date-receiver.ts: the captured getTime decides
 // whether a value is a Date; only its TypeError (by prototype identity) means
 // "not a Date", anything else propagates.
@@ -975,23 +1002,25 @@ function __spoofedDateParse(input) {
   var epoch = OrigDateParse(str);
   if (__i_globalIsNaN(epoch)) return NaN;
   if (__isAmbiguousDateString(str)) {
-    return epoch + __computeEpochAdjustment(new OrigDate(epoch));
+    return epoch + __computeEpochAdjustment(new OrigDate(epoch), str);
   }
   return epoch;
 }
 // The instant whose spoofed wall clock is rawLocal (that wall clock as if it
-// were UTC), refined once for DST. Twin of spoofedLocalToUtc.
+// were UTC), as ECMA-262's UTC(t) gives it: a wall clock a transition repeats
+// means the earlier instant; one it skips is read at the offset before the
+// transition. Twin of spoofedLocalToUtc.
 function __spoofedLocalToUtc(rawLocal) {
   if (rawLocal !== rawLocal) return NaN;
-  var est = __offsetAt(rawLocal, 0);
-  var offset = __offsetAt(rawLocal - est * 60000, est);
-  var utcEpoch = rawLocal - offset * 60000;
-  var refined = __offsetAt(utcEpoch, offset);
-  if (refined !== offset) {
-    offset = refined;
-    utcEpoch = rawLocal - offset * 60000;
-  }
-  return utcEpoch;
+  var before = __offsetAt(rawLocal - 86400000, 0);
+  var after = __offsetAt(rawLocal + 86400000, 0);
+  if (before === after) return rawLocal - before * 60000;
+  var early = rawLocal - before * 60000;
+  var late = rawLocal - after * 60000;
+  var earlyHolds = __offsetAt(early, before) === before;
+  var lateHolds = __offsetAt(late, after) === after;
+  if (lateHolds && !(earlyHolds && early < late)) return late;
+  return early;
 }
 
 function SpoofedDate() {
@@ -1024,7 +1053,7 @@ function SpoofedDate() {
       var parsed = new OrigDate(a);
       if (__i_globalIsNaN(__i_dateGetTime(parsed))) return construct([a]);
       if (__isAmbiguousDateString(a)) {
-        return construct([__i_dateGetTime(parsed) + __computeEpochAdjustment(parsed)]);
+        return construct([__i_dateGetTime(parsed) + __computeEpochAdjustment(parsed, a)]);
       }
       return construct([a]);
     }
