@@ -145,6 +145,8 @@ The adjustment needs the offset of the zone the realm's own `Date` parses in. Ea
 | `Date.prototype.toJSON`                | **Not overridden** — delegates to toISOString, true UTC epoch preserved                                                                                  |
 | `Date.prototype.getUTC*` (all eight)   | **Not overridden** — UTC surfaces, true UTC values preserved                                                                                             |
 
+The zone name `toString` and `toTimeString` print in parentheses is the one the browser itself prints in the spoofed zone, which isn't the instant's own `Intl` name. V8, SpiderMonkey and JavaScriptCore all print the zone's name as it is named today, standard or daylight by whether the instant is in daylight time, and where today's zone has no such name its standard offset (`GMT±hh:mm`). V8 also decides daylight time before 1970 and after 2038 at the same date in an equivalent year between 2008 and 2037. `src/shared/zone-name.ts` follows that, deciding daylight time by the instant's `Intl` name where it is one of this year's two and by the offsets a year either side where it isn't. A zone `Intl` names only by its offset today prints today's offset in every year, and a zone with no daylight time today takes its daylight name from a past summer only while the zone was named then as it is today. The lowest offset a year either side is kept per 30-day span, so naming a date costs one or two `Intl` reads, as for a recent date, and the past summer's name is looked for once per realm. The worker payload embeds the same function by source text.
+
 Every override of these methods answers as the browser does where the answer has no zone in it: with protection off, for a receiver that isn't a Date (the browser's own error, before any argument is read), and for an Invalid Date (`NaN`, `"Invalid Date"`; the setters convert their arguments first, as natively, and `toLocale*` reads none). Everywhere else the answer is spoofed, and nothing in a spoofing step is caught: a failure there, such as running out of stack, reaches the page as the error it is rather than as the browser's own answer. The same holds for `document.lastModified`, `navigator.language` and `navigator.languages`, and in workers.
 
 ### Sub-minute historical offsets
@@ -595,7 +597,7 @@ Pure utility functions (no side effects on globals):
 
 - `getIntlBasedOffset(date, timezoneId, fallback)` — Resolve UTC offset via `Intl.DateTimeFormat` with `shortOffset`
 - `formatGMTOffset(offsetMinutes)` — Convert offset to `GMT±HHMM` string, in whole minutes truncated toward zero as every engine prints it
-- `getLongTimezoneName(date, timezoneId)` — Extract long timezone name (e.g. "Pacific Daylight Time")
+- `getLongTimezoneName(date, timezoneId)` — The zone name `toString` prints for a date (e.g. "Pacific Daylight Time"), as the engine names it (`src/shared/zone-name.ts`)
 - `isAmbiguousDateString(str)` — Whether this engine reads the string as local time (`src/shared/date-string-zone.ts`)
 - `computeEpochAdjustment(parsedDate, timezoneId, fallback, source?)` — Compute the ms adjustment that turns a local string's real-zone instant into the spoofed zone's, through `spoofedLocalToUtc`
 - `parseGMTOffset(gmtString)` — Parse `GMT+5:30` style strings to minutes

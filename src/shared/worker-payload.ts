@@ -25,6 +25,7 @@
 
 import { dateStringGrammar, makeDateStringIsLocal, zonedForm } from "@/shared/date-string-zone";
 import { JSONStringify, bareJSON, functionToString, stringReplace } from "@/shared/intrinsics";
+import { makeZoneNamer } from "@/shared/zone-name";
 import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 
 /**
@@ -447,6 +448,8 @@ function __applyReportedLocale(instance, resolved) {
 const DATE_STRING_IS_LOCAL_SOURCE = functionToString(makeDateStringIsLocal);
 const DATE_STRING_GRAMMAR_SOURCE = functionToString(dateStringGrammar);
 const ZONED_FORM_SOURCE = functionToString(zonedForm);
+/** Source text of the zone namer, embedded in the timezone body. */
+const ZONE_NAMER_SOURCE = functionToString(makeZoneNamer);
 
 const SPOOF_TZ_BODY = `
 var __tz_id = __SPOOF_TZ_ID__;
@@ -710,13 +713,30 @@ if (typeof __origGetYear === "function") {
 }
 
 // --- Date.prototype.toString / toTimeString / toDateString ---
-function getLongTzName(d) {
-  var f = __formatter("long", { timeZone: __tz_id, timeZoneName: "long" });
-  var p = __i_formatToParts(f, d);
+// The zone name the engine itself would print in the spoofed zone: the page
+// realm's namer (src/shared/zone-name.ts), embedded by source text. Built at
+// first use, when the rest of the payload has run.
+var __zoneNamer;
+function __timeZoneNamePart(f, t) {
+  var p = __i_formatToParts(f, new OrigDate(t));
   for (var i = 0; i < p.length; i++) {
     if (p[i].type === "timeZoneName") return p[i].value;
   }
-  return __tz_id;
+  return "";
+}
+function getLongTzName(d) {
+  if (__zoneNamer === undefined) {
+    var long = __formatter("long", { timeZone: __tz_id, timeZoneName: "long" });
+    var longOffset = __formatter("longOffset", { timeZone: __tz_id, timeZoneName: "longOffset" });
+    __zoneNamer = (${ZONE_NAMER_SOURCE})(
+      function (t) { return __timeZoneNamePart(long, t); },
+      function (t) { return __offsetAt(t, 0); },
+      function (t) { return __timeZoneNamePart(longOffset, t); },
+      __dateGrammar === 1, // V8
+      __i_dateGetTime(new OrigDate())
+    );
+  }
+  return __zoneNamer(__i_dateGetTime(d));
 }
 
 // Every engine prints this offset as whole minutes truncated toward zero, even

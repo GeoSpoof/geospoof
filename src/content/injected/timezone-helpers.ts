@@ -29,6 +29,7 @@ import {
   mapSet,
 } from "@/shared/intrinsics";
 import { dateStringGrammar, makeDateStringIsLocal, zonedForm } from "@/shared/date-string-zone";
+import { makeZoneNamer, type ZoneNamer } from "@/shared/zone-name";
 import type { TimezoneData } from "./types";
 import {
   OriginalDate,
@@ -529,13 +530,38 @@ export function offsetAt(ms: number, timezoneId: string, fallbackOffset: number)
   return getIntlBasedOffset(new OriginalDate(clamped), timezoneId, fallbackOffset);
 }
 
-/** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
+const longOffsetFormatters = new NativeMap<string, Intl.DateTimeFormat>();
+const zoneNamers = new NativeMap<string, ZoneNamer>();
+
+function timeZoneNamePart(formatter: Intl.DateTimeFormat, t: number): string {
+  const parts = dateTimeFormatFormatToParts(formatter, new OriginalDate(t));
+  const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
+  return tzPart?.value ?? "";
+}
+
+/**
+ * The zone name `toString` and `toTimeString` print for a date (e.g. "Pacific
+ * Daylight Time"): the name the engine itself would print in that zone
+ * (`src/shared/zone-name.ts`).
+ */
 export function getLongTimezoneName(date: Date, timezoneId: string): string {
   // No fallback (see getIntlBasedOffset): an answer here is always the engine's.
-  const formatter = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
-  const parts = dateTimeFormatFormatToParts(formatter, date);
-  const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
-  return tzPart?.value ?? timezoneId;
+  let namer = mapGet(zoneNamers, timezoneId);
+  if (!namer) {
+    const long = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
+    const longOffset = formatterFor(longOffsetFormatters, timezoneId, {
+      timeZoneName: "longOffset",
+    });
+    namer = makeZoneNamer(
+      (t) => timeZoneNamePart(long, t),
+      (t) => offsetAt(t, timezoneId, 0),
+      (t) => timeZoneNamePart(longOffset, t),
+      dateGrammar === 1, // V8
+      dateGetTime(new OriginalDate())
+    );
+    mapSet(zoneNamers, timezoneId, namer);
+  }
+  return namer(dateGetTime(date));
 }
 
 // ── Date constructor helpers ─────────────────────────────────────────

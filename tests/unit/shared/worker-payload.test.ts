@@ -95,6 +95,12 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
     expect(new D("2020-01-01T12:00:00").getTime()).toBe(Date.UTC(2020, 0, 1, 17, 0, 0));
   });
 
+  it("prints the zone's own name in years Intl names only by offset", () => {
+    const { Date: D } = spoofedDateInRealm("America/New_York");
+    expect(new D(Date.UTC(1800, 0, 15, 12)).toString()).toMatch(/\(Eastern Standard Time\)$/);
+    expect(new D(Date.UTC(1943, 6, 15, 12)).toTimeString()).toMatch(/\(Eastern Daylight Time\)$/);
+    expect(new D(8.64e15).toString()).toMatch(/\(Eastern Daylight Time\)$/);
+  });
   it("reads a repeated hour as the earlier instant and a skipped one after the gap", () => {
     const { Date: D } = spoofedDateInRealm("America/New_York");
     type Ctor = new (...a: number[]) => Date;
