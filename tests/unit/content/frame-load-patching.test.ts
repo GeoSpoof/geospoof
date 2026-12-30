@@ -1,7 +1,6 @@
 /**
- * Firefox: a frame whose document the engine replaced with one of its own,
- * where no content script runs (a failed XSLT transform), is patched from the
- * parent when the frame loads.
+ * Firefox: a frame is patched from the parent when it loads, which covers a
+ * document the engine put there itself (after a failed XSLT transform).
  *
  * jsdom stands in for the replaced document with a frame nothing has patched
  * yet: made, and loaded, before the listener is installed, and read with the

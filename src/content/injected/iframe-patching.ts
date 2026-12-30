@@ -1141,12 +1141,11 @@ export function installPluginFramePatching(win: Window): void {
 }
 
 /**
- * Firefox: when a frame's XSLT transform fails, the engine shows a document it
- * builds itself, and no content script of the extension runs there. So when a
- * frame (or an `<object>` / `<embed>`) loads, each same-origin child frame of
- * `win` is patched from here; a document seen before is left as it is
- * (`realm-guard.ts`). `load` doesn't reach the window, so this listens on the
- * document, first, from `document_start`.
+ * Firefox: when a frame (or an `<object>` / `<embed>`) loads, each same-origin
+ * child frame of `win` is patched from here, which covers the document Firefox
+ * shows in a frame whose XSLT transform failed. A document seen before is left
+ * as it is (`realm-guard.ts`). `load` doesn't reach the window, so this listens
+ * on the document, first, from `document_start`.
  */
 export function installFrameLoadPatching(win: Window): void {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
