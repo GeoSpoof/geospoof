@@ -36,6 +36,9 @@ const close = (d: string) => `setTimeout(function(){${d}.close()},2500)`;
 /** A frame `w` of the case's document, opened and written by the case's script. */
 const parts = (get: string, tag: string, pre = "") =>
   `<iframe id="w"></iframe><script>{${pre}var f=document.getElementById('w');var d=${get};d.open();d.write('<div>');setTimeout(function(){d.write(${esc(root(tag) + "</div>")})},50);${close("d")}}</script>`;
+/** As `parts`, into a frame that was opened, written and closed once before. */
+const again = (tag: string, pre = "") =>
+  `<iframe id="w"></iframe><script>{${pre}var d=frames[0].document;d.open();d.write('<p>x</p>');d.close();setTimeout(function(){d.open();d.write('<div>');setTimeout(function(){d.write(${esc(root(tag) + "</div>")})},50);${close("d")}},200)}</script>`;
 /** Listeners of the page's that stop every event GeoSpoof could follow, on window `w`. */
 const STOP = (w: string) =>
   `${w}.addEventListener('error',function(e){if(e.target&&e.target.localName==='script')e.stopImmediatePropagation()},true);` +
@@ -191,6 +194,10 @@ const GROUPS: Record<string, Record<string, Case>> = {
     },
     performanceReplacedThroughFrames: {
       body: `<script>window.performance={}</script>${parts("frames[0].document", "performanceReplacedThroughFrames")}`,
+    },
+    writtenBefore: { body: again("writtenBefore") },
+    writtenBeforePerformanceReplaced: {
+      body: again("writtenBeforePerformanceReplaced", "frames[0].performance={};"),
     },
   },
   "page listeners that stop events": {

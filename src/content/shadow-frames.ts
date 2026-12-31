@@ -135,6 +135,8 @@ interface LoadState {
   inWrite: number;
   /** Looked through since it last started loading. */
   swept: boolean;
+  /** A write was reported since it last started loading. */
+  reported: boolean;
   /** Observed with `characterData` too. */
   text: boolean;
 }
@@ -166,8 +168,8 @@ interface LoadState {
  * Rule 6. A `document.write` that may declare a root, or `close` (the injected
  * script's "b" and "a" requests): the elements its records name are its chain;
  * after it, that chain and the document's last chain are looked up again. The
- * first such write in a document starts its chain with every element there
- * without a root, since the writes before it weren't reported.
+ * first such write in each load of a document starts its chain with every
+ * element there without a root, since the writes before it weren't reported.
  * Rule 7. At each `readystatechange` and `close` ("c"), the window list and the
  * write chain; when the document stops loading, once more everything in it
  * and in the roots in it.
@@ -204,6 +206,7 @@ export function installShadowFrameWatch(
         writeNew: null,
         inWrite: 0,
         swept: false,
+        reported: false,
         text: false,
       };
       states.set(doc, state);
@@ -356,9 +359,13 @@ export function installShadowFrameWatch(
     tasks.port2.postMessage(0);
   };
 
-  /** A document that started loading, or loads again after `document.open`. */
-  const startLoading = (doc: Document): LoadState => {
+  /**
+   * A document that started loading, or loads again after `document.open`
+   * (`again`, or once it was looked through at its last end of loading).
+   */
+  const startLoading = (doc: Document, again = false): LoadState => {
     const state = stateOf(doc);
+    if (again || state.swept) state.reported = false;
     state.swept = false;
     if (!state.text) {
       state.text = true;
@@ -549,8 +556,6 @@ export function installShadowFrameWatch(
     if (state && state.win.length) queueTask(doc);
   };
 
-  /** Documents a write was reported for. */
-  const reportedWrites = new WeakSet<Document>();
   const fillWriteChain = (doc: Document, state: LoadState): void => {
     const all = doc.getElementsByTagName("*");
     for (let i = 0; i < all.length; i++) {
@@ -580,13 +585,13 @@ export function installShadowFrameWatch(
       flush();
       if (data === "o") {
         addListeners(doc);
-        if (loading(doc)) startLoading(doc);
+        if (loading(doc)) startLoading(doc, true);
       } else if (data === "b") {
-        // The first write reported for a document (one that may declare a
-        // root): earlier writes went unreported, so what they made starts as
-        // its write chain.
-        if (!reportedWrites.has(doc)) {
-          reportedWrites.add(doc);
+        // The first write reported in this load of the document (one that may
+        // declare a root): earlier writes went unreported, so what they made
+        // starts as its write chain.
+        if (!state.reported) {
+          state.reported = true;
           if (loading(doc)) fillWriteChain(doc, state);
         }
         state.inWrite++;

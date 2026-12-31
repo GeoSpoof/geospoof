@@ -245,6 +245,28 @@ describe("rule 6: writes", () => {
     await microtasks();
     expect(same(handed, windows(frameNamed))).toBe(true);
   });
+
+  test("each load of a document starts its chain again at its first reported write", async () => {
+    stop = installShadowFrameWatch(names, lookup);
+    // A first load with a reported write, to its end.
+    ask(window, "b");
+    ask(window, "a");
+    setReadyState(document, "complete");
+    ask(window, "c");
+    await tasks();
+    // Opened again: a host from a write that wasn't reported, then one that was.
+    setReadyState(document, "loading");
+    ask(window, "o");
+    const host = div();
+    document.body.append(host);
+    await tasks();
+    const frame = parserRoot(host);
+    reveal(host, frame);
+    ask(window, "b");
+    ask(window, "a");
+    await microtasks();
+    expect(same(handed, windows(frame))).toBe(true);
+  });
 });
 
 describe("rule 7: the end of loading", () => {
