@@ -442,10 +442,10 @@ export function installInsertionWrappers(
   // wouldn't (and asks no Trusted Types policy), and an open is reported
   // before any of the input is parsed. Once that leaves the document loading,
   // the writes that follow in the same script go on at the parser's insertion
-  // point until `close`, so they skip it (`writingInto`). Otherwise (on
-  // Safari, which keeps the listeners) a write after which the document has a
-  // new root element, or is loading when it wasn't, is reported once it
-  // returns.
+  // point until `close`, so they skip it (`writingInto`). On Safari, where
+  // WebKit runs the extension's scripts again in the document a write opened
+  // (above), a write after which the document has a new root element, or is
+  // loading when it wasn't, is reported once it returns.
   const nativeWrite = document && (document as Record<string, unknown>).write;
   let writingInto: unknown = null;
   const forget = (): void => {
