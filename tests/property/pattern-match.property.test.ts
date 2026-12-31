@@ -128,14 +128,15 @@ describe("matchesPatternList — Property 3: scheme defaulting", () => {
 
 // ───────────── Property 4: port specificity / defaulting (Req 2.4, 4.5) ─────────────
 
+/** Any port, with http's and https's defaults (which the URL parser drops) often. */
+const portArb = fc.oneof(fc.constantFrom(80, 443), fc.integer({ min: 1, max: 65535 }));
+
 describe("matchesPatternList — Property 4: port semantics", () => {
   test("a specified port matches only that port", () => {
     fc.assert(
       fc.property(
         validDomainArb,
-        fc
-          .tuple(fc.integer({ min: 1, max: 65535 }), fc.integer({ min: 1, max: 65535 }))
-          .filter(([a, b]) => a !== b),
+        fc.tuple(portArb, portArb).filter(([a, b]) => a !== b),
         (d, [port, otherPort]) => {
           const pattern = `${d}:${port}`;
           expect(matchesPatternList(`http://${d}:${port}/`, [pattern])).toBe(true);

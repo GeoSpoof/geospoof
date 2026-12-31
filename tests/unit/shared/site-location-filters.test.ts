@@ -80,7 +80,7 @@ const deny = (name: string, list: string[], sites: string[], expected: SiteFilte
 });
 
 /**
- * The 51 rows of geospoof-ios `SiteLocationFiltersHintTests.swift`, in order.
+ * The first 54 rows of geospoof-ios `SiteLocationFiltersHintTests.swift`, in order.
  * Swift's hints map to outcomes: `allowlistNone` and `denylistCovered` →
  * "off"; `allowlistPartial` and `denylistPartial` → "somePages"; a site with
  * no hint → "on", or "skipped" where the TS check doesn't look (a wildcard
@@ -139,6 +139,15 @@ const SWIFT_ROWS: Row[] = [
   allow("any port covers a port", ["localhost"], ["localhost:3000"], ["on"]),
   allow("the same port covers", ["localhost:3000"], ["localhost:3000"], ["on"]),
   allow("another port misses", ["localhost:3000"], ["localhost:8080"], ["off"]),
+  // The probe is https on 443, so a default port written out matches it.
+  deny("port 443 matches the https probe", ["example.com:443"], ["example.com"], ["off"]),
+  deny(
+    "https on port 443 matches the https probe",
+    ["https://example.com:443"],
+    ["example.com"],
+    ["off"]
+  ),
+  deny("port 80 misses the https probe", ["example.com:80"], ["example.com"], ["somePages"]),
 
   // Paths: an entry with a path reaches part of the site; /* is every path.
   allow("a path entry is partial", ["twitch.tv/videos/*"], ["twitch.tv"], ["somePages"]),
@@ -206,9 +215,9 @@ const SWIFT_ROWS: Row[] = [
   ),
 ];
 
-describe("siteFilterOutcome: the app's 51 Site Filters hint rows", () => {
+describe("siteFilterOutcome: the app's first 54 Site Filters hint rows", () => {
   it("ports every row", () => {
-    expect(SWIFT_ROWS).toHaveLength(51);
+    expect(SWIFT_ROWS).toHaveLength(54);
   });
 
   it.each(SWIFT_ROWS.map((row) => [row.name, row] as const))("%s", (_name, row) => {

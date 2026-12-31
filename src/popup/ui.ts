@@ -9,7 +9,7 @@ import type { AccuracySetting } from "@/shared/types/settings";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { t } from "./i18n";
-
+import { renderPlace } from "./place-lines";
 /** Append a label/value row (mirrors the native iOS `LabeledRow`). */
 function appendDetailRow(container: HTMLElement, label: string, value: string): void {
   const row = document.createElement("div");
@@ -447,23 +447,13 @@ export function updateStatusBadge(enabled: boolean): void {
   }
 }
 
-export function displayLocation(location: Location, locationName: LocationName | null): void {
-  const nameEl = document.getElementById("locationName");
-  const coordsEl = document.getElementById("locationCoords");
-
-  if (nameEl) {
-    if (locationName && locationName.displayName) {
-      nameEl.textContent = locationName.displayName;
-    } else if (locationName && locationName.city) {
-      nameEl.textContent = `${locationName.city}, ${locationName.country}`;
-    } else {
-      nameEl.textContent = t("location_custom") || "Custom Location";
-    }
-  }
-
-  if (coordsEl) {
-    coordsEl.textContent = `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`;
-  }
+/** The chosen location's name, address and coordinates (place-lines.ts). */
+export function displayLocation(
+  location: Location,
+  locationName: LocationName | null,
+  showAddress: boolean
+): void {
+  renderPlace(location, locationName, showAddress);
 }
 
 /** Helper to clear all children from an element */
