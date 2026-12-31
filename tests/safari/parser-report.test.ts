@@ -1,13 +1,13 @@
 /**
- * Safari: WebKit runs a frame's content scripts again in a new world after
- * `document.open`, so the injected script's parser requests ("b", "a", "o",
- * "c") also go to its parent's world, or to the top's where the parent is
- * cross-origin (`content/injected/channel.ts`). The parent's `performance` is
- * read through this window's own getters, never the parent's property.
+ * Safari: the injected script's requests to its content script
+ * (`content/injected/channel.ts`) go to the window itself, which a page can't
+ * replace: WebKit runs a frame's scripts again after `document.open`, after the
+ * page's own code may have replaced the frame's `performance`, and keeps the
+ * window's listeners through `document.open`.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { presetChannel } from "../helpers/channel";
-import { parentGetter, performanceGetter, resetGetters, standIn } from "../helpers/parser-requests";
+import { WATCH_EVENT, presetChannel } from "../helpers/channel";
+import { performanceGetter, resetGetters, standIn } from "../helpers/parser-requests";
 
 vi.mock("@/shared/intrinsics", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/shared/intrinsics")>();
@@ -17,72 +17,46 @@ vi.mock("@/shared/intrinsics", async (importOriginal) => {
   };
 });
 
-const realTop = Object.getOwnPropertyDescriptor(window, "top")!;
+const listeners: Array<() => void> = [];
 afterEach(() => {
   resetGetters();
-  Object.defineProperty(window, "top", realTop);
+  for (const remove of listeners.splice(0)) remove();
 });
 
-/**
- * Load the channel as a frame's script: `parent` is a stand-in window whose
- * performance the getter gives (or refuses, cross-origin), and whose own
- * `performance` property is an object of the page's.
- */
-async function load(options: { parent: "same" | "cross" | "self"; top?: boolean }) {
-  const own = standIn();
-  const parent = standIn();
-  const pageObject = standIn();
-  const top = standIn();
-  const fakeParent = { performance: pageObject.target };
-  const fakeTop = { performance: pageObject.target };
-  performanceGetter.mockImplementation(function (this: unknown) {
-    if (this === fakeParent) {
-      if (options.parent === "cross") throw new DOMException("x", "SecurityError");
-      return parent.target as unknown as Performance;
-    }
-    if (this === fakeTop) return top.target as unknown as Performance;
-    return own.target as unknown as Performance;
-  });
-  parentGetter.mockReturnValue(
-    (options.parent === "self" ? window : fakeParent) as unknown as Window
-  );
-  Object.defineProperty(window, "top", {
-    get: () => (options.parent === "self" ? window : options.top ? fakeTop : fakeParent),
-    configurable: true,
-  });
-  vi.resetModules();
-  presetChannel();
-  const channel = await import("@/content/injected/channel");
-  return { channel, own: own.got, parent: parent.got, pageObject: pageObject.got, top: top.got };
+/** What the window receives under the request name. */
+function onWindow(): Array<[string, unknown]> {
+  const got: Array<[string, unknown]> = [];
+  const listener = (e: Event): void => {
+    got.push([(e as MessageEvent).data as string, (e as MessageEvent).source]);
+  };
+  window.addEventListener(WATCH_EVENT, listener);
+  listeners.push(() => window.removeEventListener(WATCH_EVENT, listener));
+  return got;
 }
-const datas = (got: Array<[string, unknown]>): string[] => got.map(([data]) => data);
 
-describe("Safari parser reports", () => {
-  test("go to the parent's real performance as well, and never to its property", async () => {
-    const { channel, own, parent, pageObject } = await load({ parent: "same" });
-    for (const data of ["b", "a", "o", "c"]) channel.request(window, data);
-    expect(datas(own)).toEqual(["b", "a", "o", "c"]);
-    expect(datas(parent)).toEqual(["b", "a", "o", "c"]);
-    expect(pageObject).toEqual([]);
+describe("Safari requests", () => {
+  test("go to the window, whatever its performance is", async () => {
+    const performance = standIn();
+    performanceGetter.mockReturnValue(performance.target as unknown as Performance);
+    vi.resetModules();
+    presetChannel();
+    const channel = await import("@/content/injected/channel");
+    const got = onWindow();
+    for (const data of ["w", "b", "a", "o", "c"]) channel.request(window, data);
+    expect(got).toEqual(["w", "b", "a", "o", "c"].map((data) => [data, window]));
+    expect(performance.got).toEqual([]);
   });
-  test("watch requests stay with this window's own world", async () => {
-    const { channel, own, parent } = await load({ parent: "same" });
-    channel.request(window, "w");
-    expect(datas(own)).toEqual(["w"]);
-    expect(parent).toEqual([]);
-  });
-  test("a cross-origin parent: the top's world instead", async () => {
-    const { channel, parent, top, pageObject } = await load({ parent: "cross", top: true });
+
+  test("still go to the window when the frame's performance was replaced before this script ran", async () => {
+    performanceGetter.mockImplementation(() => {
+      throw new TypeError("no getter");
+    });
+    vi.resetModules();
+    presetChannel();
+    const channel = await import("@/content/injected/channel");
+    const got = onWindow();
     channel.request(window, "b");
-    expect(parent).toEqual([]);
-    expect(datas(top)).toEqual(["b"]);
-    expect(pageObject).toEqual([]);
-  });
-  test("the top window reports to no one else", async () => {
-    const { channel, own, parent, top } = await load({ parent: "self" });
-    channel.request(window, "b");
-    expect(datas(own)).toEqual(["b"]);
-    expect(parent).toEqual([]);
-    expect(top).toEqual([]);
+    channel.request(window, "a");
+    expect(got.map(([data]) => data)).toEqual(["b", "a"]);
   });
 });

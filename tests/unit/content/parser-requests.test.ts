@@ -3,8 +3,8 @@
  * is fed (`content/shadow-frames.ts`, rules 6 to 8): "b" and "a" around a
  * `write` or `writeln` that may declare a shadow root and around `close`, "o"
  * after `document.open`, "c" after `close`, each on this window's
- * `performance` with the document's window as `source`. Outside Safari
- * nothing goes to a parent.
+ * `performance` with the document's window as `source`. Nothing goes to a
+ * parent.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { presetChannel } from "../../helpers/channel";

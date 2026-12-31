@@ -15,7 +15,7 @@
  * listeners belong to this world. The handover is a `MessageEvent` under this
  * document's private name (`shared/channel.ts`) whose `source` is the frame's
  * window; the injected script's requests come back the same way, on
- * `performance` (`content/injected/channel.ts`).
+ * `performance`, or on Safari on the window (`content/injected/channel.ts`).
  *
  * Not installed in cross-origin frame contexts, where iframe patching isn't
  * either (`shared/frame-context.ts`).
@@ -608,7 +608,7 @@ export function installShadowFrameWatch(
       // A window that is gone.
     }
   };
-  const requests: EventTarget | undefined = window.performance;
+  const requests: EventTarget | undefined = __SAFARI__ ? window : window.performance;
   if (typeof requests?.addEventListener === "function") {
     requests.addEventListener(names.watch, onRequest, true);
   }

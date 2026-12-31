@@ -623,8 +623,6 @@ function windowGetter<T>(key: string): ((self: unknown) => T) | undefined {
 }
 /** The `performance` getter of this realm's window. */
 export const windowPerformanceOf = windowGetter<Performance>("performance");
-/** The `parent` getter of this realm's window. */
-export const windowParentOf = windowGetter<Window | null>("parent");
 export const nodeTypeOf = getter<number>(
   typeof Node === "function" ? Node.prototype : undefined,
   "nodeType"

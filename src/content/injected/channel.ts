@@ -35,7 +35,6 @@ import {
   eventTargetDispatchEvent,
   eventTargetRemoveEventListener,
   messageEventSource,
-  windowParentOf,
   windowPerformanceOf,
 } from "@/shared/intrinsics";
 
@@ -103,57 +102,32 @@ export function openFrameChannel(receive: (win: Window) => void): void {
   if (!__SAFARI__) afterDocumentOpen(() => eventTargetAddEventListener(window, name, listener));
 }
 /**
- * This closure's window's `performance`, read once at init with its own
- * getter: an `EventTarget` both worlds share, which `document.open` doesn't
- * clear, and which no page listener has a private name on.
+ * Where this closure's requests go, read once at init: an `EventTarget` both
+ * worlds share, which `document.open` doesn't clear, and which no page
+ * listener has a private name on. Outside Safari, this window's `performance`,
+ * read with its own getter (`document.open` clears the window's listeners
+ * there). On Safari, which keeps them, the window itself, which a page can't
+ * replace: WebKit runs a frame's scripts again after `document.open`, after
+ * the page's own code may have replaced the frame's `performance`.
  */
-let ownPerformance: Performance | null | undefined;
-function requestTarget(): Performance | null {
-  if (ownPerformance === undefined) {
-    try {
-      ownPerformance = windowPerformanceOf ? windowPerformanceOf(window) : null;
-    } catch {
-      ownPerformance = null;
+let ownTarget: EventTarget | null | undefined;
+function requestTarget(): EventTarget | null {
+  if (ownTarget === undefined) {
+    if (__SAFARI__) {
+      ownTarget = window;
+    } else {
+      try {
+        ownTarget = windowPerformanceOf ? windowPerformanceOf(window) : null;
+      } catch {
+        ownTarget = null;
+      }
     }
   }
-  return ownPerformance;
+  return ownTarget;
 }
 // Read now, while no page script has run.
 requestTarget();
-/**
- * Safari: where the parser's requests also go. WebKit runs a frame's content
- * scripts again in a new world after `document.open`, which misses what came
- * before it, so these requests also reach the parent's world, which stays: or,
- * where the parent is cross-origin, the top's (the top of a frame this script
- * patches frames in is always readable, `shared/frame-context.ts`). Read once,
- * now, through this window's own `parent` and `performance` getters, so a page
- * that replaced the parent's `performance` property isn't consulted. Null in the
- * top window, and where neither can be read.
- */
-let reportPerformance: Performance | null = null;
-function reportTarget(): Performance | null {
-  if (!windowParentOf || !windowPerformanceOf) return null;
-  let parent: Window | null = null;
-  try {
-    parent = windowParentOf(window);
-  } catch {
-    return null;
-  }
-  if (!parent || parent === window) return null;
-  try {
-    return windowPerformanceOf(parent);
-  } catch {
-    // A cross-origin parent.
-  }
-  try {
-    const top = window.top;
-    return top && top !== window && top !== parent ? windowPerformanceOf(top) : null;
-  } catch {
-    return null;
-  }
-}
-if (__SAFARI__) reportPerformance = reportTarget();
-function dispatchRequest(target: Performance, win: Window, data: string): void {
+function dispatchRequest(target: EventTarget, win: Window, data: string): void {
   try {
     eventTargetDispatchEvent(
       target,
@@ -171,13 +145,9 @@ function dispatchRequest(target: Performance, win: Window, data: string): void {
  * (`content/shadow-frames.ts`): "w" watch a realm this script patched that runs
  * no content script of its own; "b" and "a" a `write`, `writeln` or `close`
  * starts and ended; "o" `document.open` ran; "c" `close` ran. The event goes to
- * `performance`, where only the content script listens under the name.
+ * `requestTarget()`, where only the content script listens under the name.
  */
 export function request(win: Window, data: string): void {
   const target = requestTarget();
-  if (!NativeMessageEvent) return;
-  if (target) dispatchRequest(target, win, data);
-  if (__SAFARI__ && reportPerformance && data !== "w") {
-    dispatchRequest(reportPerformance, win, data);
-  }
+  if (target && NativeMessageEvent) dispatchRequest(target, win, data);
 }

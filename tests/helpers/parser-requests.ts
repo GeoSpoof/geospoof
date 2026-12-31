@@ -1,7 +1,8 @@
 /**
  * Shared by the parser-request tests (`tests/unit/content/parser-requests.test.ts`
  * and `tests/safari/parser-report.test.ts`): stand-ins for the `performance`
- * objects the injected script's requests go to, and a record of what arrives.
+ * objects the injected script's requests go to outside Safari, and a record of
+ * what arrives.
  *
  * jsdom's captured EventTarget methods work on its window only, so a test file
  * using this mocks `eventTargetDispatchEvent` (see the files). The getters are
