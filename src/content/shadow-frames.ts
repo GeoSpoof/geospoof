@@ -33,9 +33,8 @@ interface DomApi {
 /**
  * How to read an element's shadow root, open or closed: `chrome.dom`'s
  * `openOrClosedShadowRoot` (Chromium, Safari 26), else `browser.dom`'s, else
- * Firefox's `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`
- * (Safari before 26: open roots only). Chosen once; each call gives null on
- * error.
+ * Firefox's `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`.
+ * Chosen once; each call gives null on error.
  */
 export function pickRootLookup(scope: object = globalThis): RootLookup {
   const global = scope as Record<string, unknown>;
@@ -110,10 +109,6 @@ export function canHost(el: Element): boolean {
 
 const OBSERVE: MutationObserverInit = { childList: true, subtree: true };
 
-function isShadowRoot(node: Node | null): node is ShadowRoot {
-  return !!node && node.nodeType === 11 && !!(node as ShadowRoot).host;
-}
-
 function loading(doc: Document): boolean {
   try {
     return doc.readyState === "loading";
@@ -133,9 +128,12 @@ function loading(doc: Document): boolean {
  *   gets a new window), and so do the roots found inside it.
  * - An added element with children has its subtree walked the same way (a
  *   host in a parsed fragment).
- * - When a document stops loading, the elements of the document and of the
- *   roots found while it loaded are looked up once more.
+ * - When a document stops loading, its elements and those of the roots in it
+ *   are looked up once more.
  * - A frame is handed once per window.
+ *
+ * Nothing here keeps a node or window alive that the page has let go: what is
+ * remembered is keyed weakly by what it is about.
  *
  * Nothing is installed in a cross-origin frame context. Returns a function
  * that stops the watch.
@@ -146,13 +144,11 @@ export function installShadowFrameWatch(
 ): () => void {
   if (isCrossOriginFrameContext(window)) return () => {};
   const seenRoots = new WeakSet<ShadowRoot>();
-  /** The roots found inside each root, handed again with it. */
-  const nested = new WeakMap<ShadowRoot, ShadowRoot[]>();
-  /** Each handed frame's window when it was handed. */
-  const handedWindow = new WeakMap<Element, Window>();
+  /** Each host's root, once found: read to hand a root's inner roots again with it. */
+  const rootOfHost = new WeakMap<Element, ShadowRoot>();
+  /** The windows already handed. */
+  const handed = new WeakSet<Window>();
   const observed = new WeakSet<Document>();
-  /** The roots found in each loading document, looked into again when it stops loading. */
-  const loadingRoots = new WeakMap<Document, ShadowRoot[]>();
   /** Documents looked through since they last started loading. */
   const swept = new WeakSet<Document>();
 
@@ -163,8 +159,8 @@ export function installShadowFrameWatch(
     } catch {
       win = null;
     }
-    if (!win || handedWindow.get(frame) === win) return;
-    handedWindow.set(frame, win);
+    if (!win || handed.has(win)) return;
+    handed.add(win);
     const source = win;
     // After the observer callbacks of this notification, so after the
     // injected script listens again following a `document.open`.
@@ -177,34 +173,28 @@ export function installShadowFrameWatch(
     });
   };
 
+  /** A root's frames, and those of the roots found in it, handed again. */
   const handAgain = (root: ShadowRoot): void => {
-    const frames = root.querySelectorAll("iframe");
-    for (let i = 0; i < frames.length; i++) hand(frames[i]);
-    const inner = nested.get(root);
-    if (inner) for (let i = 0; i < inner.length; i++) handAgain(inner[i]);
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (el.localName === "iframe") {
+        hand(el);
+      } else {
+        const inner = rootOfHost.get(el);
+        if (inner) handAgain(inner);
+      }
+    }
   };
 
   const newRoot = (root: ShadowRoot): void => {
     seenRoots.add(root);
-    let host: Element | null = null;
     try {
-      host = root.host;
-      const outer = host.getRootNode();
-      if (isShadowRoot(outer)) {
-        let list = nested.get(outer);
-        if (!list) nested.set(outer, (list = []));
-        list.push(root);
-      }
+      rootOfHost.set(root.host, root);
     } catch {
       // Not a root after all.
     }
     rootObserver.observe(root, OBSERVE);
-    const doc = host?.ownerDocument;
-    if (doc && loading(doc)) {
-      let list = loadingRoots.get(doc);
-      if (!list) loadingRoots.set(doc, (list = []));
-      list.push(root);
-    }
     const all = root.querySelectorAll("*");
     for (let i = 0; i < all.length; i++) {
       const el = all[i];
@@ -273,18 +263,19 @@ export function installShadowFrameWatch(
   const documentObserver = new MutationObserver((records) => run(records, false));
   const rootObserver = new MutationObserver((records) => run(records, true));
 
+  /** Every element that can host a root in `node`, and in the roots under it, looked up. */
+  const sweepIn = (node: Document | ShadowRoot): void => {
+    const all = node.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      if (!canHost(all[i])) continue;
+      const root = lookup(all[i]);
+      if (root) sweepIn(root);
+    }
+  };
   const sweep = (doc: Document): void => {
     if (swept.has(doc)) return;
     swept.add(doc);
-    const all = doc.getElementsByTagName("*");
-    for (let i = 0; i < all.length; i++) if (canHost(all[i])) lookup(all[i]);
-    const roots = loadingRoots.get(doc);
-    loadingRoots.delete(doc);
-    if (!roots) return;
-    for (let i = 0; i < roots.length; i++) {
-      const inner = roots[i].querySelectorAll("*");
-      for (let k = 0; k < inner.length; k++) if (canHost(inner[k])) lookup(inner[k]);
-    }
+    sweepIn(doc);
   };
 
   let stopped = false;
