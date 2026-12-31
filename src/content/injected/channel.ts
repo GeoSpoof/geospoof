@@ -35,6 +35,7 @@ import {
   eventTargetDispatchEvent,
   eventTargetRemoveEventListener,
   messageEventSource,
+  windowParentOf,
   windowPerformanceOf,
 } from "@/shared/intrinsics";
 
@@ -120,13 +121,39 @@ function requestTarget(): Performance | null {
 // Read now, while no page script has run.
 requestTarget();
 /**
- * Ask this closure's content script to watch `win`'s document ("w"): a realm
- * this script patched that runs no content script of its own. The event goes
- * to `performance`, where only the content script listens under the name.
+ * Safari: where the parser's requests also go. WebKit runs a frame's content
+ * scripts again in a new world after `document.open`, which misses what came
+ * before it, so these requests also reach the parent's world, which stays: or,
+ * where the parent is cross-origin, the top's (the top of a frame this script
+ * patches frames in is always readable, `shared/frame-context.ts`). Read once,
+ * now, through this window's own `parent` and `performance` getters, so a page
+ * that replaced the parent's `performance` property isn't consulted. Null in the
+ * top window, and where neither can be read.
  */
-export function request(win: Window, data: string): void {
-  const target = requestTarget();
-  if (!target || !NativeMessageEvent) return;
+let reportPerformance: Performance | null = null;
+function reportTarget(): Performance | null {
+  if (!windowParentOf || !windowPerformanceOf) return null;
+  let parent: Window | null = null;
+  try {
+    parent = windowParentOf(window);
+  } catch {
+    return null;
+  }
+  if (!parent || parent === window) return null;
+  try {
+    return windowPerformanceOf(parent);
+  } catch {
+    // A cross-origin parent.
+  }
+  try {
+    const top = window.top;
+    return top && top !== window && top !== parent ? windowPerformanceOf(top) : null;
+  } catch {
+    return null;
+  }
+}
+if (__SAFARI__) reportPerformance = reportTarget();
+function dispatchRequest(target: Performance, win: Window, data: string): void {
   try {
     eventTargetDispatchEvent(
       target,
@@ -137,5 +164,20 @@ export function request(win: Window, data: string): void {
     );
   } catch {
     // A window that is gone.
+  }
+}
+/**
+ * Ask this closure's content script about `win`'s document
+ * (`content/shadow-frames.ts`): "w" watch a realm this script patched that runs
+ * no content script of its own; "b" and "a" a `write`, `writeln` or `close`
+ * starts and ended; "o" `document.open` ran; "c" `close` ran. The event goes to
+ * `performance`, where only the content script listens under the name.
+ */
+export function request(win: Window, data: string): void {
+  const target = requestTarget();
+  if (!NativeMessageEvent) return;
+  if (target) dispatchRequest(target, win, data);
+  if (__SAFARI__ && reportPerformance && data !== "w") {
+    dispatchRequest(reportPerformance, win, data);
   }
 }

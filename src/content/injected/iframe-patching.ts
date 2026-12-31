@@ -150,9 +150,12 @@ export function patchIframeWindow(iframeWindow: Window): void {
  * another layer's (`isOtherLayersDate`) is patched again when this script
  * reaches it, and its functions are this script's again.
  * A `Date` the page put there stays the page's. Frames' own layers never
- * patch over another layer, so two layers don't take turns, and a document is
- * patched again at most once per root element, which bounds the wrappers a
- * realm can collect.
+ * patch over another layer a second time, so two layers don't take turns, and
+ * a document is patched again at most once per root element, which bounds the
+ * wrappers a realm can collect. (A frame's own layer can patch a document
+ * after its parent did: the first time it reaches that document, which
+ * `claimDocument` decides per closure. Its patch is then the realm's one
+ * layer.)
  */
 const repatchesOtherLayers = window === window.top;
 const repatched = new NativeWeakMap<object, Element | null>();

@@ -183,6 +183,9 @@ test("a same-origin frame's overrides look native from the parent, whatever docu
         ["toString", w.Function.prototype.toString],
         ["getCurrentPosition", w.Geolocation.prototype.getCurrentPosition],
         ["appendChild", w.Node.prototype.appendChild],
+        ["write", w.Document.prototype.write],
+        ["open", w.Document.prototype.open],
+        ["close", w.Document.prototype.close],
       ];
       return fns
         .filter(([, f]) => !topToString.call(f).includes("[native code]"))

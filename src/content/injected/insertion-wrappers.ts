@@ -23,6 +23,14 @@ import {
   shadowRootOf,
   windowLengthOf,
   argAt,
+  NativeWeakMap,
+  NativeWeakSet,
+  regExpTest,
+  stringSlice,
+  weakMapGet,
+  weakMapSet,
+  weakSetAdd,
+  weakSetHas,
 } from "@/shared/intrinsics";
 import {
   accessorMaskName,
@@ -32,6 +40,7 @@ import {
   registerOverride,
   stripConstruct,
 } from "./function-masking";
+import { request } from "./channel";
 
 type Method = (...args: unknown[]) => unknown;
 
@@ -176,6 +185,46 @@ function framesChanged(before: Frames | null): boolean {
     return count !== before.count || lastFrame(before.win, count) !== before.last;
   } catch {
     return true;
+  }
+}
+/**
+ * Whether a write may give the document a declarative shadow root: its input,
+ * with the end of the document's earlier input (an attribute name can be split
+ * across writes), names `shadowrootmode`, the one attribute that makes one. A
+ * document whose input has named it, or been given anything but strings
+ * (converting those here would run the page's code), stays reported from then
+ * on. Only such writes are reported to the content script, which looks up then
+ * everything the document's earlier writes made (`content/shadow-frames.ts`).
+ */
+const ROOT_ATTRIBUTE = /shadowrootmode/i;
+/** Enough of the earlier input to complete the attribute's name. */
+const TAIL_LENGTH = 13;
+const declaring = new NativeWeakSet<object>();
+const inputTails = new NativeWeakMap<object, string>();
+function mayDeclareRoot(doc: object, args: unknown[]): boolean {
+  if (weakSetHas(declaring, doc)) return true;
+  let tail = weakMapGet(inputTails, doc) ?? "";
+  for (let i = 0; i < args.length; i++) {
+    const part = args[i];
+    if (
+      typeof part !== "string" ||
+      regExpTest(ROOT_ATTRIBUTE, part) ||
+      (tail !== "" && regExpTest(ROOT_ATTRIBUTE, tail + stringSlice(part, 0, TAIL_LENGTH)))
+    ) {
+      weakSetAdd(declaring, doc);
+      return true;
+    }
+    tail = stringSlice(part.length >= TAIL_LENGTH ? part : tail + part, -TAIL_LENGTH);
+  }
+  weakMapSet(inputTails, doc, tail);
+  return false;
+}
+/** A document's window, or null when it has none or `doc` isn't a document. */
+function windowOf(doc: unknown): Window | null {
+  try {
+    return defaultViewOf(doc);
+  } catch {
+    return null;
   }
 }
 /** A document's root element, or null when there is none or `doc` isn't a document. */
@@ -371,25 +420,47 @@ export function installInsertionWrappers(
       // Not a document.
     }
   };
+  //
+  // `write`, `writeln` and `close` are parser input: the content script is
+  // told when each that may declare a shadow root (`mayDeclareRoot`) starts
+  // and ends ("b", "a"), and when `close` ran ("c"), so it looks up what the
+  // parser made (`content/shadow-frames.ts`).
   each(["write", "writeln", "execCommand"], (name) => {
+    const parses = name !== "execCommand";
     wrap(document, name, (native, self, args) => {
-      const root = __SAFARI__ ? rootOf(self) : null;
-      const before = framesOf(self);
-      const result = callNative<unknown>(native, self, args);
-      if (__SAFARI__) repatchIfNewRoot(self, root);
-      if (framesChanged(before)) scan(self as Node);
-      else checkPending();
-      return result;
+      const win =
+        parses && typeof self === "object" && self !== null && mayDeclareRoot(self, args)
+          ? windowOf(self)
+          : null;
+      if (win) request(win, "b");
+      try {
+        const root = __SAFARI__ ? rootOf(self) : null;
+        const before = framesOf(self);
+        const result = callNative<unknown>(native, self, args);
+        if (__SAFARI__) repatchIfNewRoot(self, root);
+        if (framesChanged(before)) scan(self as Node);
+        else checkPending();
+        return result;
+      } finally {
+        if (win) request(win, "a");
+      }
     });
   });
-  if (__SAFARI__) {
-    wrap(document, "close", (native, self, args) => {
-      const root = rootOf(self);
+  wrap(document, "close", (native, self, args) => {
+    const win = windowOf(self);
+    if (win) request(win, "b");
+    try {
+      const root = __SAFARI__ ? rootOf(self) : null;
       const result = callNative<unknown>(native, self, args);
-      repatchIfNewRoot(self, root);
+      if (__SAFARI__) repatchIfNewRoot(self, root);
       return result;
-    });
-  }
+    } finally {
+      if (win) {
+        request(win, "a");
+        request(win, "c");
+      }
+    }
+  });
 
   /**
    * Wrap an HTML-parsing setter. `target` picks what to scan, read before the
