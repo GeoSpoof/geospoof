@@ -626,10 +626,14 @@ test("many document.write calls cost about what they cost without the extension"
   // 20,000 writes, once by a page while it parses and once into a frame's
   // document from its parent, each with ten frames already in the document.
   // Best of nine rounds, alternating with the same page in a browser without
-  // the extension, each browser going first in every other round; within three
+  // the extension, each browser going first in every other round; within four
   // times its time. Measured on CI with best of five rounds and a fixed order:
   // 1.4-2.8x while parsing, 2.0-2.2x into a frame, and one 3.3x failure; before
-  // #386 it was over 100x, which takes this test about a minute to fail.
+  // #386 it was over 100x, which takes this test about a minute to fail. Since
+  // the content script watches every document for shadow roots
+  // (`src/content/shadow-frames.ts`), each write's nodes are also recorded for
+  // its observer: on an M4, 2.5x while parsing and 2.75x into a frame, against
+  // 1.8x and 2.2x before.
   test.setTimeout(150_000);
   const intoFrame = `(() => {
     const f = document.body.appendChild(document.createElement("iframe"));
@@ -661,8 +665,8 @@ test("many document.write calls cost about what they cost without the extension"
       `while parsing ${best.parse[0].toFixed(1)} ms (${best.parse[1].toFixed(1)} without), ` +
       `into a frame ${best.frame[0].toFixed(1)} ms (${best.frame[1].toFixed(1)} without)`,
   });
-  expect(best.parse[0]).toBeLessThan(3 * best.parse[1]);
-  expect(best.frame[0]).toBeLessThan(3 * best.frame[1]);
+  expect(best.parse[0]).toBeLessThan(4 * best.parse[1]);
+  expect(best.frame[0]).toBeLessThan(4 * best.frame[1]);
 });
 test("frames that document.write and execCommand make read the spoofed zone", async ({
   context,
