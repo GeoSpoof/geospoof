@@ -1,9 +1,8 @@
 /**
  * The content script's rules for a root the parser makes in a later step than
- * its host (`src/content/shadow-frames.ts`, rules 3 to 8). A root the parser
- * attaches makes no record, so here a root is attached natively and the
- * lookup learns of it ("revealed") only when the test says: whatever looks the
- * host up after that finds it.
+ * its host (`src/content/shadow-frames.ts`, rules 3 to 8). Here a root is
+ * attached natively and the lookup learns of it ("revealed") only when the
+ * test says: whatever looks the host up after that finds it.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installShadowFrameWatch, type RootLookup } from "@/content/shadow-frames";
@@ -34,7 +33,7 @@ let stop: () => void = () => {};
 const requests = Object.assign(new EventTarget(), { now: () => Date.now() });
 const performanceGetter = vi.spyOn(window, "performance", "get");
 
-/** A closed root with a frame on `host`, attached as the parser would: no record, not yet revealed. */
+/** A closed root with a frame on `host`, attached natively, not yet revealed. */
 function parserRoot(host: Element): HTMLIFrameElement {
   const root = nativeAttach.call(host, { mode: "closed" });
   const frame = document.createElement("iframe");

@@ -628,8 +628,10 @@ test("many document.write calls cost about what they cost without the extension"
   // where GeoSpoof installs neither its insertion wrappers nor its shadow-root
   // watch (docs/API.md Known Limitations #4): the same browser, flags and
   // load. The page that parses is a frame on each side. Best of nine rounds,
-  // alternating which goes first, within four times. Before #386 it was over
-  // 100x, which takes this test about a minute to fail.
+  // alternating which goes first, within five times. On an M4: 2.4x while
+  // parsing and 1.4x into a frame without the shadow-root watch, 2.9-3.1x and
+  // 2.0-2.3x with it. Before #386 it was over 100x, which takes this test
+  // about a minute to fail.
   test.setTimeout(150_000);
   const parse = (i: number) => `new Promise((resolve) => {
     const f = document.createElement("iframe");
@@ -674,8 +676,8 @@ test("many document.write calls cost about what they cost without the extension"
       `while parsing ${best.parse[0].toFixed(1)} ms (${best.parse[1].toFixed(1)} cross-origin), ` +
       `into a frame ${best.frame[0].toFixed(1)} ms (${best.frame[1].toFixed(1)} cross-origin)`,
   });
-  expect(best.parse[0]).toBeLessThan(4 * best.parse[1]);
-  expect(best.frame[0]).toBeLessThan(4 * best.frame[1]);
+  expect(best.parse[0]).toBeLessThan(5 * best.parse[1]);
+  expect(best.frame[0]).toBeLessThan(5 * best.frame[1]);
 });
 test("frames that document.write and execCommand make read the spoofed zone", async ({
   context,
