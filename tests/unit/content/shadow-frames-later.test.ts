@@ -1,6 +1,6 @@
 /**
- * The content script's rules for a root the parser makes in a later step than
- * its host (`src/content/shadow-frames.ts`, rules 3 to 8). Here a root is
+ * The content script's rules while a document loads
+ * (`src/content/shadow-frames.ts`, rules 3 to 8). Here a root is
  * attached natively and the lookup learns of it ("revealed") only when the
  * test says: whatever looks the host up after that finds it.
  */

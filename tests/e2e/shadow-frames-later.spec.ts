@@ -1,10 +1,10 @@
 /**
- * Frames in closed roots the parser makes in a later step than their host:
- * page code that runs between the host's start tag and its root, the parser
- * waiting for a script, a stylesheet or the network, and documents written in
- * parts. Each frame's first address is `javascript:`, so only its parent's
- * GeoSpoof can patch it; the content script looks up what each record, script
- * and write names (`src/content/shadow-frames.ts`). Every frame posts what its
+ * Frames in closed roots of documents that load in several steps get the
+ * page's settings: with page code running during the parse, with the parser
+ * waiting for a script, a stylesheet or the response, and in documents written
+ * in parts. Each frame's first address is `javascript:`, so its parent patches
+ * it; the content script looks up what each record, script and write names
+ * (`src/content/shadow-frames.ts`). Every frame posts what its
  * realm reads at once and a second later. Each case is its own same-origin
  * document in a frame of the top page.
  */
