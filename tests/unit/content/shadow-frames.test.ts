@@ -194,12 +194,12 @@ describe("the end of loading", () => {
   afterEach(() => {
     delete (document as unknown as { readyState?: string }).readyState;
   });
-  test("a root that no record names is found when the document stops loading, once", async () => {
+  test("the document and its roots are looked up once when it stops loading", async () => {
     Object.defineProperty(document, "readyState", { value: "loading", configurable: true });
     stop = installShadowFrameWatch(names, lookup);
     const h = document.body.appendChild(document.createElement("div"));
     await settle();
-    // A root the parser attaches, and fills, makes no record the watch sees.
+    // Attached and filled here without a record the watch sees.
     const root = nativeAttach.call(h, { mode: "closed" });
     root.innerHTML = "<iframe></iframe>";
     roots.set(h, root);

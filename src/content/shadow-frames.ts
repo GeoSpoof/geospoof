@@ -33,9 +33,8 @@ interface DomApi {
 /**
  * How to read an element's shadow root, open or closed: `chrome.dom`'s
  * `openOrClosedShadowRoot` (Chromium, Safari 26), else `browser.dom`'s, else
- * Firefox's `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`
- * (Safari before 26: open roots only). Chosen once; each call gives null on
- * error.
+ * Firefox's `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`.
+ * Chosen once; each call gives null on error.
  */
 export function pickRootLookup(scope: object = globalThis): RootLookup {
   const global = scope as Record<string, unknown>;
@@ -128,8 +127,6 @@ function loading(doc: Document): boolean {
 interface LoadState {
   /** Elements to look up again in the window task. */
   win: Element[];
-  /** The roots found while it loads, looked into again when it stops. */
-  roots: ShadowRoot[];
   /** The last write that named anything: its elements. */
   write: Element[];
   /** The elements named during the write in progress, or null outside one. */
@@ -154,10 +151,8 @@ interface LoadState {
  * Rule 2. An added element with children has its subtree walked the same way
  * (a host in a parsed fragment).
  *
- * The parser can give an element its root in a later step than the one that
- * made the element, with no record of it. So while a document loads, each
- * trigger also looks up what its own records and events name, and page code can
- * only add to that:
+ * While a document loads, each trigger also looks up again what its own
+ * records and events name; page code can only add to what they name:
  * Rule 3. At every observer callback: the hosts among the ancestors (across
  * shadow roots) of each record's target and added elements, and the rightmost
  * element path from each record's previous sibling, walked to its end, where
@@ -175,12 +170,14 @@ interface LoadState {
  * without a root, since the writes before it weren't reported.
  * Rule 7. At each `readystatechange` and `close` ("c"), the window list and the
  * write chain; when the document stops loading, once more everything in it
- * and in the roots found while it loaded.
+ * and in the roots in it.
  * Rule 8. A request about a document this world doesn't watch yet starts
  * watching it, whichever realm's wrapper sent it.
  *
- * A frame is handed once per window. Nothing is installed in a cross-origin
- * frame context. Returns a function that stops the watch.
+ * A frame is handed once per window. Nothing here keeps a node or window
+ * alive that the page has let go: what is remembered is keyed weakly by what
+ * it is about, and a loading document's lists hold only what is still in it.
+ * Nothing is installed in a cross-origin frame context. Returns a function that stops the watch.
  */
 export function installShadowFrameWatch(
   names: ChannelNames,
@@ -188,14 +185,14 @@ export function installShadowFrameWatch(
 ): () => void {
   if (isCrossOriginFrameContext(window)) return () => {};
   const seenRoots = new WeakSet<ShadowRoot>();
-  /** The roots found inside each root, handed again with it. */
-  const nested = new WeakMap<ShadowRoot, ShadowRoot[]>();
-  /** Each handed frame's window when it was handed. */
-  const handedWindow = new WeakMap<Element, Window>();
+  /** Each host's root, once found: read to hand a root's inner roots again with it. */
+  const rootOfHost = new WeakMap<Element, ShadowRoot>();
+  /** The windows already handed. */
+  const handed = new WeakSet<Window>();
   const observed = new WeakSet<Document>();
   const states = new WeakMap<Document, LoadState>();
   /** Where each script of a loading document was inserted (rule 5). */
-  const scriptParent = new WeakMap<Element, Node>();
+  const scriptParent = new WeakMap<Element, WeakRef<Node>>();
   let stopped = false;
 
   const stateOf = (doc: Document): LoadState => {
@@ -203,7 +200,6 @@ export function installShadowFrameWatch(
     if (!state) {
       state = {
         win: [],
-        roots: [],
         write: [],
         writeNew: null,
         inWrite: 0,
@@ -222,8 +218,8 @@ export function installShadowFrameWatch(
     } catch {
       win = null;
     }
-    if (!win || handedWindow.get(frame) === win) return;
-    handedWindow.set(frame, win);
+    if (!win || handed.has(win)) return;
+    handed.add(win);
     const source = win;
     // After the observer callbacks of this notification, so after the
     // injected script listens again following a `document.open`.
@@ -236,11 +232,18 @@ export function installShadowFrameWatch(
     });
   };
 
+  /** A root's frames, and those of the roots found in it, handed again. */
   const handAgain = (root: ShadowRoot): void => {
-    const frames = root.querySelectorAll("iframe");
-    for (let i = 0; i < frames.length; i++) hand(frames[i]);
-    const inner = nested.get(root);
-    if (inner) for (let i = 0; i < inner.length; i++) handAgain(inner[i]);
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (el.localName === "iframe") {
+        hand(el);
+      } else {
+        const inner = rootOfHost.get(el);
+        if (inner) handAgain(inner);
+      }
+    }
   };
 
   const newRoot = (root: ShadowRoot): void => {
@@ -248,19 +251,13 @@ export function installShadowFrameWatch(
     let host: Element | null = null;
     try {
       host = root.host;
-      const outer = host.getRootNode();
-      if (isShadowRoot(outer)) {
-        let list = nested.get(outer);
-        if (!list) nested.set(outer, (list = []));
-        list.push(root);
-      }
+      rootOfHost.set(host, root);
     } catch {
       // Not a root after all.
     }
     rootObserver.observe(root, OBSERVE);
     const doc = host?.ownerDocument;
     const state = doc && loading(doc) ? stateOf(doc) : null;
-    if (state) state.roots.push(root);
     const all = root.querySelectorAll("*");
     for (let i = 0; i < all.length; i++) {
       const el = all[i];
@@ -402,7 +399,7 @@ export function installShadowFrameWatch(
         const el = node as Element;
         // Where the parser put it: a later move of the script doesn't count.
         if (state && el.localName === "script" && !scriptParent.has(el)) {
-          scriptParent.set(el, target);
+          scriptParent.set(el, new WeakRef(target));
         }
         if (walked.has(el)) continue;
         if (el.localName === "iframe") {
@@ -452,9 +449,14 @@ export function installShadowFrameWatch(
     if (inRoots.length) run(inRoots, true);
   };
 
+  /** Every element that can host a root in `node`, and in the roots under it, looked up. */
   const sweepIn = (node: Document | ShadowRoot): void => {
     const all = node.querySelectorAll("*");
-    for (let i = 0; i < all.length; i++) if (canHost(all[i])) lookup(all[i]);
+    for (let i = 0; i < all.length; i++) {
+      if (!canHost(all[i])) continue;
+      const root = lookup(all[i]);
+      if (root) sweepIn(root);
+    }
   };
   /** Rule 7: the document stopped loading. */
   const ended = (doc: Document): void => {
@@ -462,11 +464,9 @@ export function installShadowFrameWatch(
     if (!state.swept) {
       state.swept = true;
       sweepIn(doc);
-      for (let i = 0; i < state.roots.length; i++) sweepIn(state.roots[i]);
     }
     state.win = [];
     state.write = [];
-    state.roots = [];
     if (state.text) {
       state.text = false;
       documentObserver.observe(doc, OBSERVE);
@@ -493,7 +493,7 @@ export function installShadowFrameWatch(
     if (!script || script.localName !== "script") return;
     const doc = script.ownerDocument;
     if (!loading(doc)) return;
-    const parent = scriptParent.get(script) ?? script.parentNode;
+    const parent = scriptParent.get(script)?.deref() ?? script.parentNode;
     let hops = 0;
     const channel = new MessageChannel();
     channel.port1.onmessage = () => {

@@ -37,10 +37,8 @@ const TAIL = `</body></html>`;
 
 /** Each case: the page's body, and the tags whose reads must all be spoofed. */
 const CASES: Record<string, { body: string; tags: string[] }> = {
-  // The page's parser declares these roots. Written with `document.write`, the
-  // host and its root come in one parser step, as they do in a page that
-  // arrives in one piece; roots the parser makes in a later step than their
-  // host are a separate case.
+  // The page's parser declares these roots. Written by an inline script with
+  // `document.write`, so the host and its root are parsed together.
   "a parser-made closed root": {
     body: `${written(`<div>${root("closed", frame("closed"))}</div>`)}<p>after</p>`,
     tags: ["closed"],
