@@ -1,9 +1,10 @@
 /**
  * The injected script tells its content script when the parser of a document
- * is fed (`content/shadow-frames.ts`, rules 6 to 8): "b" and "a" around
- * `write`, `writeln` and `close`, "o" after `document.open`, "c" after
- * `close`, each on this window's `performance` with the document's window as
- * `source`. Outside Safari nothing goes to a parent.
+ * is fed (`content/shadow-frames.ts`, rules 6 to 8): "b" and "a" around a
+ * `write` or `writeln` that may declare a shadow root and around `close`, "o"
+ * after `document.open`, "c" after `close`, each on this window's
+ * `performance` with the document's window as `source`. Outside Safari
+ * nothing goes to a parent.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { presetChannel } from "../../helpers/channel";
@@ -21,8 +22,6 @@ vi.mock("@/shared/intrinsics", async (importOriginal) => {
     eventTargetDispatchEvent: (self: EventTarget, event: Event) => self.dispatchEvent(event),
   };
 });
-
-type Realm = Window & typeof globalThis;
 
 afterEach(() => {
   resetGetters();
@@ -44,12 +43,12 @@ async function load() {
   const { installInsertionWrappers } = await import("@/content/injected/insertion-wrappers");
   const { installWindowOpenOn } = await import("@/content/injected/window-open");
   installInsertionWrappers(
-    window as Realm,
+    window,
     () => {},
     () => {},
     () => {}
   );
-  installWindowOpenOn(window as Realm, () => {});
+  installWindowOpenOn(window, () => {});
   const frame = document.body.appendChild(document.createElement("iframe"));
   const doc = frame.contentDocument!;
   const win = frame.contentWindow!;
@@ -67,22 +66,35 @@ const fromWindow = (got: Array<[string, unknown]>, win: Window): boolean =>
   got.every(([, source]) => source === win);
 
 describe("parser requests", () => {
-  test("write and writeln send 'b' before and 'a' after, also when they throw", async () => {
+  test("a write that may declare a shadow root sends 'b' before and 'a' after, also when it throws", async () => {
     const { own, doc, win } = await load();
     call("open", doc);
     own.length = 0;
+    // Input that can't declare a root isn't reported.
     call("write", doc, "<p>a</p>");
-    call("writeln", doc, "<p>b</p>");
+    call("writeln", doc, "<div>");
+    expect(own).toEqual([]);
+    // The attribute, split across two calls, any case.
+    call("write", doc, "<template shadowRoot");
+    expect(own).toEqual([]);
+    call("writeln", doc, "Mode=closed></template>");
+    expect(datas(own)).toEqual(["b", "a"]);
+    // From then on, every write to that document.
+    call("write", doc, "<p>b</p>");
     expect(datas(own)).toEqual(["b", "a", "b", "a"]);
+    expect(fromWindow(own, win)).toBe(true);
+  });
+  test("a write of anything but strings is reported, and its throw too", async () => {
+    const { own, doc } = await load();
+    call("open", doc);
     own.length = 0;
     const throwing = {
       toString(): string {
         throw new Error("page");
       },
     };
-    expect(() => call("write", doc, throwing as unknown as string)).toThrow("page");
+    expect(() => call("write", doc, throwing)).toThrow("page");
     expect(datas(own)).toEqual(["b", "a"]);
-    expect(fromWindow(own, win)).toBe(true);
   });
   test("open sends 'o' after it, also when it throws; with three arguments nothing", async () => {
     const { own, doc, win } = await load();
@@ -96,7 +108,7 @@ describe("parser requests", () => {
       },
     };
     try {
-      call("open", doc, throwing as unknown as string);
+      call("open", doc, throwing);
     } catch {
       // jsdom may ignore the argument.
     }
@@ -123,14 +135,14 @@ describe("parser requests", () => {
     const detached = document.implementation.createHTMLDocument("x");
     own.length = 0;
     call("open", detached);
-    call("write", detached, "<p>x</p>");
+    call("write", detached, '<div><template shadowrootmode="closed"></template></div>');
     call("close", detached);
     expect(own).toEqual([]);
   });
   test("outside Safari, nothing goes to the parent", async () => {
     const { parent, doc } = await load();
     call("open", doc);
-    call("write", doc, "<p>a</p>");
+    call("write", doc, '<div><template shadowrootmode="closed"></template></div>');
     call("close", doc);
     expect(parent).toEqual([]);
   });

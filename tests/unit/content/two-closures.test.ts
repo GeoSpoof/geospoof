@@ -56,6 +56,7 @@ for (const order of ["parent first", "frame first"]) {
     expect(new win.Date(2024, 0, 15, 12).getTime()).toBe(Date.UTC(2024, 0, 15, 3));
     expect(new win.Date(Date.UTC(2024, 0, 15, 3)).getTimezoneOffset()).toBe(-540);
     expect(new win.Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("Asia/Tokyo");
+    /* eslint-disable @typescript-eslint/unbound-method -- detached on purpose, as a detection script does */
     const toString = win.Function.prototype.toString;
     for (const fn of [
       win.Date,
@@ -65,6 +66,7 @@ for (const order of ["parent first", "frame first"]) {
     ]) {
       expect(toString.call(fn)).toContain("[native code]");
     }
+    /* eslint-enable @typescript-eslint/unbound-method */
   });
 }
 
