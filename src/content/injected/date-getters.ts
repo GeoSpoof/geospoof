@@ -60,7 +60,7 @@ import {
   type ResolvedDateParts,
 } from "./timezone-helpers";
 import type { TimezoneData } from "./types";
-import { receiverTimeValue } from "./date-receiver";
+import { notADate, receiverTimeValue } from "./date-receiver";
 
 /**
  * Bag of original `Date.prototype` getter references for a single realm.
@@ -142,13 +142,19 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
     try {
       // A function expression, so installOverride wraps it in the scrubbing
       // method (see stripConstruct).
-      installOverride(proto, name, function (this: Date): number {
-        const zone = timezoneData;
-        if (!spoofingEnabled || !zone) return nativeCall(native, this);
-        const time = receiverTimeValue(this);
-        if (time === undefined || time !== time) return nativeCall(native, this);
-        return spoofedComponent(this, component, zone);
-      });
+      installOverride(
+        proto,
+        name,
+        function (this: Date): number {
+          const zone = timezoneData;
+          if (!spoofingEnabled || !zone) return nativeCall(native, this);
+          const time = receiverTimeValue(this);
+          if (time === undefined || time !== time) return nativeCall(native, this);
+          return spoofedComponent(this, component, zone);
+        },
+        undefined,
+        notADate
+      );
     } catch {
       // Failed to override — original remains in place
     }
@@ -157,9 +163,15 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
   // its toString is masked like the others.
   const nativeMs = originals.getMilliseconds;
   try {
-    installOverride(proto, "getMilliseconds", function (this: Date): number {
-      return nativeCall(nativeMs, this);
-    });
+    installOverride(
+      proto,
+      "getMilliseconds",
+      function (this: Date): number {
+        return nativeCall(nativeMs, this);
+      },
+      undefined,
+      notADate
+    );
   } catch {
     // Failed to override — original remains in place
   }
@@ -167,13 +179,19 @@ export function installDateGetterOverridesOn(proto: object, originals: DateGette
   const nativeGetYear = originals.getYear;
   if (typeof nativeGetYear === "function") {
     try {
-      installOverride(proto, "getYear", function (this: Date): number {
-        const zone = timezoneData;
-        if (!spoofingEnabled || !zone) return nativeCall(nativeGetYear, this);
-        const time = receiverTimeValue(this);
-        if (time === undefined || time !== time) return nativeCall(nativeGetYear, this);
-        return spoofedComponent(this, COMPONENTS.getFullYear, zone) - 1900;
-      });
+      installOverride(
+        proto,
+        "getYear",
+        function (this: Date): number {
+          const zone = timezoneData;
+          if (!spoofingEnabled || !zone) return nativeCall(nativeGetYear, this);
+          const time = receiverTimeValue(this);
+          if (time === undefined || time !== time) return nativeCall(nativeGetYear, this);
+          return spoofedComponent(this, COMPONENTS.getFullYear, zone) - 1900;
+        },
+        undefined,
+        notADate
+      );
     } catch {
       // Failed to override — original remains in place
     }

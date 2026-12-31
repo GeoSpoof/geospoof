@@ -45,7 +45,7 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { deriveOffsetFromParts, getIntlBasedOffset } from "./timezone-helpers";
-import { receiverTimeValue } from "./date-receiver";
+import { notADate, receiverTimeValue } from "./date-receiver";
 import {
   resolveEffectiveLocales,
   noteInjectedLocale,
@@ -82,58 +82,64 @@ export function installGetTimezoneOffsetOverrideOn(
   fractional: boolean = nativeFractionalOffset
 ): void {
   try {
-    installOverride(proto, "getTimezoneOffset", function (this: Date): number {
-      // Spoofing off, a receiver that isn't a Date and an Invalid Date go to
-      // the native; nothing after that is caught.
-      {
-        if (spoofingEnabled && timezoneData) {
-          const epoch = receiverTimeValue(this);
-          if (epoch === undefined || NativeIsNaN(epoch)) {
-            return nativeCall(originalGetTzOffset, this);
-          }
+    installOverride(
+      proto,
+      "getTimezoneOffset",
+      function (this: Date): number {
+        // Spoofing off, a receiver that isn't a Date and an Invalid Date go to
+        // the native; nothing after that is caught.
+        {
+          if (spoofingEnabled && timezoneData) {
+            const epoch = receiverTimeValue(this);
+            if (epoch === undefined || NativeIsNaN(epoch)) {
+              return nativeCall(originalGetTzOffset, this);
+            }
 
-          if (!fractional) {
-            // V8 before Chrome 156 and JavaScriptCore truncate sub-minute LMT
-            // offsets toward zero natively. deriveOffsetFromParts uses
-            // formatToParts (whole-second precision), the same wall clock the
-            // component getters read; truncating it gives the native value.
-            // Defined for every valid Date.
-            const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier)!;
-            const result = zeroAsPositive(MathTrunc(-offsetMinutes));
-            logger.trace(
-              "getTimezoneOffset (truncated): epoch",
-              epoch,
-              "rawOffset",
-              offsetMinutes,
-              "result",
-              result
-            );
-            return result;
-          } else {
-            // SpiderMonkey and V8 from Chrome 156 keep the fraction natively.
-            // getIntlBasedOffset reads the shortOffset string directly (e.g.
-            // "GMT-9:59:36") and parses it to the full fractional value, matching
-            // what offsetNanoseconds, timeZoneName and the getters see.
-            const offsetMinutes = getIntlBasedOffset(
-              this,
-              timezoneData.identifier,
-              timezoneData.offset
-            );
-            const result = zeroAsPositive(-offsetMinutes);
-            logger.trace(
-              "getTimezoneOffset (fractional): epoch",
-              epoch,
-              "rawOffset",
-              offsetMinutes,
-              "result",
-              result
-            );
-            return result;
+            if (!fractional) {
+              // V8 before Chrome 156 and JavaScriptCore truncate sub-minute LMT
+              // offsets toward zero natively. deriveOffsetFromParts uses
+              // formatToParts (whole-second precision), the same wall clock the
+              // component getters read; truncating it gives the native value.
+              // Defined for every valid Date.
+              const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier)!;
+              const result = zeroAsPositive(MathTrunc(-offsetMinutes));
+              logger.trace(
+                "getTimezoneOffset (truncated): epoch",
+                epoch,
+                "rawOffset",
+                offsetMinutes,
+                "result",
+                result
+              );
+              return result;
+            } else {
+              // SpiderMonkey and V8 from Chrome 156 keep the fraction natively.
+              // getIntlBasedOffset reads the shortOffset string directly (e.g.
+              // "GMT-9:59:36") and parses it to the full fractional value, matching
+              // what offsetNanoseconds, timeZoneName and the getters see.
+              const offsetMinutes = getIntlBasedOffset(
+                this,
+                timezoneData.identifier,
+                timezoneData.offset
+              );
+              const result = zeroAsPositive(-offsetMinutes);
+              logger.trace(
+                "getTimezoneOffset (fractional): epoch",
+                epoch,
+                "rawOffset",
+                offsetMinutes,
+                "result",
+                result
+              );
+              return result;
+            }
           }
+          return nativeCall(originalGetTzOffset, this);
         }
-        return nativeCall(originalGetTzOffset, this);
-      }
-    });
+      },
+      undefined,
+      notADate
+    );
   } catch (error) {
     logger.error("Failed to override getTimezoneOffset:", error);
   }

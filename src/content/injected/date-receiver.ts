@@ -33,6 +33,14 @@ export function receiverTimeValue(self: unknown): number | undefined {
 }
 
 /**
+ * Whether `self` isn't a Date: every `Date.prototype` method GeoSpoof
+ * replaces then throws before it reads an argument (installOverride's
+ * `rejects`).
+ */
+export function notADate(self: unknown): boolean {
+  return receiverTimeValue(self) === undefined;
+}
+/**
  * The prototype of the error `brand` throws for a receiver that can't be its
  * own (an object with no prototype), read once when an override is
  * installed. A brand method is the realm's own, so in a frame this is the
