@@ -306,20 +306,35 @@ export function installShadowFrameWatch(
    * structure needs one level, because what the parser moves out of a table
    * can't hold a table.
    */
-  const pathLook = (node: Node, seen: WeakSet<Element>, out: Element[], depth = 0): void => {
+  const pathLook = (
+    node: Node,
+    seen: WeakSet<Element>,
+    walked: WeakSet<Element>,
+    out: Element[],
+    depth = 0
+  ): void => {
     let el: Element | null =
       node.nodeType === 1
         ? (node as Element)
         : ((node as CharacterData).previousElementSibling ?? null);
     for (; el; el = el.lastElementChild) {
-      if (seen.has(el)) continue;
-      seen.add(el);
-      const root = canHost(el) ? lookup(el) : null;
-      if (canHost(el) && !root) out.push(el);
+      // Each element's steps run once per callback (`walked`), and its lookup
+      // once, here or elsewhere (`seen`).
+      if (walked.has(el)) continue;
+      walked.add(el);
+      const host = canHost(el);
+      let root: ShadowRoot | null;
+      if (seen.has(el)) {
+        root = host ? (rootOfHost.get(el) ?? null) : null;
+      } else {
+        seen.add(el);
+        root = host ? lookup(el) : null;
+        if (host && !root) out.push(el);
+      }
       // The parser fills a declared root as it fills an element: its path too.
-      if (root?.lastElementChild) pathLook(root.lastElementChild, seen, out, depth);
+      if (root?.lastElementChild) pathLook(root.lastElementChild, seen, walked, out, depth);
       if (depth < 4 && el.localName === "table" && el.previousElementSibling) {
-        pathLook(el.previousElementSibling, seen, out, depth + 1);
+        pathLook(el.previousElementSibling, seen, walked, out, depth + 1);
       }
     }
   };
@@ -373,6 +388,7 @@ export function installShadowFrameWatch(
   const handle = (records: MutationRecord[], inRoot: boolean): void => {
     const walked = new WeakSet<Element>();
     const seen = new WeakSet<Element>();
+    const paths = new WeakSet<Element>();
     let doc: Document | null = null;
     let state: LoadState | null = null;
     for (let i = 0; i < records.length; i++) {
@@ -393,7 +409,7 @@ export function installShadowFrameWatch(
       if (state) {
         const named = target.nodeType === 3 || target.nodeType === 8 ? target.parentNode : target;
         chainLook(named, seen, out);
-        if (record.previousSibling) pathLook(record.previousSibling, seen, out);
+        if (record.previousSibling) pathLook(record.previousSibling, seen, paths, out);
       }
       const added = record.addedNodes;
       for (let j = 0; j < added.length; j++) {
@@ -566,7 +582,8 @@ export function installShadowFrameWatch(
    * The injected script's requests (`content/injected/channel.ts`), about the
    * document of the event's `source`: "w" a realm it patched that runs no
    * content script of its own; "b" and "a" around a `write` or `close`; "o"
-   * after `document.open`; "c" after `close`.
+   * after `document.open`, or a write that opened the document; "c" after
+   * `close`.
    */
   const onRequest = (event: Event): void => {
     if (stopped) return;

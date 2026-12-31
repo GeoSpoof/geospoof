@@ -19,6 +19,7 @@ import {
   parentElementOf,
   parentNodeOf,
   queryAll,
+  readyStateOf,
   shadowRootClonableOf,
   shadowRootOf,
   windowLengthOf,
@@ -193,8 +194,9 @@ function framesChanged(before: Frames | null): boolean {
  * across writes), names `shadowrootmode`, the one attribute that makes one. A
  * document whose input has named it, or been given anything but strings
  * (converting those here would run the page's code), stays reported from then
- * on. Only such writes are reported to the content script, which looks up then
- * everything the document's earlier writes made (`content/shadow-frames.ts`).
+ * on. Only such writes are reported as writes to the content script, which
+ * looks up then everything the document's earlier writes made
+ * (`content/shadow-frames.ts`).
  */
 const ROOT_ATTRIBUTE = /shadowrootmode/i;
 /** Enough of the earlier input to complete the attribute's name. */
@@ -225,6 +227,14 @@ function windowOf(doc: unknown): Window | null {
     return defaultViewOf(doc);
   } catch {
     return null;
+  }
+}
+/** Whether `doc` is a document that is loading. */
+function isLoading(doc: unknown): boolean {
+  try {
+    return readyStateOf(doc) === "loading";
+  } catch {
+    return false;
   }
 }
 /** A document's root element, or null when there is none or `doc` isn't a document. */
@@ -425,16 +435,55 @@ export function installInsertionWrappers(
   // told when each that may declare a shadow root (`mayDeclareRoot`) starts
   // and ends ("b", "a"), and when `close` ran ("c"), so it looks up what the
   // parser made (`content/shadow-frames.ts`).
+  // A write that opens the document, as `open` does, is reported as `open` is
+  // ("o", `window-open.ts`). In Chromium and Firefox, where opening a document
+  // removes its listeners, each write is preceded by one with no input, which
+  // opens the document where the write would and does nothing where it
+  // wouldn't (and asks no Trusted Types policy), and an open is reported
+  // before any of the input is parsed. Once that leaves the document loading,
+  // the writes that follow in the same script go on at the parser's insertion
+  // point until `close`, so they skip it (`writingInto`). Otherwise (on
+  // Safari, which keeps the listeners) a write after which the document has a
+  // new root element, or is loading when it wasn't, is reported once it
+  // returns.
+  const nativeWrite = document && (document as Record<string, unknown>).write;
+  let writingInto: unknown = null;
+  const forget = (): void => {
+    writingInto = null;
+  };
+  const reportOpened = (self: unknown): void => {
+    const win = windowOf(self);
+    if (win) request(win, "o");
+  };
+  /** Whether the write into `self` can't open it: it's loading after the one with no input. */
+  const openFirst = (self: unknown): boolean => {
+    if (__SAFARI__ || typeof nativeWrite !== "function") return false;
+    if (self === writingInto && isLoading(self)) return true;
+    const wasLoading = isLoading(self);
+    const root = rootOf(self);
+    try {
+      callNative<void>(nativeWrite as Method, self, []);
+    } catch {
+      // The write itself fails the same way, or reports what it opened.
+      return false;
+    }
+    if (rootOf(self) !== root || (!wasLoading && isLoading(self))) reportOpened(self);
+    if (!isLoading(self)) return false;
+    if (writingInto === null) NativeQueueMicrotask(forget);
+    writingInto = self;
+    return true;
+  };
   each(["write", "writeln", "execCommand"], (name) => {
     const parses = name !== "execCommand";
     wrap(document, name, (native, self, args) => {
-      const win =
-        parses && typeof self === "object" && self !== null && mayDeclareRoot(self, args)
-          ? windowOf(self)
-          : null;
+      const input = parses && typeof self === "object" && self !== null;
+      const opensReported = input && openFirst(self);
+      const win = input && mayDeclareRoot(self, args) ? windowOf(self) : null;
       if (win) request(win, "b");
+      const check = input && !win && !opensReported;
+      const root = check || __SAFARI__ ? rootOf(self) : null;
+      const wasLoading = check && isLoading(self);
       try {
-        const root = __SAFARI__ ? rootOf(self) : null;
         const before = framesOf(self);
         const result = callNative<unknown>(native, self, args);
         if (__SAFARI__) repatchIfNewRoot(self, root);
@@ -442,11 +491,16 @@ export function installInsertionWrappers(
         else checkPending();
         return result;
       } finally {
-        if (win) request(win, "a");
+        if (win) {
+          request(win, "a");
+        } else if (check && (rootOf(self) !== root || (!wasLoading && isLoading(self)))) {
+          reportOpened(self);
+        }
       }
     });
   });
   wrap(document, "close", (native, self, args) => {
+    if (self === writingInto) writingInto = null;
     const win = windowOf(self);
     if (win) request(win, "b");
     try {

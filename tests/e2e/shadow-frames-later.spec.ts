@@ -45,6 +45,8 @@ const STOP = (w: string) =>
   `${w}.addEventListener('readystatechange',function(e){e.stopImmediatePropagation()},true);` +
   `${w}.addEventListener('load',function(e){if(e.target&&e.target.localName==='script')e.stopImmediatePropagation()},true);` +
   `${w}.document.addEventListener('load',function(e){if(e.target&&e.target.localName==='script')e.stopImmediatePropagation()},true);`;
+/** A host and its parser-blocking script, which fails after 400 ms. */
+const SLOW_HOST = `<div><script src="/gone.js?ms=400"></script>`;
 /** A host whose parser-blocking script fails after 400 ms, then the host's root. */
 const blocked = (tag: string) => `<div><script src="/gone.js?ms=400"></script>${root(tag)}</div>`;
 const FRAME = `var f=document.getElementById('w'),d=f.contentDocument,fw=f.contentWindow;`;
@@ -113,6 +115,20 @@ const GROUPS: Record<string, Record<string, Case>> = {
     plain: { split: ["", `<div class="h">`, `${root("plain")}</div><p>after</p>`] },
     fosterParented: {
       split: ["", `<table><div class="h">`, `${root("fosterParented")}</div></table><p>after</p>`],
+    },
+    fosterParentedRows: {
+      split: [
+        "",
+        `<table><div class="h">`,
+        `${root("fosterParentedRows")}</div><tr><td>x</td></tr></table><p>after</p>`,
+      ],
+    },
+    nestedHostLightDom: {
+      split: [
+        "",
+        `<div><template shadowrootmode="closed"><span class="h">`,
+        `${root("nestedHostLightDom")}</span></template><b>light</b></div><p>after</p>`,
+      ],
     },
     threeDeep: {
       split: [
@@ -217,6 +233,19 @@ const GROUPS: Record<string, Record<string, Case>> = {
     },
     afterParentOpen: {
       body: `<iframe id="w"></iframe><script>{${FRAME}Document.prototype.open.call(d);${STOP("fw")}Document.prototype.write.call(d,${esc(blocked("afterParentOpen"))});${close("d")}}</script>`,
+    },
+    writeOpens: {
+      body: `<iframe id="w"></iframe><script>{${FRAME}d.write(${esc(SLOW_HOST)});${STOP("fw")}d.write(${esc(root("writeOpens") + "</div>")})}</script>`,
+    },
+    writeOpensWithListeners: {
+      body: `<iframe id="w"></iframe><script>{${FRAME}d.write(${esc(`<script>${STOP("window")}</script>${SLOW_HOST}`)});d.write(${esc(root("writeOpensWithListeners") + "</div>")})}</script>`,
+    },
+    writeOpensWhileLoading: {
+      split: [
+        `<script>setTimeout(function(){document.write(${esc(SLOW_HOST)});${STOP("window")}document.write(${esc(root("writeOpensWhileLoading") + "</div>")})},150)</script>`,
+        "<p>w</p>",
+        "<p>rest</p>",
+      ],
     },
     selfOpened: {
       body: `<script>onload=function(){setTimeout(function(){document.open();${STOP("window")}document.write(${esc(blocked("selfOpened"))});${close("document")}},0)}</script>`,
