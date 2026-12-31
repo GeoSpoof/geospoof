@@ -572,14 +572,17 @@ test("frames in the page's shadow trees cost insertions little", async ({ contex
 
 test("copying nodes costs about what it costs without the extension", async ({
   context,
-  reference,
   server,
 }) => {
   // 2,000 deep copies of a 60-element subtree, with cloneNode and importNode,
-  // in a page that has made no shadow root a copy would carry, timed in a
-  // browser without the extension too; best of seven rounds, alternating
-  // which goes first, within 1.5 times. Walking every copy's elements made them
-  // 1.8-1.9x.
+  // in a page that has made no shadow root a copy would carry, timed against
+  // the same copies in a cross-origin frame of that page, where GeoSpoof
+  // installs no insertion wrappers (docs/API.md Known Limitations #1): the same
+  // browser, flags and load, so only the wrappers differ. Best of eleven
+  // rounds, alternating which goes first, within 1.5 times. Walking every
+  // copy's elements made them 1.7x (M4, 2026-12-31) and 1.8-1.9x before; the
+  // page measured 1.0x against both this frame and a browser without the
+  // extension. Timing against a separate browser read 1.5-1.6x on CI.
   const run = `(() => {
     const src = document.createElement("div");
     src.innerHTML = "<ul>" + "<li><a href='#'>x</a><span>y</span></li>".repeat(20) + "</ul>";
@@ -590,22 +593,26 @@ test("copying nodes costs about what it costs without the extension", async ({
     }
     return performance.now() - t0;
   })()`;
-  const pages = [await spoofed(context, server.origin), await reference.newPage()];
-  await pages[1].goto(`${server.origin}/blank`);
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/with-cross-origin-frame`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const frame = page.frames().find((f) => f.url().startsWith(server.crossOrigin));
+  if (!frame) throw new Error("no cross-origin frame");
+  const where = [page.mainFrame(), frame];
   const best = [Infinity, Infinity];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 11; i++) {
     for (const k of i % 2 ? [1, 0] : [0, 1]) {
-      best[k] = Math.min(best[k], await pages[k].evaluate<number>(run));
+      best[k] = Math.min(best[k], await where[k].evaluate<number>(run));
     }
   }
-  await pages[1].close();
   test.info().annotations.push({
     type: "timing",
-    description: `${best[0].toFixed(1)} ms (${best[1].toFixed(1)} without)`,
+    description: `${best[0].toFixed(1)} ms (${best[1].toFixed(1)} in the cross-origin frame)`,
   });
   expect(best[0]).toBeLessThan(1.5 * best[1]);
 });
-
 test("a javascript: frame in a detached closed shadow tree, attached after 70 others", async ({
   context,
   server,
