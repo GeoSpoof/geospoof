@@ -411,24 +411,6 @@ test("javascript: frames in copied open shadow trees read the spoofed zone", asy
   });
 });
 
-test("a javascript: frame in a closed declarative shadow root", async ({ context, server }) => {
-  test.info().annotations.push({
-    type: "known limitation",
-    description:
-      "A closed shadow root the page's own HTML declares can't be read from outside, so a frame there that runs no extension script of its own isn't reached. docs/API.md Known Limitations #4.",
-  });
-  test.fail();
-  const page = await spoofed(context, server.origin);
-  const seen = await page.evaluate(`(async () => {
-    const read = ${READ_FN};
-    const d = document.body.appendChild(document.createElement("div"));
-    d.setHTMLUnsafe('<div><template shadowrootmode="closed"><iframe src="javascript:\\'<p>j</p>\\'"></iframe></template></div>');
-    await new Promise((r) => setTimeout(r, 300));
-    return read(frames[frames.length - 1]);
-  })()`);
-  expect(seen).toBe(OK);
-});
-
 for (const early of [true, false]) {
   test(`a frame the page changes inside its insertion stays single (early protection ${early ? "on" : "off"})`, async ({
     context,

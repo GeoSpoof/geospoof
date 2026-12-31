@@ -16,19 +16,26 @@
  * The seed listener applies synchronously, because the page's first script
  * must already see the values. It is only open before the page's first script,
  * when no page code exists to reach.
+ *
+ * The frame listener follows the settings listener's rule: it takes the
+ * event's `source` with a captured getter and hands it to a microtask.
  */
 import { channelNames } from "@/shared/channel";
 import { seedReadyEvent } from "@/shared/seed/event";
 import { beforeFirstPageScript } from "@/shared/before-page-scripts";
 import { afterDocumentOpen } from "@/shared/document-open";
+import { isCrossOriginFrameContext } from "@/shared/frame-context";
 import {
   NativeCustomEvent,
+  NativeMessageEvent,
   NativeQueueMicrotask,
   bareObject,
   customEventDetail,
   eventTargetAddEventListener,
   eventTargetDispatchEvent,
   eventTargetRemoveEventListener,
+  messageEventSource,
+  windowPerformanceOf,
 } from "@/shared/intrinsics";
 
 /**
@@ -75,4 +82,60 @@ export function announceFetch(url: string): void {
     window,
     new NativeCustomEvent(channelNames().announce, bareObject({ detail: { url } }))
   );
+}
+/**
+ * Deliver each frame the content script finds in a shadow root this script
+ * can't open (`content/shadow-frames.ts`) to `receive`, after the event's
+ * dispatch has ended. Not opened in a cross-origin frame context, where the
+ * content script doesn't watch either. Call at init, before any page script.
+ */
+export function openFrameChannel(receive: (win: Window) => void): void {
+  if (isCrossOriginFrameContext(window)) return;
+  const name = channelNames().frame;
+  const listener = (event: Event): void => {
+    const source = messageEventSource(event) as Window | null;
+    if (!source) return;
+    NativeQueueMicrotask(() => receive(source));
+  };
+  eventTargetAddEventListener(window, name, listener);
+  // `document.open` erases the listener; add it back (`shared/document-open.ts`).
+  if (!__SAFARI__) afterDocumentOpen(() => eventTargetAddEventListener(window, name, listener));
+}
+/**
+ * This closure's window's `performance`, read once at init with its own
+ * getter: an `EventTarget` both worlds share, which `document.open` doesn't
+ * clear, and which no page listener has a private name on.
+ */
+let ownPerformance: Performance | null | undefined;
+function requestTarget(): Performance | null {
+  if (ownPerformance === undefined) {
+    try {
+      ownPerformance = windowPerformanceOf ? windowPerformanceOf(window) : null;
+    } catch {
+      ownPerformance = null;
+    }
+  }
+  return ownPerformance;
+}
+// Read now, while no page script has run.
+requestTarget();
+/**
+ * Ask this closure's content script to watch `win`'s document ("w"): a realm
+ * this script patched that runs no content script of its own. The event goes
+ * to `performance`, where only the content script listens under the name.
+ */
+export function request(win: Window, data: string): void {
+  const target = requestTarget();
+  if (!target || !NativeMessageEvent) return;
+  try {
+    eventTargetDispatchEvent(
+      target,
+      new NativeMessageEvent(
+        channelNames().watch,
+        bareObject({ data, source: win }) as MessageEventInit
+      )
+    );
+  } catch {
+    // A window that is gone.
+  }
 }

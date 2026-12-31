@@ -118,6 +118,7 @@ import { installWindowOpenOn } from "./window-open";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
 import { claimDocument, realmKey } from "./realm-guard";
+import { request } from "./channel";
 
 const logger = createLogger("INJ");
 
@@ -133,8 +134,14 @@ const logger = createLogger("INJ");
 export function patchIframeWindow(iframeWindow: Window): void {
   const doc = realmKey(iframeWindow);
   if (doc === null) return;
-  if (claimDocument(doc)) patchRealm(iframeWindow);
-  else if (repatchesOtherLayers) repatchOverOtherLayer(iframeWindow, doc);
+  if (claimDocument(doc)) {
+    // A realm with no GeoSpoof layer of its own runs no content script of its
+    // own either (a frame whose first address is `javascript:`), so this
+    // closure's content script watches its document (`content/shadow-frames.ts`).
+    const ownLayer = isOtherLayersDate(ownDate(iframeWindow));
+    patchRealm(iframeWindow);
+    if (!ownLayer) request(iframeWindow, "w");
+  } else if (repatchesOtherLayers) repatchOverOtherLayer(iframeWindow, doc);
 }
 /**
  * Another GeoSpoof layer can install over this script's patch of a realm (on

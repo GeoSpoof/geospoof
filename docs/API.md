@@ -1361,7 +1361,7 @@ Timeout: 10s (IP detection), 5s per geo service | Retry: 2x exponential backoff 
    - A same-origin page can read a frame or window it navigates for a moment before GeoSpoof's scripts start in the new document; on Chromium that moment can last until the document's first bytes arrive.
    - A frame whose address is set before it's added to the page can be read by the page's own code during that same insertion, before GeoSpoof reaches it.
    - Where no early seed applies and the frame can't start with its parent's settings (Firefox, a cross-origin frame), page code that runs while a frame or pop-up is being created, and the first scripts of a new document, can read your real values until its settings arrive. On Firefox 140, and possibly some later versions, page code that runs while a frame is being added can read that frame before GeoSpoof reaches it.
-   - Some frames inside declarative shadow roots, and inside some closed shadow roots, can run page code before GeoSpoof reaches them.
+   - On Safari before 26, and rarely on other browsers, a frame inside a shadow root can run page code before GeoSpoof reaches it.
    - Some same-origin frames' functions can show their source to the parent's `Function.prototype.toString`.
    - On Safari before 18.4, which has no `match_origin_as_fallback`, GeoSpoof's own scripts don't run in `srcdoc` frames or in a frame sent to a new `about:` page, so scripts there read your real values. On every Safari version they don't run in a pop-up sent to an `about:` page either.
 

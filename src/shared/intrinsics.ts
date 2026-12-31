@@ -88,6 +88,9 @@ export const TypeErrorPrototype: object = TypeError.prototype;
 export const SymbolToPrimitive: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const NativeIsNaN = (typeof isNaN === "undefined" ? undefined : isNaN) as typeof isNaN;
 export const NativeMap = (typeof Map === "undefined" ? undefined : Map) as typeof Map;
+export const NativeMessageEvent = (
+  typeof MessageEvent === "undefined" ? undefined : MessageEvent
+) as typeof MessageEvent;
 export const NativeMutationObserver = (
   typeof MutationObserver === "undefined" ? undefined : MutationObserver
 ) as typeof MutationObserver;
@@ -597,6 +600,29 @@ export const customEventDetail = getter<any>(
   typeof CustomEvent === "function" ? CustomEvent.prototype : undefined,
   "detail"
 );
+export const messageEventSource = getter<unknown>(
+  typeof MessageEvent === "function" ? MessageEvent.prototype : undefined,
+  "source"
+);
+/**
+ * An accessor of this realm's window, found from the window itself up its
+ * prototype chain (own accessors of the window in Chromium, Firefox and
+ * WebKit). Undefined where the first property found isn't an accessor, or in
+ * a context with no window.
+ */
+function windowGetter<T>(key: string): ((self: unknown) => T) | undefined {
+  if (typeof window !== "object" || window === null) return undefined;
+  for (let o: object | null = window; o !== null; o = nativeGetProto(o) as object | null) {
+    const desc = nativeGetDescriptor(o, key);
+    if (desc)
+      return desc.get
+        ? (bound(functionCall, desc.get as AnyFn) as (self: unknown) => T)
+        : undefined;
+  }
+  return undefined;
+}
+/** The `performance` getter of this realm's window. */
+export const windowPerformanceOf = windowGetter<Performance>("performance");
 export const nodeTypeOf = getter<number>(
   typeof Node === "function" ? Node.prototype : undefined,
   "nodeType"
