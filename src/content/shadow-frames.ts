@@ -1,15 +1,11 @@
 /**
  * Frames in shadow roots the injected script can't open.
  *
- * A frame whose first address is `javascript:` runs it in a realm where no
- * browser runs content scripts, so only its parent's injected script can patch
- * it. That script finds frames by scanning what insertions add and the open
- * shadow roots it can read, so it can't reach a frame in a closed root, in a
- * root the parser declared, or in a copy of a clonable root. This content
- * script, in its own world, can open every shadow root with the extension's
- * own API, so it watches the document for them and hands each frame it finds
- * to the injected script, which patches it as it patches every other frame
- * (`patchIframeWindow`).
+ * The injected script finds frames in what insertions add and in the shadow
+ * roots it can read. This content script, in its own world, opens shadow roots
+ * with the extension's own lookup, watches the document for them and hands
+ * each frame it finds in one to the injected script, which patches it as it
+ * patches every other frame (`patchIframeWindow`).
  *
  * Nothing here is reachable from the page: the observers, the lookups and the
  * listeners belong to this world. The handover is a `MessageEvent` under this
@@ -32,8 +28,8 @@ interface DomApi {
 
 /**
  * How to read an element's shadow root, open or closed: `chrome.dom`'s
- * `openOrClosedShadowRoot` (Chromium, Safari 26), else `browser.dom`'s, else
- * Firefox's `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`.
+ * `openOrClosedShadowRoot`, else `browser.dom`'s, else Firefox's
+ * `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`.
  * Chosen once; each call gives null on error.
  */
 export function pickRootLookup(scope: object = globalThis): RootLookup {
