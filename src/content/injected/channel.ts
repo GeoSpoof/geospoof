@@ -103,12 +103,12 @@ export function openFrameChannel(receive: (win: Window) => void): void {
 }
 /**
  * Where this closure's requests go, read once at init: an `EventTarget` both
- * worlds share, which `document.open` doesn't clear, and which no page
- * listener has a private name on. Outside Safari, this window's `performance`,
- * read with its own getter (`document.open` clears the window's listeners
- * there). On Safari, which keeps them, the window itself, which a page can't
- * replace: WebKit runs a frame's scripts again after `document.open`, after
- * the page's own code may have replaced the frame's `performance`.
+ * worlds share and no page listener has a private name on. Outside Safari,
+ * this window's `performance`, read with its own getter, which `document.open`
+ * doesn't clear (it clears the window's listeners). On Safari, the window
+ * itself, which a page can't replace: WebKit runs a frame's scripts again
+ * after `document.open`, which adds their listeners again, after the page's
+ * own code may have replaced the frame's `performance`.
  */
 let ownTarget: EventTarget | null | undefined;
 function requestTarget(): EventTarget | null {

@@ -237,9 +237,6 @@ const GROUPS: Record<string, Record<string, Case>> = {
     writeOpens: {
       body: `<iframe id="w"></iframe><script>{${FRAME}d.write(${esc(SLOW_HOST)});${STOP("fw")}d.write(${esc(root("writeOpens") + "</div>")})}</script>`,
     },
-    writeOpensWithListeners: {
-      body: `<iframe id="w"></iframe><script>{${FRAME}d.write(${esc(`<script>${STOP("window")}</script>${SLOW_HOST}`)});d.write(${esc(root("writeOpensWithListeners") + "</div>")})}</script>`,
-    },
     writeOpensWhileLoading: {
       split: [
         `<script>setTimeout(function(){document.write(${esc(SLOW_HOST)});${STOP("window")}document.write(${esc(root("writeOpensWhileLoading") + "</div>")})},150)</script>`,

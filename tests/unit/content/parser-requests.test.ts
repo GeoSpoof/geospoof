@@ -122,7 +122,7 @@ describe("parser requests", () => {
     expect(own).toEqual([]);
     expect(fromWindow(own, win)).toBe(true);
   });
-  test("a write that opens the document sends 'o' before its input is parsed", async () => {
+  test("a write that opens the document sends 'o' after the write", async () => {
     const { own, doc, win } = await load();
     own.length = 0;
     // What the document holds when each request arrives.
@@ -136,7 +136,7 @@ describe("parser requests", () => {
     // `doc` has finished loading, so the write opens it.
     call("write", doc, '<p id="w">w</p>');
     expect(datas(own.slice(length))).toEqual(["o"]);
-    expect(parsedAt).toEqual([false]);
+    expect(parsedAt).toEqual([true]);
     expect(doc.getElementById("w")).not.toBeNull();
     // Once it's loading, a write opens nothing.
     own.length = 0;

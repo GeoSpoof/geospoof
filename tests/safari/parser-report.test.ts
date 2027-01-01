@@ -1,9 +1,9 @@
 /**
  * Safari: the injected script's requests to its content script
  * (`content/injected/channel.ts`) go to the window itself, which a page can't
- * replace: WebKit runs a frame's scripts again after `document.open`, after the
- * page's own code may have replaced the frame's `performance`, and keeps the
- * window's listeners through `document.open`.
+ * replace: WebKit runs a frame's scripts again after `document.open`, which
+ * adds their listeners again, after the page's own code may have replaced the
+ * frame's `performance`.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WATCH_EVENT, presetChannel } from "../helpers/channel";
