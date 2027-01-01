@@ -13,6 +13,9 @@ describe("document.write, writeln and execCommand", () => {
     (Document.prototype as unknown as Record<string, unknown>).execCommand = function () {
       return false;
     };
+    // The injected script agrees its channel names at init, before any write.
+    const { channelNames } = await import("@/shared/channel");
+    channelNames();
     const { installInsertionWrappers } = await import("@/content/injected/insertion-wrappers");
     installInsertionWrappers(window, scan, checkPending, () => {});
   });
