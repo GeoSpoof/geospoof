@@ -50,6 +50,17 @@ const SLOW_HOST = `<div><script src="/gone.js?ms=400"></script>`;
 /** A host whose parser-blocking script fails after 400 ms, then the host's root. */
 const blocked = (tag: string) => `<div><script src="/gone.js?ms=400"></script>${root(tag)}</div>`;
 const FRAME = `var f=document.getElementById('w'),d=f.contentDocument,fw=f.contentWindow;`;
+/**
+ * A timer's writes into the case's document while its response is paused,
+ * after `clear`; `opener` is a first write that parses nothing, followed by
+ * the page's listeners.
+ */
+const opensLoading = (tag: string, clear: string, opener = "", first = SLOW_HOST) =>
+  `<script>setTimeout(function(){${clear}${opener}${opener ? STOP("window") : ""}document.write(${esc(first)});${opener ? "" : STOP("window")}document.write(${esc(root(tag) + "</div>")})},150)</script>`;
+const loadingOpen = (tag: string, clear: string, opener?: string, first?: string): Case => ({
+  split: [opensLoading(tag, clear, opener, first), "<p>w</p>", "<p>rest</p>"],
+});
+const CLEAR = "document.replaceChildren();";
 const nest = (n: number, tag: string): [string, string] => [
   `${"<div>".repeat(n - 1)}<div class="h">`,
   `${root(tag)}${"</div>".repeat(n)}<p>after</p>`,
@@ -244,6 +255,20 @@ const GROUPS: Record<string, Record<string, Case>> = {
         "<p>rest</p>",
       ],
     },
+    writeOpensRootless: loadingOpen("writeOpensRootless", "document.documentElement.remove();"),
+    writeOpensChildless: loadingOpen("writeOpensChildless", CLEAR),
+    writeOpensChildlessEmpty: loadingOpen("writeOpensChildlessEmpty", CLEAR, `document.write('');`),
+    writeOpensChildlessObject: loadingOpen(
+      "writeOpensChildlessObject",
+      CLEAR,
+      `document.write({toString:function(){return ''}});`
+    ),
+    writeOpensChildlessComment: loadingOpen(
+      "writeOpensChildlessComment",
+      CLEAR,
+      `document.write('<!-'+'-shadowrootmode');`,
+      `-->${SLOW_HOST}`
+    ),
     selfOpened: {
       body: `<script>onload=function(){setTimeout(function(){document.open();${STOP("window")}document.write(${esc(blocked("selfOpened"))});${close("document")}},0)}</script>`,
     },

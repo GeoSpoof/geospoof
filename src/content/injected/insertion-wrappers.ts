@@ -435,9 +435,11 @@ export function installInsertionWrappers(
   // told when each that may declare a shadow root (`mayDeclareRoot`) starts
   // and ends ("b", "a"), and when `close` ran ("c"), so it looks up what the
   // parser made (`content/shadow-frames.ts`).
-  // A write that opens the document, as `open` does, is reported as `open` is
-  // ("o", `window-open.ts`) once it returns: a write that replaced the
-  // document's root element, or after which it is loading when it wasn't.
+  // A write that may have opened the document, as `open` does, is reported as
+  // `open` is ("o", `window-open.ts`) once it returns: a write into a document
+  // that had no root element, one that replaced its root element, or one
+  // after which it is loading when it wasn't. Reported as an open, a write
+  // that opened nothing only restarts what `open` restarts.
   const reportOpened = (self: unknown): void => {
     const win = windowOf(self);
     if (win) request(win, "o");
@@ -448,9 +450,8 @@ export function installInsertionWrappers(
       const input = parses && typeof self === "object" && self !== null;
       const win = input && mayDeclareRoot(self, args) ? windowOf(self) : null;
       if (win) request(win, "b");
-      const check = input && !win;
-      const root = check || __SAFARI__ ? rootOf(self) : null;
-      const wasLoading = check && isLoading(self);
+      const root = input || __SAFARI__ ? rootOf(self) : null;
+      const wasLoading = input && isLoading(self);
       try {
         const before = framesOf(self);
         const result = callNative<unknown>(native, self, args);
@@ -459,14 +460,9 @@ export function installInsertionWrappers(
         else checkPending();
         return result;
       } finally {
-        if (win) {
-          request(win, "a");
-        } else if (
-          check &&
-          ((root !== null && rootOf(self) !== root) || (!wasLoading && isLoading(self)))
-        ) {
+        if (win) request(win, "a");
+        if (input && (root === null || rootOf(self) !== root || (!wasLoading && isLoading(self))))
           reportOpened(self);
-        }
       }
     });
   });

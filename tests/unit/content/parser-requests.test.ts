@@ -69,6 +69,9 @@ describe("parser requests", () => {
   test("a write that may declare a shadow root sends 'b' before and 'a' after, also when it throws", async () => {
     const { own, doc, win } = await load();
     call("open", doc);
+    // The first write into the opened document, which has no root element yet,
+    // is reported as an open.
+    call("write", doc, "<p>a</p>");
     own.length = 0;
     // Input that can't declare a root isn't reported.
     call("write", doc, "<p>a</p>");
@@ -94,7 +97,27 @@ describe("parser requests", () => {
       },
     };
     expect(() => call("write", doc, throwing)).toThrow("page");
+    // The document has no root element, so the write is reported as an open too.
+    expect(datas(own)).toEqual(["b", "a", "o"]);
+    call("write", doc, "<p>a</p>");
+    own.length = 0;
+    expect(() => call("write", doc, throwing)).toThrow("page");
     expect(datas(own)).toEqual(["b", "a"]);
+  });
+  test("a write into a loading document with no root element sends 'o' after it", async () => {
+    const { own, doc, win } = await load();
+    call("open", doc);
+    call("write", doc, "<p>a</p>");
+    expect(doc.readyState).toBe("loading");
+    doc.replaceChildren();
+    own.length = 0;
+    call("write", doc, "");
+    expect(datas(own)).toEqual(["o"]);
+    own.length = 0;
+    // On the reported path too, after 'a'.
+    call("write", doc, { toString: () => "" });
+    expect(datas(own)).toEqual(["b", "a", "o"]);
+    expect(fromWindow(own, win)).toBe(true);
   });
   test("open sends 'o' after it, also when it throws; with three arguments nothing", async () => {
     const { own, doc, win } = await load();
