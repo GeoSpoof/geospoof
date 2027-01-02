@@ -3,7 +3,7 @@
  * Feature: geolocation-spoof-extension-mvp
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { importBackground } from "../helpers/import-background";
 import { setupContentScript } from "../helpers/content.test.helper";
 
@@ -44,7 +44,7 @@ test("Property 8: IANA Timezone Identifier Format", async () => {
   const mockedFind = await getMockedFind();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.record({
         latitude: fc.double({ min: -90, max: 90, noNaN: true }),
         longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -73,7 +73,7 @@ test("Timezone fallback when browser-geo-tz fails", async () => {
   const mockedFind = await getMockedFind();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.record({
         // Use unique coordinates that won't collide with other tests
         latitude: fc.double({ min: -89, max: -80, noNaN: true }),
@@ -114,7 +114,7 @@ test("Timezone fallback when browser-geo-tz fails", async () => {
 test("IANA timezone identifier validation", async () => {
   const { isValidIANATimezone } = await importBackground();
 
-  fc.assert(
+  await fc.assert(
     fc.property(fc.constantFrom(...ALL_TEST_ZONES), (validTimezone) => {
       return isValidIANATimezone(validTimezone) === true;
     }),
@@ -150,7 +150,7 @@ test("Invalid timezone identifiers are rejected", async () => {
 test("Invalid timezone identifiers are rejected - random strings", async () => {
   const { isValidIANATimezone } = await importBackground();
 
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.string().filter((s) => {
         // Filter out strings that accidentally match valid IANA patterns
@@ -185,8 +185,8 @@ describe("getTimezoneOffset Override Properties", () => {
    *
    * **Validates: Requirements 1.1, 1.5**
    */
-  test("Property 1: Timezone Offset Override - returns negative of spoofed offset", () => {
-    fc.assert(
+  test("Property 1: Timezone Offset Override - returns negative of spoofed offset", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -273,8 +273,8 @@ describe("getTimezoneOffset Override Properties", () => {
    *
    * **Validates: Requirements 1.3**
    */
-  test("Property 2: Original Timezone Offset When Disabled", () => {
-    fc.assert(
+  test("Property 2: Original Timezone Offset When Disabled", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.string({ minLength: 1 }),
@@ -304,8 +304,8 @@ describe("getTimezoneOffset Override Properties", () => {
     );
   });
 
-  test("Property 1: Timezone Offset Override - handles null timezone gracefully", () => {
-    fc.assert(
+  test("Property 1: Timezone Offset Override - handles null timezone gracefully", async () => {
+    await fc.assert(
       fc.property(fc.date({ noInvalidDate: true }), (date) => {
         const contentScript = setupContentScript({
           enabled: true,
@@ -326,8 +326,8 @@ describe("getTimezoneOffset Override Properties", () => {
     );
   });
 
-  test("Property 1: Timezone Offset Override - consistent across multiple calls", () => {
-    fc.assert(
+  test("Property 1: Timezone Offset Override - consistent across multiple calls", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -455,8 +455,8 @@ const ALL_TEST_ZONES = [
  * Validates: Requirements 2.1, 2.2, 2.3, 2.4, 2.5
  */
 describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", () => {
-  test("Property 3: getIntlBasedOffset matches Intl-resolved offset for any timezone and date", () => {
-    fc.assert(
+  test("Property 3: getIntlBasedOffset matches Intl-resolved offset for any timezone and date", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...ALL_TEST_ZONES),
         fc.date({ noInvalidDate: true, min: new Date("2000-01-01"), max: new Date("2030-12-31") }),
@@ -470,8 +470,8 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     );
   });
 
-  test("Non-DST zones return the same offset year-round", () => {
-    fc.assert(
+  test("Non-DST zones return the same offset year-round", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...NON_DST_ZONES),
         fc.date({ noInvalidDate: true, min: new Date("2020-01-01"), max: new Date("2026-12-31") }),
@@ -486,8 +486,8 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     );
   });
 
-  test("Southern-hemisphere zones produce valid offsets for any date", () => {
-    fc.assert(
+  test("Southern-hemisphere zones produce valid offsets for any date", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...SOUTHERN_HEMISPHERE_ZONES),
         fc.date({ noInvalidDate: true, min: new Date("2020-01-01"), max: new Date("2026-12-31") }),
@@ -506,8 +506,8 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     );
   });
 
-  test("Exception zones (no DST despite region conventions) return constant offset", () => {
-    fc.assert(
+  test("Exception zones (no DST despite region conventions) return constant offset", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("America/Phoenix", "Pacific/Honolulu"),
         fc.date({ noInvalidDate: true, min: new Date("2020-01-01"), max: new Date("2026-12-31") }),
@@ -522,8 +522,8 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     );
   });
 
-  test("getTimezoneOffset simulation equals negative of Intl-resolved offset", () => {
-    fc.assert(
+  test("getTimezoneOffset simulation equals negative of Intl-resolved offset", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...ALL_TEST_ZONES),
         fc.date({ noInvalidDate: true, min: new Date("2000-01-01"), max: new Date("2030-12-31") }),
@@ -537,7 +537,7 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     );
   });
 
-  test("Invalid timezone identifiers fall back to provided offset", () => {
+  test("Invalid timezone identifiers fall back to provided offset", async () => {
     // A random lowercase string is *usually* not a valid timezone, but a few
     // collide with legacy IANA aliases that Intl resolves case-insensitively
     // (e.g. "nz" → NZ → Pacific/Auckland, "gb" → GB, "prc", "cuba", "utc").
@@ -552,7 +552,7 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
       }
     };
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc
           .string({
@@ -572,8 +572,8 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     );
   });
 
-  test("parseGMTOffset produces valid minute offsets for well-formed strings", () => {
-    fc.assert(
+  test("parseGMTOffset produces valid minute offsets for well-formed strings", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("+", "-"),
         fc.integer({ min: 0, max: 14 }),
@@ -597,8 +597,8 @@ describe("Timezone Offset Consistency with Intl.DateTimeFormat (Property 3)", ()
     expect(parseGMTOffset("UTC")).toBe(0);
   });
 
-  test("parseGMTOffset returns 0 for malformed strings", () => {
-    fc.assert(
+  test("parseGMTOffset returns 0 for malformed strings", async () => {
+    await fc.assert(
       fc.property(
         fc
           .string({
@@ -634,8 +634,8 @@ describe("Timezone Override Consistency Properties", () => {
    *
    * Validates: Requirements 2.2, 2.3
    */
-  test("Property 5: Timezone Override Consistency", () => {
-    fc.assert(
+  test("Property 5: Timezone Override Consistency", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -729,8 +729,8 @@ describe("Timezone Override Consistency Properties", () => {
  *
  * Validates: Requirements 2.5
  */
-test("Property 7: Timezone Disable Restores Original Behavior", () => {
-  fc.assert(
+test("Property 7: Timezone Disable Restores Original Behavior", async () => {
+  await fc.assert(
     fc.property(
       fc.record({
         identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -853,8 +853,8 @@ describe("Timezone Data Validation Properties", () => {
    *
    * **Validates: Requirements 12.1, 12.2, 12.3**
    */
-  test("Property 13: Timezone Data Validation - valid data passes", () => {
-    fc.assert(
+  test("Property 13: Timezone Data Validation - valid data passes", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.string({ minLength: 1 }),
@@ -875,8 +875,8 @@ describe("Timezone Data Validation Properties", () => {
     expect(validateTimezoneData(undefined)).toBe(false);
   });
 
-  test("Property 13: Timezone Data Validation - invalid identifier fails", () => {
-    fc.assert(
+  test("Property 13: Timezone Data Validation - invalid identifier fails", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.constant(null),
@@ -901,8 +901,8 @@ describe("Timezone Data Validation Properties", () => {
     );
   });
 
-  test("Property 13: Timezone Data Validation - invalid offset fails", () => {
-    fc.assert(
+  test("Property 13: Timezone Data Validation - invalid offset fails", async () => {
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 1 }),
         fc.oneof(
@@ -929,8 +929,8 @@ describe("Timezone Data Validation Properties", () => {
     );
   });
 
-  test("Property 13: Timezone Data Validation - invalid dstOffset fails", () => {
-    fc.assert(
+  test("Property 13: Timezone Data Validation - invalid dstOffset fails", async () => {
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 1 }),
         fc.integer({ min: -720, max: 840 }),
@@ -957,8 +957,8 @@ describe("Timezone Data Validation Properties", () => {
     );
   });
 
-  test("Property 13: Timezone Data Validation - missing properties fail", () => {
-    fc.assert(
+  test("Property 13: Timezone Data Validation - missing properties fail", async () => {
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 1 }),
         fc.integer({ min: -720, max: 840 }),
@@ -997,8 +997,8 @@ describe("Intl.DateTimeFormat Override Properties", () => {
    *
    * **Validates: Requirements 2.1**
    */
-  test("Property 3: Intl.DateTimeFormat Timezone Override", () => {
-    fc.assert(
+  test("Property 3: Intl.DateTimeFormat Timezone Override", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -1037,8 +1037,8 @@ describe("Intl.DateTimeFormat Override Properties", () => {
    *
    * **Validates: Requirements 2.3**
    */
-  test("Property 4: Original Intl.DateTimeFormat When Disabled", () => {
-    fc.assert(
+  test("Property 4: Original Intl.DateTimeFormat When Disabled", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.string({ minLength: 1 }),
@@ -1077,8 +1077,8 @@ describe("Intl.DateTimeFormat Override Properties", () => {
    *
    * **Validates: Requirements 2.5**
    */
-  test("Property 5: Intl.DateTimeFormat Properties Preservation", () => {
-    fc.assert(
+  test("Property 5: Intl.DateTimeFormat Properties Preservation", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -1141,8 +1141,8 @@ describe("Intl.DateTimeFormat Override Properties", () => {
     expect(options.timeZone).toBe(originalOptions.timeZone);
   });
 
-  test("Property 3: Intl.DateTimeFormat with explicit timezone option", () => {
-    fc.assert(
+  test("Property 3: Intl.DateTimeFormat with explicit timezone option", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -1190,8 +1190,8 @@ describe("Date Formatting Methods Override Properties", () => {
    *
    * **Validates: Requirements 3.1, 3.2, 3.3, 3.4, 3.5**
    */
-  test("Property 6: Date Formatting Methods Use Spoofed Timezone", () => {
-    fc.assert(
+  test("Property 6: Date Formatting Methods Use Spoofed Timezone", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -1248,8 +1248,8 @@ describe("Date Formatting Methods Override Properties", () => {
    *
    * **Validates: Requirements 3.6**
    */
-  test("Property 7: Original Date Formatting When Disabled", () => {
-    fc.assert(
+  test("Property 7: Original Date Formatting When Disabled", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.string({ minLength: 1 }),
@@ -1300,8 +1300,8 @@ describe("Date Formatting Methods Override Properties", () => {
     );
   });
 
-  test("Property 6: Date Formatting handles null timezone gracefully", () => {
-    fc.assert(
+  test("Property 6: Date Formatting handles null timezone gracefully", async () => {
+    await fc.assert(
       fc.property(fc.date({ noInvalidDate: true }), (date) => {
         const contentScript = setupContentScript({
           enabled: true,
@@ -1324,8 +1324,8 @@ describe("Date Formatting Methods Override Properties", () => {
     );
   });
 
-  test("Property 6: toLocaleString with custom locale", () => {
-    fc.assert(
+  test("Property 6: toLocaleString with custom locale", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),
@@ -1353,8 +1353,8 @@ describe("Date Formatting Methods Override Properties", () => {
     );
   });
 
-  test("Property 6: Date formatting methods are consistent", () => {
-    fc.assert(
+  test("Property 6: Date formatting methods are consistent", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES),

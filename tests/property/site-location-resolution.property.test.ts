@@ -10,7 +10,7 @@
  */
 
 import { describe, test, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { ScopeMode, Settings, SiteLocation, Timezone } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { computeEffectiveEnabled } from "@/shared/utils/scope";
@@ -152,7 +152,7 @@ function inScope(settings: Settings, url: string): boolean {
 }
 
 describe("Site locations: resolution properties", () => {
-  test("(a) matchSiteLocation is independent of list order", () => {
+  test("(a) matchSiteLocation is independent of list order", async () => {
     // Patterns may repeat across entries here, so the tie-break is exercised.
     const entriesArb = fc
       .array(
@@ -167,7 +167,7 @@ describe("Site locations: resolution properties", () => {
       )
       .map((specs) => specs.map((s, i) => sentinelEntry(i, s.patterns, s.updatedAt)));
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         entriesArb.chain((entries) =>
           fc.tuple(
@@ -189,7 +189,7 @@ describe("Site locations: resolution properties", () => {
 
   test("(b) out of scope never applies an entry", async () => {
     await fc.assert(
-      fc.asyncProperty(settingsArb, fc.constantFrom(...URL_POOL), async (settings, url) => {
+      fc.property(settingsArb, fc.constantFrom(...URL_POOL), async (settings, url) => {
         fc.pre(!inScope(settings, url));
         const payload = await buildPagePayload(settings, url);
         expect(payload.enabled).toBe(false);
@@ -202,7 +202,7 @@ describe("Site locations: resolution properties", () => {
 
   test("(c) coordinates and zone appear only in matching, in-scope payloads", async () => {
     await fc.assert(
-      fc.asyncProperty(settingsArb, async (settings) => {
+      fc.property(settingsArb, async (settings) => {
         for (const url of URL_POOL) {
           const payload = await buildPagePayload(settings, url);
           const match = matchSiteLocation(url, settings.siteLocations);
@@ -225,7 +225,7 @@ describe("Site locations: resolution properties", () => {
 
   test("(d) the payload has exactly the UpdateSettingsPayload keys and no entry data", async () => {
     await fc.assert(
-      fc.asyncProperty(settingsArb, fc.constantFrom(...URL_POOL), async (settings, url) => {
+      fc.property(settingsArb, fc.constantFrom(...URL_POOL), async (settings, url) => {
         const payload = await buildPagePayload(settings, url);
         expect(Object.keys(payload).sort()).toEqual(PAYLOAD_KEYS);
         const json = JSON.stringify(payload);

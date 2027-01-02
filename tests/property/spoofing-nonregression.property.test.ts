@@ -10,7 +10,7 @@
 
 "use strict";
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { SpoofedGeolocationPosition } from "@/shared/types/location";
 import { setupContentScript } from "../helpers/content.test.helper";
 
@@ -76,7 +76,7 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    */
   test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — getCurrentPosition returns spoofed coords", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -112,8 +112,8 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    * For any IANA timezone, getTimezoneOffset returns the negated Intl-based
    * UTC offset for the spoofed timezone (matching the real Intl resolution).
    */
-  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — getTimezoneOffset returns spoofed offset", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — getTimezoneOffset returns spoofed offset", async () => {
+    await fc.assert(
       fc.property(
         ianaTimezoneArb,
         fc.date({ noInvalidDate: true, min: new Date("2000-01-01"), max: new Date("2030-12-31") }),
@@ -186,8 +186,8 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    * For any IANA timezone, Intl.DateTimeFormat().resolvedOptions().timeZone
    * returns the spoofed timezone identifier (possibly normalized by Intl).
    */
-  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — resolvedOptions returns spoofed timezone", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — resolvedOptions returns spoofed timezone", async () => {
+    await fc.assert(
       fc.property(ianaTimezoneArb, (tzId) => {
         const timezone = buildTimezone(tzId);
         const cs = setupContentScript({
@@ -216,8 +216,8 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    * toDateString produce non-empty strings. toString and toTimeString
    * contain the GMT offset matching the spoofed timezone.
    */
-  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — Date string methods use spoofed timezone", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — Date string methods use spoofed timezone", async () => {
+    await fc.assert(
       fc.property(
         ianaTimezoneArb,
         fc.date({ noInvalidDate: true, min: new Date("2000-01-01"), max: new Date("2030-12-31") }),
@@ -256,8 +256,8 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    * For any IANA timezone, toLocaleString, toLocaleDateString, and
    * toLocaleTimeString produce non-empty strings without throwing.
    */
-  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — toLocale* methods use spoofed timezone", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — toLocale* methods use spoofed timezone", async () => {
+    await fc.assert(
       fc.property(
         ianaTimezoneArb,
         fc.date({ noInvalidDate: true, min: new Date("2000-01-01"), max: new Date("2030-12-31") }),
@@ -292,8 +292,8 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    * values consistent with getTimezoneOffset, derived from the same
    * formatToParts resolution path.
    */
-  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — Date getter methods use spoofed timezone", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — Date getter methods use spoofed timezone", async () => {
+    await fc.assert(
       fc.property(ianaTimezoneArb, fc.date({ noInvalidDate: true }), (tzId, date) => {
         const timezone = buildTimezone(tzId);
         const cs = setupContentScript({
@@ -353,8 +353,8 @@ describe("Prototype Lie Detection Fix — Spoofing Non-Regression Properties", (
    *
    * When spoofing is disabled, all APIs delegate to original implementations.
    */
-  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — disabled spoofing delegates to originals", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 5: Spoofing Non-Regression — disabled spoofing delegates to originals", async () => {
+    await fc.assert(
       fc.property(fc.date({ noInvalidDate: true }), (date) => {
         const cs = setupContentScript({
           enabled: false,

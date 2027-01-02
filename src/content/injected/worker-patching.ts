@@ -1084,7 +1084,7 @@ function installTerminateRelease(prototype: Worker): void {
  */
 export function installWorkerPatching(): void {
   installBlobUrlTracking();
-  if (!__SAFARI__) installWorkletPatchingOn(globalThis, blobFor, decodeDataUrl);
+  installWorkletPatchingOn(globalThis, blobFor, decodeDataUrl);
   if (OriginalWorker) {
     installWorkerRelay(generateInlineWorkerPayload);
     installWorkerOverride();
@@ -1480,5 +1480,5 @@ export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
   installBlobUrlTracking(win);
   installWorkerOverride(realm);
   installSharedWorkerOverride(realm);
-  if (!__SAFARI__) installWorkletPatchingOn(win, blobFor, decodeDataUrl);
+  installWorkletPatchingOn(win, blobFor, decodeDataUrl);
 }

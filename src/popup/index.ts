@@ -4,7 +4,7 @@
  */
 
 import type { GeocodeResponse } from "@/shared/types/messages";
-import { loadSettings, requestSettings, applyTheme } from "./settings";
+import { loadSettings, requestSettings, applyTheme, trackSettingsWrite } from "./settings";
 import { closeOnboarding } from "./onboarding";
 import { displaySearchResults } from "./search";
 import { announce } from "./announce";
@@ -24,6 +24,7 @@ import { restoreFiltersDraft } from "./drafts";
 import { showPopupView, wireSettingsNav, renderSettingsBackLabel } from "./views";
 import { initSettingsRows } from "./settings-rows";
 import { wireInfoButtons } from "./settings-captions";
+import { wireWebrtcInfo } from "./webrtc-info";
 import { SUPPORTED_UI_LOCALES, resolveUiLocale } from "@/shared/i18n/locales";
 
 // --- Location setting ---
@@ -71,10 +72,12 @@ document.getElementById("protectionToggle")?.addEventListener("change", (e: Even
 
   void (async () => {
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_PROTECTION_STATUS",
-        payload: { enabled },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_PROTECTION_STATUS",
+          payload: { enabled },
+        })
+      );
 
       updateStatusBadge(enabled);
       await loadSettings();
@@ -92,10 +95,12 @@ document.getElementById("webrtcToggle")?.addEventListener("change", (e: Event) =
 
   void (async () => {
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_WEBRTC_PROTECTION",
-        payload: { enabled },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_WEBRTC_PROTECTION",
+          payload: { enabled },
+        })
+      );
 
       const detailWebRTC = document.getElementById("detailWebRTC");
       if (detailWebRTC) {
@@ -119,10 +124,12 @@ document.getElementById("preserveGeoPromptToggle")?.addEventListener("change", (
 
   void (async () => {
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_PRESERVE_GEO_PROMPT",
-        payload: { enabled },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_PRESERVE_GEO_PROMPT",
+          payload: { enabled },
+        })
+      );
     } catch (error: unknown) {
       console.error("Failed to set preserve-geolocation-prompt:", error);
       target.checked = !enabled;
@@ -550,6 +557,9 @@ document.addEventListener("click", (e: Event) => {
   }
 });
 
+// WebRTC Protection ⓘ: its text for this build, and the same tap-to-toggle.
+// Runs at module evaluation, before DOMContentLoaded's applyI18n() fills it in.
+wireWebrtcInfo();
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
   document.body.classList.add("loaded");

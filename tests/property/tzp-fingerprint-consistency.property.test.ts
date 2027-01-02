@@ -369,7 +369,7 @@ describe("TZP Fingerprint Consistency — Property 1: Bug Condition", () => {
 
 // ── Property 2: Preservation Tests ───────────────────────────────────
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 /**
  * Property 2: Preservation — Modern Timezone Behavior Unchanged
@@ -439,8 +439,8 @@ describe("TZP Fingerprint Consistency — Property 2: Preservation", () => {
    * getDate/getDay/getMonth/getFullYear also match arithmetic,
    * and toString/toTimeString/toDateString contain the correct components.
    */
-  test("Property 2a: Modern timezone API consistency", () => {
-    fc.assert(
+  test("Property 2a: Modern timezone API consistency", async () => {
+    await fc.assert(
       fc.property(modernDateEpochArb, modernTimezoneArb, (epoch, tz) => {
         const cs = setupContentScript({
           enabled: true,
@@ -510,8 +510,8 @@ describe("TZP Fingerprint Consistency — Property 2: Preservation", () => {
    * Property 2b: For random dates near DST transitions in DST-observing
    * timezones, all APIs remain consistent.
    */
-  test("Property 2b: DST transition consistency", () => {
-    fc.assert(
+  test("Property 2b: DST transition consistency", async () => {
+    await fc.assert(
       fc.property(dstNearbyDateArb, dstTimezoneArb, (date, tzId) => {
         const tz = MODERN_TIMEZONES.find((t) => t.identifier === tzId)!;
         const cs = setupContentScript({
@@ -564,8 +564,8 @@ describe("TZP Fingerprint Consistency — Property 2: Preservation", () => {
    * Property 2c: When spoofing is disabled, all Date APIs delegate to
    * original implementations and return identical results.
    */
-  test("Property 2c: Disabled spoofing delegates to originals", () => {
-    fc.assert(
+  test("Property 2c: Disabled spoofing delegates to originals", async () => {
+    await fc.assert(
       fc.property(modernDateEpochArb, (epoch) => {
         const cs = setupContentScript({
           enabled: false,
@@ -603,8 +603,8 @@ describe("TZP Fingerprint Consistency — Property 2: Preservation", () => {
    * with no explicit timezone inject the spoofed timezone identifier and
    * produce results matching original.call(date, locales, { ...options, timeZone: spoofedTz }).
    */
-  test("Property 2d: toLocale* methods inject spoofed timezone", () => {
-    fc.assert(
+  test("Property 2d: toLocale* methods inject spoofed timezone", async () => {
+    await fc.assert(
       fc.property(modernDateEpochArb, modernTimezoneArb, (epoch, tz) => {
         const cs = setupContentScript({
           enabled: true,

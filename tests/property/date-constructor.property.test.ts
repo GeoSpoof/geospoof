@@ -7,7 +7,7 @@
  * to close the TZP fingerprint detection leak.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { setupContentScript } from "../helpers/content.test.helper";
 
 // ── Timezone zone lists ──────────────────────────────────────────────
@@ -286,8 +286,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 2.1, 3.1
    */
-  test("Property 1: Ambiguous String Epoch Adjustment", () => {
-    fc.assert(
+  test("Property 1: Ambiguous String Epoch Adjustment", async () => {
+    await fc.assert(
       fc.property(ambiguousDateStringArb, timezoneArb, (dateStr, timezone) => {
         const cs = setupContentScript({
           enabled: true,
@@ -334,8 +334,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 1.2, 2.5, 3.2
    */
-  test("Property 2: Explicit String Passthrough", () => {
-    fc.assert(
+  test("Property 2: Explicit String Passthrough", async () => {
+    await fc.assert(
       fc.property(explicitDateStringArb, timezoneArb, (dateStr, timezone) => {
         const cs = setupContentScript({
           enabled: true,
@@ -367,8 +367,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 2.3
    */
-  test("Property 3: Numeric Argument Passthrough", () => {
-    fc.assert(
+  test("Property 3: Numeric Argument Passthrough", async () => {
+    await fc.assert(
       fc.property(
         fc.double({
           min: -8640000000000000,
@@ -404,8 +404,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 2.4, 5.1
    */
-  test("Property 4: Multi-Argument Epoch Adjustment", () => {
-    fc.assert(
+  test("Property 4: Multi-Argument Epoch Adjustment", async () => {
+    await fc.assert(
       fc.property(dateComponentsArb, timezoneArb, (comps, timezone) => {
         const cs = setupContentScript({
           enabled: true,
@@ -463,8 +463,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 2.7, 3.4, 5.2
    */
-  test("Property 5: Disabled Passthrough", () => {
-    fc.assert(
+  test("Property 5: Disabled Passthrough", async () => {
+    await fc.assert(
       fc.property(
         ambiguousDateStringArb,
         dateComponentsArb,
@@ -527,8 +527,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 2.8
    */
-  test("Property 6: instanceof Preservation", () => {
-    fc.assert(
+  test("Property 6: instanceof Preservation", async () => {
+    await fc.assert(
       fc.property(
         ambiguousDateStringArb,
         dateComponentsArb,
@@ -576,8 +576,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 4.3
    */
-  test("Property 7: DST-Aware Adjustment", () => {
-    fc.assert(
+  test("Property 7: DST-Aware Adjustment", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...DST_ZONES),
         fc.integer({ min: 2020, max: 2028 }),
@@ -644,8 +644,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 6.1, 6.2
    */
-  test("Property 8: Static Method Preservation", () => {
-    fc.assert(
+  test("Property 8: Static Method Preservation", async () => {
+    await fc.assert(
       fc.property(dateComponentsArb, timezoneArb, (comps, timezone) => {
         // Date.UTC should be unaffected by spoofing
         const originalUTC = Date.UTC(
@@ -694,8 +694,8 @@ describe("Date Constructor Spoofing Properties", () => {
    *
    * Validates: Requirements 7.1
    */
-  test("Property 9: No Self-Interference with Existing Overrides", () => {
-    fc.assert(
+  test("Property 9: No Self-Interference with Existing Overrides", async () => {
+    await fc.assert(
       fc.property(
         timezoneArb,
         fc.date({ noInvalidDate: true, min: new Date("2000-01-01"), max: new Date("2030-12-31") }),

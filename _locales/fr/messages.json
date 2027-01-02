@@ -325,6 +325,18 @@
     "message": "Protection WebRTC",
     "description": "Label for the toggle that enables WebRTC IP leak protection."
   },
+  "webrtc_infoAriaLabel": {
+    "message": "Plus d'infos sur la protection WebRTC",
+    "description": "Accessible label on the ⓘ next to the WebRTC Protection switch."
+  },
+  "webrtc_tooltip": {
+    "message": "Empêche les sites web de découvrir votre adresse IP via WebRTC, la fonction du navigateur qui permet les appels vidéo et vocaux sur le web. Tant qu'elle est activée, ces appels ne se connectent pas : désactivez-la quand vous en avez besoin. Elle ne cache pas votre adresse IP aux sites que vous visitez : c'est le rôle d'un VPN.",
+    "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
+  },
+  "webrtc_tooltipGeoSpoofBrowser": {
+    "message": "Active le réglage WebRTC intégré à Firefox, qui ne cache votre adresse IP que si le navigateur se connecte via un proxy. Une application VPN ne compte pas comme un proxy. Sans proxy, les sites web voient toujours votre adresse IP via WebRTC, ainsi que l'adresse de votre appareil sur votre réseau local, qui reste cachée quand cet interrupteur est désactivé. Pour cacher votre adresse IP, utilisez un VPN : les sites web voient alors l'adresse du VPN.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+  },
   "toggle_preserveGeoPrompt": {
     "message": "Conserver les invites de localisation",
     "description": "Label for the toggle that makes GeoSpoof show the browser's native geolocation permission prompt (and only substitute the spoofed location after the user allows) instead of silently auto-granting it to every site."

@@ -219,6 +219,8 @@ In this repository:
    `npm install` in `cdk/` to update `cdk/package-lock.json`. Commit the lock.
 2. Set the same version in `src/shared/geo-tz-data.json` (extension).
 3. Sanity-check: `npx cdk synth` in `cdk/` must succeed — it runs the CDK guard.
+   It also needs the alarm emails (`cdk/.env`, see `cdk/.env.example`) and stops
+   with an error naming the variable without them.
    Then regenerate the early-seed zone list from the new data with
    `node scripts/generate-seed-catalog.mjs` and commit
    `src/shared/seed/catalog-data.ts`. `tests/unit/shared/seed-catalog.test.ts`

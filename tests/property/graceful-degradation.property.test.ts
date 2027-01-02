@@ -7,7 +7,7 @@
  * Feature: timezone-spoofing-and-status-display
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { SpoofedGeolocationPosition } from "@/shared/types/location";
 import type { Timezone } from "@/shared/types/settings";
 import { setupContentScript } from "../helpers/content.test.helper";
@@ -23,7 +23,7 @@ import { setupContentScript } from "../helpers/content.test.helper";
 describe("Property: Geolocation Spoofing Independence", () => {
   test("geolocation spoofing works with null timezone data", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -59,7 +59,7 @@ describe("Property: Geolocation Spoofing Independence", () => {
 
   test("geolocation spoofing works with undefined timezone data", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -94,7 +94,7 @@ describe("Property: Geolocation Spoofing Independence", () => {
 
   test("geolocation spoofing works with invalid timezone data", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -137,7 +137,7 @@ describe("Property: Geolocation Spoofing Independence", () => {
 
   test("watchPosition works with missing timezone data", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -181,8 +181,8 @@ describe("Property: Geolocation Spoofing Independence", () => {
  * **Validates: Requirements 11.4**
  */
 describe("Property: Fallback Timezone Spoofing", () => {
-  test("getTimezoneOffset uses fallback timezone data", () => {
-    fc.assert(
+  test("getTimezoneOffset uses fallback timezone data", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom("UTC", "Etc/GMT", "Etc/GMT+0"),
@@ -229,8 +229,8 @@ describe("Property: Fallback Timezone Spoofing", () => {
     );
   });
 
-  test("Intl.DateTimeFormat uses fallback timezone identifier", () => {
-    fc.assert(
+  test("Intl.DateTimeFormat uses fallback timezone identifier", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom("UTC", "Etc/GMT", "Etc/GMT+0", "Etc/GMT-0"),
@@ -265,8 +265,8 @@ describe("Property: Fallback Timezone Spoofing", () => {
     );
   });
 
-  test("Date formatting methods use fallback timezone", () => {
-    fc.assert(
+  test("Date formatting methods use fallback timezone", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom("UTC", "Etc/GMT"),
@@ -307,8 +307,8 @@ describe("Property: Fallback Timezone Spoofing", () => {
     );
   });
 
-  test("fallback timezone with various offsets works correctly", () => {
-    fc.assert(
+  test("fallback timezone with various offsets works correctly", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: -720, max: 840 }), // All valid timezone offsets
         (offset) => {
@@ -345,7 +345,7 @@ describe("Property: Fallback Timezone Spoofing", () => {
 
   test("fallback timezone doesn't break when geolocation also active", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -412,7 +412,7 @@ describe("Property: Fallback Timezone Spoofing", () => {
 describe("Property: Timezone Validation Doesn't Affect Geolocation", () => {
   test("invalid timezone identifier doesn't break geolocation", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -456,7 +456,7 @@ describe("Property: Timezone Validation Doesn't Affect Geolocation", () => {
 
   test("invalid timezone offset doesn't break geolocation", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
