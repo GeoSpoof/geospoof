@@ -837,6 +837,6 @@ describe("patchedWorkerBody: the payload ahead of a worker script", () => {
       '"use strict";\n' + P + " ".repeat(5000) + "'use strict'",
     ],
   ])("%s", (_name, parts, expected) => {
-    expect(text(patchedWorkerBody(P, bytes(...(parts as (string | number[])[]))))).toBe(expected);
+    expect(text(patchedWorkerBody(P, bytes(...parts)))).toBe(expected);
   });
 });
