@@ -325,6 +325,18 @@
     "message": "Захист WebRTC",
     "description": "Label for the toggle that enables WebRTC IP leak protection."
   },
+  "webrtc_infoAriaLabel": {
+    "message": "Докладніше про захист WebRTC",
+    "description": "Accessible label on the ⓘ next to the WebRTC Protection switch."
+  },
+  "webrtc_tooltip": {
+    "message": "Не дає сайтам дізнатися вашу IP-адресу через WebRTC — функцію браузера, на якій працюють відео- та голосові дзвінки в інтернеті. Поки захист увімкнено, такі дзвінки не з'єднуються, тож вимикайте його, коли потрібно зателефонувати. Від самих сайтів, які ви відвідуєте, він IP-адресу не приховує: для цього потрібен VPN.",
+    "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
+  },
+  "webrtc_tooltipGeoSpoofBrowser": {
+    "message": "Вмикає вбудоване налаштування WebRTC у Firefox. Воно приховує вашу IP-адресу, лише коли браузер підключається через проксі. Застосунок VPN проксі не вважається. Без проксі сайти й далі бачать вашу IP-адресу через WebRTC, а також адресу вашого пристрою в локальній мережі, яка при вимкненому перемикачі прихована. Щоб приховати IP-адресу, використовуйте VPN: тоді сайти бачать адресу VPN.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+  },
   "toggle_preserveGeoPrompt": {
     "message": "Зберігати запити на доступ до геолокації",
     "description": "Label for the toggle that makes GeoSpoof show the browser's native geolocation permission prompt (and only substitute the spoofed location after the user allows) instead of silently auto-granting it to every site."

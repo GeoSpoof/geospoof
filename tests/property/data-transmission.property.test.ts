@@ -7,7 +7,7 @@
  * - Property 9: Injected Script Timezone Data Storage
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Location, Timezone } from "@/shared/types/settings";
 import { assignGlobal, deleteGlobal } from "../helpers/mock-types";
 
@@ -61,8 +61,8 @@ describe("Timezone Data Transmission Properties", () => {
    *
    * **Validates: Requirements 4.2, 4.4**
    */
-  test("Property 8: CustomEvent Timezone Data Transmission", () => {
-    fc.assert(
+  test("Property 8: CustomEvent Timezone Data Transmission", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(
@@ -133,8 +133,8 @@ describe("Timezone Data Transmission Properties", () => {
    *
    * **Validates: Requirements 4.3**
    */
-  test("Property 9: Injected Script Timezone Data Storage", () => {
-    fc.assert(
+  test("Property 9: Injected Script Timezone Data Storage", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(
@@ -192,8 +192,8 @@ describe("Timezone Data Transmission Properties", () => {
    * When timezone data is null, the CustomEvent should still be dispatched
    * with timezone set to null, allowing geolocation spoofing to continue.
    */
-  test("CustomEvent transmission handles null timezone gracefully", () => {
-    fc.assert(
+  test("CustomEvent transmission handles null timezone gracefully", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90 }),

@@ -11,7 +11,7 @@
  * getRegistrableDomain returns the same value.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   getRegistrableDomain,
   tabPageUrlCache,
@@ -90,8 +90,8 @@ describe("Property 1 — Fix Checking: cross-origin workers always classified as
     updateWorkerFilterSettings(makeSettings());
   });
 
-  test("for all cross-origin (workerUrl, tabPageUrl) pairs with worker Sec-Fetch-Dest → pass", () => {
-    fc.assert(
+  test("for all cross-origin (workerUrl, tabPageUrl) pairs with worker Sec-Fetch-Dest → pass", async () => {
+    await fc.assert(
       fc.property(crossOriginPairArb, workerDestArb, ([workerUrl, tabPageUrl], dest) => {
         tabPageUrlCache.set(99, tabPageUrl);
         const result = _classifyRequestForTest({
@@ -119,8 +119,8 @@ describe("Property 2 — Preservation: same-origin workers with worker dest stil
     updateWorkerFilterSettings(makeSettings());
   });
 
-  test("for all same-origin (workerUrl, tabPageUrl) pairs with worker Sec-Fetch-Dest → patch", () => {
-    fc.assert(
+  test("for all same-origin (workerUrl, tabPageUrl) pairs with worker Sec-Fetch-Dest → patch", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, patchableDestArb, ([workerUrl, tabPageUrl], dest) => {
         // Only proceed when both URLs resolve to the same non-null domain.
         const wd = getRegistrableDomain(workerUrl);
@@ -144,8 +144,8 @@ describe("Property 2 — Preservation: same-origin workers with worker dest stil
     );
   });
 
-  test("non-worker Sec-Fetch-Dest (script) always returns pass regardless of origin", () => {
-    fc.assert(
+  test("non-worker Sec-Fetch-Dest (script) always returns pass regardless of origin", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, ([workerUrl, tabPageUrl]) => {
         tabPageUrlCache.set(99, tabPageUrl);
         const result = _classifyRequestForTest({
@@ -168,8 +168,8 @@ describe("Property 2 — Preservation: same-origin workers with worker dest stil
 // ── Property 3: eTLD+1 symmetry ───────────────────────────────────────
 
 describe("Property 3 — eTLD+1 symmetry: same hostname always yields same registrable domain", () => {
-  test("two URLs with the same hostname return the same getRegistrableDomain value", () => {
-    fc.assert(
+  test("two URLs with the same hostname return the same getRegistrableDomain value", async () => {
+    await fc.assert(
       fc.property(hostnameArb, fc.string(), fc.string(), (hostname, pathA, pathB) => {
         const urlA = `https://${hostname}/${pathA}`;
         const urlB = `https://${hostname}/${pathB}`;
@@ -196,8 +196,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     updateWorkerFilterSettings(makeSettings());
   });
 
-  test("allowlist miss (mode=allowlist, host not listed) → pass", () => {
-    fc.assert(
+  test("allowlist miss (mode=allowlist, host not listed) → pass", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, workerDestArb, ([workerUrl, tabPageUrl], dest) => {
         const wd = getRegistrableDomain(workerUrl);
         const pd = getRegistrableDomain(tabPageUrl);
@@ -224,8 +224,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("denylist hit (mode=denylist, page host listed) → pass", () => {
-    fc.assert(
+  test("denylist hit (mode=denylist, page host listed) → pass", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, workerDestArb, ([workerUrl, tabPageUrl], dest) => {
         const wd = getRegistrableDomain(workerUrl);
         const pd = getRegistrableDomain(tabPageUrl);
@@ -251,8 +251,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("restricted top-level URL → pass", () => {
-    fc.assert(
+  test("restricted top-level URL → pass", async () => {
+    await fc.assert(
       fc.property(workerDestArb, (dest) => {
         // addons.mozilla.org is a Restricted_URL per isRestrictedUrl.
         const tabPageUrl = "https://addons.mozilla.org/";
@@ -274,8 +274,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("master switch off → pass", () => {
-    fc.assert(
+  test("master switch off → pass", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, workerDestArb, ([workerUrl, tabPageUrl], dest) => {
         const wd = getRegistrableDomain(workerUrl);
         const pd = getRegistrableDomain(tabPageUrl);
@@ -299,8 +299,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("in-scope same-origin worker → patch", () => {
-    fc.assert(
+  test("in-scope same-origin worker → patch", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, patchableDestArb, ([workerUrl, tabPageUrl], dest) => {
         const wd = getRegistrableDomain(workerUrl);
         const pd = getRegistrableDomain(tabPageUrl);
@@ -326,8 +326,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("tabId === -1 (no cached page URL) → pass", () => {
-    fc.assert(
+  test("tabId === -1 (no cached page URL) → pass", async () => {
+    await fc.assert(
       fc.property(hostnameArb, workerDestArb, (hostname, dest) => {
         updateWorkerFilterSettings(makeSettings({ scopeMode: "all" }));
         // No tabPageUrlCache entry for tabId -1.
@@ -346,8 +346,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("tab-less SharedWorker resolved via documentUrl (same-origin, in-scope) → patch", () => {
-    fc.assert(
+  test("tab-less SharedWorker resolved via documentUrl (same-origin, in-scope) → patch", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, ([workerUrl, pageUrl]) => {
         const wd = getRegistrableDomain(workerUrl);
         const pd = getRegistrableDomain(pageUrl);
@@ -372,8 +372,8 @@ describe("Property 4 — Scope gating: out-of-scope tabs are never patched", () 
     );
   });
 
-  test("ServiceWorker is never patched, even same-origin and in-scope", () => {
-    fc.assert(
+  test("ServiceWorker is never patched, even same-origin and in-scope", async () => {
+    await fc.assert(
       fc.property(sameOriginPairArb, ([workerUrl, pageUrl]) => {
         const wd = getRegistrableDomain(workerUrl);
         const pd = getRegistrableDomain(pageUrl);

@@ -4,7 +4,7 @@
  * at the pattern's probe URL, and "on" means they keep it on there.
  */
 import { describe, test, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { createSiteGroupLookup, frameEntries } from "@/shared/site-groups/matcher";
 import { computeEffectiveEnabled } from "@/shared/utils/scope";
 import { filterProbeUrl, siteFilterOutcome } from "@/shared/utils/site-locations";
@@ -66,8 +66,8 @@ const GROUPS = createSiteGroupLookup({
 const listArb = fc.uniqueArray(fc.constantFrom(...FILTER_POOL), { maxLength: 5 });
 
 describe("siteFilterOutcome agrees with computeEffectiveEnabled at the probe", () => {
-  test("off ⇒ the probe is off, on ⇒ the probe is on", () => {
-    fc.assert(
+  test("off ⇒ the probe is off, on ⇒ the probe is on", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("allowlist" as const, "denylist" as const),
         listArb,

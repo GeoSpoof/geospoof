@@ -3,7 +3,7 @@
  * Feature: geolocation-spoof-extension-mvp
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { importBackground } from "../helpers/import-background";
 
 /**
@@ -18,7 +18,7 @@ test("Property 26: Geocoding Timeout Handling", async () => {
   const { geocodeQuery, GEOCODING_TIMEOUT } = await importBackground();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.string({ minLength: 3, maxLength: 50 }).filter((s) => s.trim().length >= 3),
       async (query) => {
         // Mock fetch to simulate timeout (abort signal will trigger immediately)
@@ -66,7 +66,7 @@ test("Property 26: Geocoding Timeout Handling", async () => {
  */
 test("Property 27: Geocoding Error Handling", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.string({ minLength: 3, maxLength: 50 }).filter((s) => s.trim().length >= 3),
       async (query) => {
         const { geocodeQuery, MAX_RETRIES } = await importBackground();
@@ -116,7 +116,7 @@ test("Property 29: Reverse Geocoding Cache", async () => {
   // Load module once before the property test
   const { getCacheKey } = await importBackground();
 
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.record({
         // Use coordinates with more variation to avoid edge cases near zero

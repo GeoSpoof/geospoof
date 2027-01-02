@@ -5,7 +5,7 @@
  * Validates: Requirements 4.4, 5.1
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import fs from "fs";
 import path from "path";
 import { loadSettings } from "@/popup/settings";
@@ -57,7 +57,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
 
   test("should reflect WebRTC protection status in UI toggle", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), async (webrtcEnabled) => {
+      fc.property(fc.boolean(), async (webrtcEnabled) => {
         freshPopup();
         vi.mocked(browser.runtime.sendMessage).mockResolvedValueOnce(
           makeSettings({ webrtcProtection: webrtcEnabled })
@@ -75,7 +75,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
 
   test("should update UI when WebRTC status changes across loadSettings calls", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), fc.boolean(), async (firstStatus, secondStatus) => {
+      fc.property(fc.boolean(), fc.boolean(), async (firstStatus, secondStatus) => {
         // First load
         freshPopup();
         vi.mocked(browser.runtime.sendMessage).mockResolvedValueOnce(
@@ -103,7 +103,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
 
   test("should maintain UI consistency across multiple WebRTC status changes", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(fc.boolean(), { minLength: 1, maxLength: 10 }),
         async (statusSequence) => {
           freshPopup();
@@ -127,7 +127,7 @@ describe("Property 10: WebRTC Protection UI Reflection", () => {
 
   test("should handle WebRTC toggle independently of protection status", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), fc.boolean(), async (protectionEnabled, webrtcEnabled) => {
+      fc.property(fc.boolean(), fc.boolean(), async (protectionEnabled, webrtcEnabled) => {
         freshPopup();
         vi.mocked(browser.runtime.sendMessage).mockResolvedValueOnce(
           makeSettings({ enabled: protectionEnabled, webrtcProtection: webrtcEnabled })

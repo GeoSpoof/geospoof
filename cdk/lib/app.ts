@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import * as cdk from "aws-cdk-lib";
-import { environments, EnvName } from "./config/app";
+import { environments, EnvName, requireAlarmEmail } from "./config/app";
 import { GeoTzCdnStack } from "./stacks/geo-tz-cdn-stack";
 import { ApnsRelayStack } from "./stacks/apns-relay-stack";
 
@@ -23,6 +23,10 @@ for (const name of selected) {
       `Unknown env "${name}" (from -c env=...). Valid values: ${Object.keys(environments).join(", ")}`
     );
   }
+  // Refuse to synthesize either stack without its alarm email: without one they
+  // drop the alarm subscription and the budget (requireAlarmEmail).
+  requireAlarmEmail(envConfig);
+
   new GeoTzCdnStack(app, `GeoSpoofGeoTzCdn-${envConfig.name}`, {
     envConfig,
     env: { account: envConfig.account, region: envConfig.region },

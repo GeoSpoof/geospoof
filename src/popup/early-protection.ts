@@ -10,6 +10,7 @@
  */
 import { t } from "./i18n";
 import { revealSettingsGroup } from "./settings-rows";
+import { trackSettingsWrite } from "./settings";
 
 /** Below this many patterns the cost is under 15 MB per site, and unsaid. */
 export const MEMORY_NOTE_FROM = 30_000;
@@ -64,11 +65,11 @@ export function wireEarlyProtectionToggle(): void {
   if (!toggle) return;
   toggle.addEventListener("change", () => {
     const enabled = toggle.checked;
-    void browser.runtime
-      .sendMessage({ type: "SET_EARLY_PROTECTION", payload: { enabled } })
-      .catch((error: unknown) => {
-        console.error("Failed to set Instant timezone protection:", error);
-        toggle.checked = !enabled;
-      });
+    void trackSettingsWrite(
+      browser.runtime.sendMessage({ type: "SET_EARLY_PROTECTION", payload: { enabled } })
+    ).catch((error: unknown) => {
+      console.error("Failed to set Instant timezone protection:", error);
+      toggle.checked = !enabled;
+    });
   });
 }

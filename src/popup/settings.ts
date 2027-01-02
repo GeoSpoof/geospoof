@@ -40,6 +40,38 @@ export async function requestSettings(): Promise<Settings> {
 }
 
 /**
+ * Toggle writes sent and not yet answered. A loadSettings() that read the
+ * settings while one was in flight would render them from before that write
+ * and flip its toggle back, where it stayed: clicking WebRTC Protection right
+ * after Location Protection, whose handler reloads the settings, left the
+ * WebRTC toggle off while the stored setting was on. Every toggle that
+ * loadSettings() renders must send its write through trackSettingsWrite().
+ */
+const pendingWrites = new Set<Promise<unknown>>();
+let writesStarted = 0;
+
+/** Register a toggle's write, so loadSettings() reads the settings after it. */
+export function trackSettingsWrite<T>(write: Promise<T>): Promise<T> {
+  writesStarted++;
+  pendingWrites.add(write);
+  const settled = (): void => {
+    pendingWrites.delete(write);
+  };
+  write.then(settled, settled);
+  return write;
+}
+
+/** The settings as stored after every tracked write, read again if one starts meanwhile. */
+async function requestSettingsAfterWrites(): Promise<Settings> {
+  for (;;) {
+    const started = writesStarted;
+    await Promise.allSettled([...pendingWrites]);
+    const settings = await requestSettings();
+    if (started === writesStarted) return settings;
+  }
+}
+
+/**
  * Load current settings on popup open and reflect them into the UI.
  *
  * Accepts an already-fetched `preloaded` object so the init path can resolve
@@ -48,7 +80,7 @@ export async function requestSettings(): Promise<Settings> {
  */
 export async function loadSettings(preloaded?: Settings): Promise<void> {
   try {
-    const settings = preloaded ?? (await requestSettings());
+    const settings = preloaded ?? (await requestSettingsAfterWrites());
     // On Safari the containing app owns onboarding (and on iOS the home-screen
     // Setup card), so suppress the popup's duplicate overlay. Firefox/Chromium
     // have no app, so the popup onboarding is the only first-run guidance.

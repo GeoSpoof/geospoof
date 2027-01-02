@@ -26,7 +26,7 @@
 
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { ScopeMode } from "@/shared/types/settings";
 import { computeEffectiveEnabled } from "@/shared/utils/scope";
 import { isRestrictedUrl } from "@/background/tabs";
@@ -233,7 +233,7 @@ describe("Cross-target equivalence (Req 16.1, 16.2)", () => {
     }
   });
 
-  test("identical inputs yield identical Effective_Enabled on every target for arbitrary inputs", () => {
+  test("identical inputs yield identical Effective_Enabled on every target for arbitrary inputs", async () => {
     const domainPool = ["example.com", "app.example.com", "blocked.com", "other.org", "foo.net"];
     const listArb = fc.uniqueArray(fc.constantFrom(...domainPool), { maxLength: 4 });
     const urlArb = fc.oneof(
@@ -243,7 +243,7 @@ describe("Cross-target equivalence (Req 16.1, 16.2)", () => {
       fc.constant("::::not-a-url")
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.boolean(),
         fc.constantFrom<ScopeMode>("all", "allowlist", "denylist"),

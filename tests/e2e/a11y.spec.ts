@@ -171,7 +171,8 @@ test.describe("Main view, keyboard and screen reader", () => {
   test("a focused toggle draws a ring on its track", async ({ context, extension }) => {
     const page = await openMain(context, extension, "light");
     // Tab onto it, so focus comes from the keyboard and :focus-visible matches.
-    await page.locator("#protectionToggle").focus();
+    // Its ⓘ comes just before it, as Sync with VPN's does.
+    await page.locator("#webrtcInfo").focus();
     await page.keyboard.press("Tab");
     await expect(page.locator("#webrtcToggle")).toBeFocused();
     const ring = await page
@@ -188,7 +189,9 @@ test.describe("Main view, keyboard and screen reader", () => {
   }) => {
     const page = await openMain(context, extension, "light");
     await expect(page.getByRole("switch", { name: "Location Protection" })).toBeChecked();
-    await expect(page.getByRole("switch", { name: "WebRTC Protection" })).toHaveCount(1);
+    await expect(page.getByRole("switch", { name: "WebRTC Protection", exact: true })).toHaveCount(
+      1
+    );
     await expect(page.getByRole("switch", { name: "Sync with VPN", exact: true })).toHaveCount(1);
   });
 
@@ -223,6 +226,24 @@ test.describe("Main view, keyboard and screen reader", () => {
     await expect(info).toHaveAttribute("aria-expanded", "false");
     // Opening it doesn't flip the switch next to it.
     await expect(page.locator("#vpnSyncToggle")).not.toBeChecked();
+  });
+
+  test("the WebRTC Protection ⓘ opens the extension's explanation", async ({
+    context,
+    extension,
+  }) => {
+    const page = await openMain(context, extension, "light");
+    const info = page.locator("#webrtcInfo");
+    await expect(info).toHaveAccessibleName("More info about WebRTC Protection");
+    await info.click();
+    await expect(info).toHaveAttribute("aria-expanded", "true");
+    // This build has content scripts, so it gets the extension's text, not GeoSpoof Browser's.
+    await expect(page.locator("#webrtcTooltip")).toBeVisible();
+    await expect(page.locator("#webrtcTooltip")).toContainText("those calls won't connect");
+    await page.locator(".section-heading").first().click();
+    await expect(info).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#webrtcTooltip")).toBeHidden();
+    await expect(page.locator("#webrtcToggle")).not.toBeChecked();
   });
 });
 
