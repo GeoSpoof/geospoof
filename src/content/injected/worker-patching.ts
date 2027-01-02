@@ -321,25 +321,73 @@ function constructorFor<T extends object>(
  * prototype was read before, so no page code runs in this construction except
  * a Trusted Types default policy and the getters of option members GeoSpoof
  * leaves to the browser ({@link copyOptions}). A page that enforces Trusted Types, or runs
- * a default policy under a report-only one, can refuse our string: the page's
- * own URL is then constructed instead, as `docs/API.md` records. This is the
- * only retry with the page's URL.
+ * a default policy under a report-only one, can refuse our string. Where the
+ * page passed a TrustedScriptURL, the composed URL then goes through GeoSpoof's
+ * own policy ({@link privateScriptUrl}). Where it passed a string, the realm's
+ * default policy is asked for it once, as the browser would ask
+ * ({@link defaultPolicyAnswer}), and its answer is used as the browser would
+ * use it: its error is thrown, a TrustedScriptURL for the same string leads to
+ * GeoSpoof's policy, and one for another URL starts as if the page had passed
+ * it (`restart`). Otherwise, or when GeoSpoof's policy is refused too, the
+ * page's own URL is constructed instead, as `docs/API.md` records.
  */
 function constructComposed<T extends object>(
   construct: (url: unknown) => T,
   composed: string,
   pageUrl: unknown,
+  sink: TrustedTypesSink,
+  restart: (url: unknown) => T,
   keep?: (instance: T, url: string) => T
 ): T {
+  // Once GeoSpoof's policy exists, a TrustedScriptURL the page passed is
+  // replaced by one for the composed URL straight away.
+  const direct = privatePolicy ? privateScriptUrl(composed, pageUrl) : null;
   let instance: T;
   try {
-    instance = construct(composed);
+    instance = construct(direct ?? composed);
   } catch (err) {
+    const trusted = direct === null ? privateScriptUrl(composed, pageUrl) : null;
+    // The default policy's answer for the page's string, used as the browser
+    // uses it.
+    let answer: unknown = null;
+    if (trusted === null && direct === null) {
+      try {
+        answer = defaultPolicyAnswer(sink, pageUrl);
+      } catch (ruleError) {
+        // The policy's own error, which the constructor throws natively.
+        dropComposed(composed);
+        throw ruleError;
+      }
+    }
+    const answerUrl =
+      answer === null || scriptUrlToString === undefined
+        ? null
+        : nativeCall(scriptUrlToString, answer as never);
+    if (answerUrl !== null && answerUrl !== pageUrl) {
+      dropComposed(composed);
+      // A rule's null, undefined and "" all come back as "", and the browser
+      // treats them differently, so only it can answer for these.
+      return answerUrl === "" ? construct(pageUrl) : restart(answer);
+    }
+    const viaPolicy = trusted ?? (answer !== null ? ownPolicyScriptUrl(composed) : null);
+    if (viaPolicy !== null) {
+      try {
+        instance = construct(viaPolicy);
+        return keep ? keep(instance, composed) : instance;
+      } catch {
+        /* the page's own URL, below */
+      }
+    }
     logger.debug("[worker-patching] composed worker URL refused, using the page's:", err);
-    if (stringStartsWith(composed, "blob:")) nativeRevokeObjectURL(composed);
-    return construct(pageUrl);
+    dropComposed(composed);
+    return construct(answer ?? pageUrl);
   }
   return keep ? keep(instance, composed) : instance;
+}
+
+/** Revoke a composed `blob:` URL no worker was started from. */
+function dropComposed(composed: string): void {
+  if (stringStartsWith(composed, "blob:")) nativeRevokeObjectURL(composed);
 }
 
 // ── Blob-URL tracking ────────────────────────────────────────────────
@@ -759,6 +807,21 @@ function listenForAnnouncements<T extends Worker>(
   }
   return worker;
 }
+/** The policy's name, made before any page script can replace `crypto`. */
+const POLICY_NAME: string = ((): string => {
+  try {
+    const bytes = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(bytes);
+    const HEX = "0123456789abcdef";
+    let name = "";
+    for (let i = 0; i < bytes.length; i++) {
+      name += HEX.charAt(bytes[i] >> 4) + HEX.charAt(bytes[i] & 15);
+    }
+    return name;
+  } catch {
+    return "";
+  }
+})();
 const WORKER_WRAPPER = `
 // --- Held data: worker detection ---
 //
@@ -1188,6 +1251,52 @@ function nestedBlobFor(url) {
   var reflectApply = Reflect.apply;
   var trustedTypesFactory = self.trustedTypes;
   var isScriptURL = trustedTypesFactory && trustedTypesFactory.isScriptURL;
+  // GeoSpoof's own Trusted Types policy for a composed URL this worker
+  // refused as a string, tried at most once, as in the page (privateScriptUrl
+  // and defaultPolicyAnswer in worker-patching.ts): for a TrustedScriptURL
+  // the page's code passed, or a string this worker's default policy accepts.
+  // Null once making it threw, undefined until tried.
+  var ttCreatePolicy = trustedTypesFactory && trustedTypesFactory.createPolicy;
+  var ttCreateScriptURL = typeof TrustedTypePolicy === "function"
+    ? TrustedTypePolicy.prototype.createScriptURL : null;
+  var ttDefaultDescriptor = typeof TrustedTypePolicyFactory === "function"
+    ? __i_objectGetOwnPropertyDescriptor(TrustedTypePolicyFactory.prototype, "defaultPolicy") : undefined;
+  var ttDefaultPolicy = ttDefaultDescriptor && ttDefaultDescriptor.get;
+  var ttToString = typeof TrustedScriptURL === "function" ? TrustedScriptURL.prototype.toString : null;
+  var ttPolicyName = ${JSONStringify(POLICY_NAME)};
+  var ttPolicy;
+  function ownPolicy() {
+    if (typeof ttCreatePolicy !== "function" || typeof ttCreateScriptURL !== "function" || !ttPolicyName) return null;
+    if (ttPolicy === undefined) {
+      ttPolicy = null;
+      var rules = __i_create(null);
+      rules.createScriptURL = function(input) { return input; };
+      try { ttPolicy = reflectApply(ttCreatePolicy, trustedTypesFactory, [ttPolicyName, rules]); }
+      catch(e) { /* not tried again */ }
+    }
+    return ttPolicy;
+  }
+  function ownPolicyScriptUrl(composedUrl) {
+    var policy = ownPolicy();
+    if (!policy) return null;
+    try { return reflectApply(ttCreateScriptURL, policy, [composedUrl]); } catch(e) { return null; }
+  }
+  function privateScriptUrl(composedUrl, url) {
+    if (!(isScriptURL && reflectApply(isScriptURL, trustedTypesFactory, [url]))) return null;
+    return ownPolicyScriptUrl(composedUrl);
+  }
+  // The default policy's TrustedScriptURL for a string the page's code
+  // passed, called with the arguments the browser passes at this sink, when
+  // that policy exists and GeoSpoof's policy can be made (made first);
+  // otherwise null. What the policy throws is thrown.
+  function defaultPolicyAnswer(url) {
+    if (typeof url !== "string" || typeof ttDefaultPolicy !== "function" ||
+        typeof ttCreateScriptURL !== "function" || typeof ttToString !== "function") return null;
+    var policy;
+    try { policy = reflectApply(ttDefaultPolicy, trustedTypesFactory, []); } catch(e) { return null; }
+    if (policy === null || typeof policy !== "object" || !ownPolicy()) return null;
+    return reflectApply(ttCreateScriptURL, policy, [url, "TrustedScriptURL", "Worker constructor"]);
+  }
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
   var charCodeAt = __uncurry(String.prototype.charCodeAt);
@@ -1339,34 +1448,62 @@ function nestedBlobFor(url) {
       if (proto !== null) __i_objectSetPrototypeOf(worker, proto);
       return worker;
     }
-    // Decided from the URL as the browser parses it.
-    var href = __gsInlineHref(__i_globalString(url));
-    if (href === null) {
-      // A URL-based nested worker passes through unpatched: we can't
-      // announce from worker context to the background.
-      return construct(url);
+    // The steps below, from the URL on: also run for the TrustedScriptURL a
+    // default policy returns for another URL, as the browser would start it.
+    function start(url) {
+      // Decided from the URL as the browser parses it.
+      var href = __gsInlineHref(__i_globalString(url));
+      if (href === null) {
+        // A URL-based nested worker passes through unpatched: we can't
+        // announce from worker context to the background.
+        return construct(url);
+      }
+      var isModule = copied !== null && typeof copied === "object" && copied.type === "module";
+      var composedUrl;
+      try {
+        composedUrl = isModule ? composeModule(href) : composeClassic(href);
+      } catch(e) {
+        composedUrl = __gsUnloadableData;
+      }
+      if (composedUrl === null) return construct(url);
+      if (composedUrl === __gsUnloadableData) return construct(composedUrl);
+      // Once GeoSpoof's policy exists, a TrustedScriptURL is replaced by one
+      // for the composed URL straight away.
+      var direct = ttPolicy ? privateScriptUrl(composedUrl, url) : null;
+      var composedBlob = __i_stringSubstring(composedUrl, 0, 5) === "blob:";
+      var fromBlob = __i_stringSubstring(href, 0, 5) === "blob:";
+      try {
+        var nested = construct(direct !== null ? direct : composedUrl);
+        __gsListenForAnnouncements(nested, composedBlob, fromBlob);
+        return nested;
+      } catch(e) {
+        // A worker that enforces Trusted Types, or runs a default policy under
+        // a report-only one, can refuse our string: GeoSpoof's policy, then
+        // the page's own TrustedScriptURL, must still work. Nothing else the
+        // page passed is read again, so this is the only retry with it.
+        var trusted = direct === null ? privateScriptUrl(composedUrl, url) : null;
+        // The default policy's answer for the page's string, used as the
+        // browser would use it: its error is thrown, a TrustedScriptURL for
+        // another URL starts as if the page's code had passed it. A rule's
+        // null, undefined and "" all come back as "", which the browser treats
+        // differently, so the page's string goes to the browser.
+        var accepted = trusted === null && direct === null ? defaultPolicyAnswer(url) : null;
+        if (accepted !== null) {
+          var answerUrl = reflectApply(ttToString, accepted, []);
+          if (answerUrl !== url) return answerUrl === "" ? construct(url) : start(accepted);
+        }
+        if (trusted === null && accepted !== null) trusted = ownPolicyScriptUrl(composedUrl);
+        if (trusted !== null) {
+          try {
+            var viaPolicy = construct(trusted);
+            __gsListenForAnnouncements(viaPolicy, composedBlob, fromBlob);
+            return viaPolicy;
+          } catch(e2) { /* the page's own URL, below */ }
+        }
+        return construct(accepted !== null ? accepted : url);
+      }
     }
-    var isModule = copied !== null && typeof copied === "object" && copied.type === "module";
-    var composedUrl;
-    try {
-      composedUrl = isModule ? composeModule(href) : composeClassic(href);
-    } catch(e) {
-      composedUrl = __gsUnloadableData;
-    }
-    if (composedUrl === null) return construct(url);
-    if (composedUrl === __gsUnloadableData) return construct(composedUrl);
-    try {
-      var nested = construct(composedUrl);
-      __gsListenForAnnouncements(nested, __i_stringSubstring(composedUrl, 0, 5) === "blob:",
-        __i_stringSubstring(href, 0, 5) === "blob:");
-      return nested;
-    } catch(e) {
-      // A worker that enforces Trusted Types, or runs a default policy under
-      // a report-only one, can refuse our string; its own TrustedScriptURL
-      // must still work. Nothing else the page passed is read again, so this
-      // is the only retry.
-      return construct(url);
-    }
+    return start(url);
   };
   spoofedNestedWorker.prototype = OrigW.prototype;
   // As natively, Worker.prototype.constructor is Worker.
@@ -1489,18 +1626,21 @@ function composeClassicInline(href: string, payload: string): string | null {
  * null starts the page's URL as it is (`asIs`, {@link startedAsIs}; a `blob:`
  * URL whose Blob can't be reached), {@link UNLOADABLE_DATA_URL} starts that (no
  * retry), and anything else is a composed URL ({@link constructComposed}, whose
- * Trusted Types retry uses `pageUrl`, what the page passed).
+ * Trusted Types retry uses `pageUrl`, what the page passed, and `restart`, the
+ * constructor's own steps for another URL).
  */
 function constructInline<T extends object>(
   construct: (url: unknown) => T,
   composed: string | null,
   asIs: unknown,
   pageUrl: unknown,
+  sink: TrustedTypesSink,
+  restart: (url: unknown) => T,
   keep?: (instance: T, url: string) => T
 ): T {
   if (composed === null) return construct(asIs);
   if (composed === UNLOADABLE_DATA_URL) return construct(composed);
-  return constructComposed(construct, composed, pageUrl, keep);
+  return constructComposed(construct, composed, pageUrl, sink, restart, keep);
 }
 
 // ── Composed URLs ────────────────────────────────────────────────────
@@ -1644,6 +1784,8 @@ interface WorkerRealm {
    * `installWorkerPatchingOn`.
    */
   useRelay: boolean;
+  /** That realm's Trusted Types factory, read when it is patched. */
+  trustedTypes: object | undefined;
 }
 
 /** The top window, as a {@link WorkerRealm}. */
@@ -1653,6 +1795,7 @@ const topWorkerRealm = (): WorkerRealm => ({
   SharedWorker: OriginalSharedWorker,
   baseUrl: () => window.location.href,
   useRelay: true,
+  trustedTypes: trustedTypesFactory,
 });
 
 /**
@@ -1694,6 +1837,97 @@ function isTrustedScriptURL(value: unknown): boolean {
     isScriptURL !== undefined &&
     nativeCall(isScriptURL, trustedTypesFactory, value as never) === true
   );
+}
+type ScriptUrlPolicy = object;
+/** The factory's `createPolicy`, and a policy's `createScriptURL`. */
+const createPolicy = (trustedTypesFactory as { createPolicy?: unknown } | undefined)
+  ?.createPolicy as ((name: string, rules: object) => ScriptUrlPolicy) | undefined;
+const policyCreateScriptURL = (
+  globalThis as { TrustedTypePolicy?: { prototype: { createScriptURL?: unknown } } }
+).TrustedTypePolicy?.prototype.createScriptURL as
+  ((this: ScriptUrlPolicy, input: string, ...args: string[]) => unknown) | undefined;
+/**
+ * GeoSpoof's own Trusted Types policy, tried at most once per document: null
+ * when making it threw, and it isn't tried again; undefined until then. Tried
+ * only after the page refused a composed string for a worker it started from
+ * a TrustedScriptURL of its own. Its name is random, so it takes no name the
+ * page may use.
+ */
+let privatePolicy: ScriptUrlPolicy | null | undefined;
+/** GeoSpoof's policy, made on the first call; null when it can't be. */
+function ownPolicy(): ScriptUrlPolicy | null {
+  if (!createPolicy || !policyCreateScriptURL || !POLICY_NAME) return null;
+  if (privatePolicy === undefined) {
+    privatePolicy = null;
+    try {
+      privatePolicy = nativeCall(
+        createPolicy,
+        trustedTypesFactory,
+        POLICY_NAME,
+        bareObject({ createScriptURL: (input: string): string => input })
+      );
+    } catch {
+      /* not tried again */
+    }
+  }
+  return privatePolicy;
+}
+/** A TrustedScriptURL for `composed` from GeoSpoof's policy, or null. */
+function ownPolicyScriptUrl(composed: string): unknown {
+  const policy = ownPolicy();
+  if (!policy || !policyCreateScriptURL) return null;
+  try {
+    return nativeCall(policyCreateScriptURL, policy, composed);
+  } catch {
+    return null;
+  }
+}
+/** {@link ownPolicyScriptUrl}, for a worker the page started from a TrustedScriptURL. */
+function privateScriptUrl(composed: string, pageUrl: unknown): unknown {
+  return isTrustedScriptURL(pageUrl) ? ownPolicyScriptUrl(composed) : null;
+}
+/** A realm's Trusted Types factory, and the worker constructor being called. */
+interface TrustedTypesSink {
+  factory: object | undefined;
+  /** The sink name a browser passes to a default policy there. */
+  name: "Worker constructor" | "SharedWorker constructor";
+}
+/** The factory's `defaultPolicy` getter, taken before any page script. */
+const defaultPolicyGetter: (() => unknown) | undefined = ((): (() => unknown) | undefined => {
+  const Factory = (globalThis as { TrustedTypePolicyFactory?: { prototype: object } })
+    .TrustedTypePolicyFactory;
+  const get = Factory
+    ? // eslint-disable-next-line @typescript-eslint/unbound-method -- called with an explicit receiver
+      ObjectGetOwnPropertyDescriptor(Factory.prototype, "defaultPolicy")?.get
+    : undefined;
+  return typeof get === "function" ? (get as () => unknown) : undefined;
+})();
+/**
+ * For a string the page passed: the TrustedScriptURL the realm's default
+ * policy makes for it, called with the arguments the browser passes at this
+ * sink, when that policy exists and GeoSpoof's policy exists or can be made
+ * (made first, so the default policy still sees the page's string once where
+ * GeoSpoof's can't be made); otherwise null, and the page's string is left to
+ * the browser. What the policy throws is thrown.
+ */
+function defaultPolicyAnswer(sink: TrustedTypesSink, pageUrl: unknown): unknown {
+  if (
+    typeof pageUrl !== "string" ||
+    !sink.factory ||
+    !defaultPolicyGetter ||
+    !policyCreateScriptURL ||
+    scriptUrlToString === undefined
+  ) {
+    return null;
+  }
+  let policy: unknown;
+  try {
+    policy = nativeCall(defaultPolicyGetter, sink.factory);
+  } catch {
+    return null;
+  }
+  if (policy === null || typeof policy !== "object" || !ownPolicy()) return null;
+  return nativeCall(policyCreateScriptURL, policy, pageUrl, "TrustedScriptURL", sink.name);
 }
 
 /**
@@ -1740,6 +1974,10 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   installTerminateRelease(RealWorker.prototype);
   const objectPrototype = rootPrototypeOf(RealWorker.prototype);
   const addListener = workerAddListener(RealWorker.prototype);
+  const workerSink: TrustedTypesSink = bareObject<TrustedTypesSink>({
+    factory: realm.trustedTypes,
+    name: "Worker constructor",
+  });
   /**
    * A worker started with the payload from the page's `href`: keep its URL
    * and take its announcements, as from a worker started from a `blob:` URL
@@ -1781,75 +2019,91 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         copiedOptions,
         objectPrototype
       );
-      const urlStr = scriptUrlString(scriptURL);
-      // Decided from the URL as the browser parses it: against the document's
-      // base URL, read now, after the options, as the native reads it. A
-      // leading space, an upper-case scheme or a fragment doesn't change what
-      // loads, and a `<base href>` that is a page-made `blob:` URL makes "#x"
-      // name that blob.
-      const base = documentBaseUrl(realm.target.document);
-      const parsed = parseScriptUrl(urlStr, base);
-      const href = parsed.inline;
-      const asIs = startedAsIs(scriptURL, parsed);
+      // The steps below, from the URL on: also run for the TrustedScriptURL a
+      // Trusted Types default policy returns for another URL, as the browser
+      // would start that one.
+      const start = (scriptURL: unknown): Worker => {
+        const urlStr = scriptUrlString(scriptURL);
+        // Decided from the URL as the browser parses it: against the document's
+        // base URL, read now, after the options, as the native reads it. A
+        // leading space, an upper-case scheme or a fragment doesn't change what
+        // loads, and a `<base href>` that is a page-made `blob:` URL makes "#x"
+        // name that blob.
+        const base = documentBaseUrl(realm.target.document);
+        const parsed = parseScriptUrl(urlStr, base);
+        const href = parsed.inline;
+        const asIs = startedAsIs(scriptURL, parsed);
 
-      // URL-based workers (http/https/relative): announce so Firefox's
-      // webRequest filter patches the response, then pass through. Do
-      // NOT rewrite to a blob — that would break `self.location` drift,
-      // hit CSP worker-src restrictions, and make module imports fail.
-      if (href === null) {
-        const announceUrl = resolveAnnounceableUrl(urlStr, base ?? realm.baseUrl());
-        if (announceUrl) announceWorkerFetch(announceUrl);
-        return construct(asIs);
-      }
-
-      // Module workers with inline URLs: once the zone or language is known
-      // (settings, or an early seed), the payload a classic worker gets is
-      // prepended in a new URL of the same scheme (`worklet-patching.ts`). A
-      // relative `import` can't resolve against a blob: or data: URL either
-      // way. Before that, they pass through unpatched: a module worker can't
-      // be held in the relay. Safari too: measured in WebKit, blob: and data:
-      // module workers, one with an absolute import, start and read the zone.
-      if (copiedWorkerType(copiedOptions) === "module") {
-        const modulePayload = generateInlineWorkerPayload(realm.baseUrl());
-        const patched = modulePayload
-          ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, modulePayload + "\n")
-          : null;
-        return constructInline(construct, patched, asIs, scriptURL, keepPatchedWorker(href));
-      }
-
-      // Inline classic workers created before settings are known: hold them
-      // in a relay (worker-relay.ts) that starts the page's code with the
-      // payload once settings arrive. A null, or a throw in our own setup,
-      // falls through to today's path below.
-      if (realm.useRelay && relayApplies()) {
-        let relayed: Worker | null = null;
-        try {
-          const source = resolveRelaySource(href);
-          if (source) relayed = createRelayedWorker(construct, scriptURL, source);
-        } catch (err) {
-          logger.debug("[worker-relay] relay path failed, falling back:", err);
+        // URL-based workers (http/https/relative): announce so Firefox's
+        // webRequest filter patches the response, then pass through. Do
+        // NOT rewrite to a blob — that would break `self.location` drift,
+        // hit CSP worker-src restrictions, and make module imports fail.
+        if (href === null) {
+          const announceUrl = resolveAnnounceableUrl(urlStr, base ?? realm.baseUrl());
+          if (announceUrl) announceWorkerFetch(announceUrl);
+          return construct(asIs);
         }
-        // The relay's worker runs the page's code from a `blob:` URL the
-        // relay makes for a `blob:` source, with this document's origin.
-        if (relayed) {
-          const fromBlob = stringStartsWith(href, "blob:");
-          return listenForAnnouncements(relayed, addListener, fromBlob, fromBlob);
-        }
-      }
 
-      // Inline classic workers: wrap. A blob: worker's replacement is also
-      // blob:, so a CSP that allowed the page's worker allows it. A data:
-      // worker becomes blob:, which a CSP that allows data: workers but not
-      // blob: ones refuses (a known gap, not fixed here).
-      const payload = generateInlineWorkerPayload(realm.baseUrl());
-      if (!payload) return construct(asIs);
-      return constructInline(
-        construct,
-        composeClassicInline(href, payload),
-        asIs,
-        scriptURL,
-        keepPatchedWorker(href)
-      );
+        // Module workers with inline URLs: once the zone or language is known
+        // (settings, or an early seed), the payload a classic worker gets is
+        // prepended in a new URL of the same scheme (`worklet-patching.ts`). A
+        // relative `import` can't resolve against a blob: or data: URL either
+        // way. Before that, they pass through unpatched: a module worker can't
+        // be held in the relay. Safari too: measured in WebKit, blob: and data:
+        // module workers, one with an absolute import, start and read the zone.
+        if (copiedWorkerType(copiedOptions) === "module") {
+          const modulePayload = generateInlineWorkerPayload(realm.baseUrl());
+          const patched = modulePayload
+            ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, modulePayload + "\n")
+            : null;
+          return constructInline(
+            construct,
+            patched,
+            asIs,
+            scriptURL,
+            workerSink,
+            start,
+            keepPatchedWorker(href)
+          );
+        }
+
+        // Inline classic workers created before settings are known: hold them
+        // in a relay (worker-relay.ts) that starts the page's code with the
+        // payload once settings arrive. A null, or a throw in our own setup,
+        // falls through to today's path below.
+        if (realm.useRelay && relayApplies()) {
+          let relayed: Worker | null = null;
+          try {
+            const source = resolveRelaySource(href);
+            if (source) relayed = createRelayedWorker(construct, scriptURL, source);
+          } catch (err) {
+            logger.debug("[worker-relay] relay path failed, falling back:", err);
+          }
+          // The relay's worker runs the page's code from a `blob:` URL the
+          // relay makes for a `blob:` source, with this document's origin.
+          if (relayed) {
+            const fromBlob = stringStartsWith(href, "blob:");
+            return listenForAnnouncements(relayed, addListener, fromBlob, fromBlob);
+          }
+        }
+
+        // Inline classic workers: wrap. A blob: worker's replacement is also
+        // blob:, so a CSP that allowed the page's worker allows it. A data:
+        // worker becomes blob:, which a CSP that allows data: workers but not
+        // blob: ones refuses (a known gap, not fixed here).
+        const payload = generateInlineWorkerPayload(realm.baseUrl());
+        if (!payload) return construct(asIs);
+        return constructInline(
+          construct,
+          composeClassicInline(href, payload),
+          asIs,
+          scriptURL,
+          workerSink,
+          start,
+          keepPatchedWorker(href)
+        );
+      };
+      return start(scriptURL);
     } catch (err) {
       stripExtensionFramesFromStack(err);
       throw err;
@@ -1868,6 +2122,10 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
   const RealSharedWorker = realm.SharedWorker;
   if (!RealSharedWorker) return;
   const objectPrototype = rootPrototypeOf(RealSharedWorker.prototype);
+  const sharedSink: TrustedTypesSink = bareObject<TrustedTypesSink>({
+    factory: realm.trustedTypes,
+    name: "SharedWorker constructor",
+  });
 
   const SpoofedSharedWorker = function SharedWorker(
     this: unknown,
@@ -1892,35 +2150,46 @@ function installSharedWorkerOverride(realm: WorkerRealm = topWorkerRealm()): voi
         copiedOptions,
         objectPrototype
       );
-      const urlStr = scriptUrlString(scriptURL);
-      // Parsed against the document's base URL, after the options, as for
-      // Worker above.
-      const base = documentBaseUrl(realm.target.document);
-      const parsed = parseScriptUrl(urlStr, base);
-      const href = parsed.inline;
-      const asIs = startedAsIs(scriptURL, parsed);
+      // The steps below, from the URL on, as for Worker above.
+      const start = (scriptURL: unknown): SharedWorker => {
+        const urlStr = scriptUrlString(scriptURL);
+        // Parsed against the document's base URL, after the options, as for
+        // Worker above.
+        const base = documentBaseUrl(realm.target.document);
+        const parsed = parseScriptUrl(urlStr, base);
+        const href = parsed.inline;
+        const asIs = startedAsIs(scriptURL, parsed);
 
-      // URL-based: announce + pass through. Same rationale as Worker.
-      if (href === null) {
-        const announceUrl = resolveAnnounceableUrl(urlStr, base ?? realm.baseUrl());
-        if (announceUrl) announceWorkerFetch(announceUrl);
-        return construct(asIs);
-      }
+        // URL-based: announce + pass through. Same rationale as Worker.
+        if (href === null) {
+          const announceUrl = resolveAnnounceableUrl(urlStr, base ?? realm.baseUrl());
+          if (announceUrl) announceWorkerFetch(announceUrl);
+          return construct(asIs);
+        }
 
-      // Inline module SharedWorkers: composed as dedicated module workers are
-      // (see Worker above), every engine. A composed `blob:` URL is new on each
-      // construction, as for a classic SharedWorker; a composed `data:` URL is
-      // the same for the same page URL and payload.
-      const payload = generateInlineWorkerPayload(realm.baseUrl());
-      if (copiedWorkerType(copiedOptions) === "module") {
-        const patched = payload
-          ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, payload + "\n")
-          : null;
-        return constructInline(construct, patched, asIs, scriptURL);
-      }
+        // Inline module SharedWorkers: composed as dedicated module workers are
+        // (see Worker above), every engine. A composed `blob:` URL is new on each
+        // construction, as for a classic SharedWorker; a composed `data:` URL is
+        // the same for the same page URL and payload.
+        const payload = generateInlineWorkerPayload(realm.baseUrl());
+        if (copiedWorkerType(copiedOptions) === "module") {
+          const patched = payload
+            ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, payload + "\n")
+            : null;
+          return constructInline(construct, patched, asIs, scriptURL, sharedSink, start);
+        }
 
-      if (!payload) return construct(asIs);
-      return constructInline(construct, composeClassicInline(href, payload), asIs, scriptURL);
+        if (!payload) return construct(asIs);
+        return constructInline(
+          construct,
+          composeClassicInline(href, payload),
+          asIs,
+          scriptURL,
+          sharedSink,
+          start
+        );
+      };
+      return start(scriptURL);
     } catch (err) {
       stripExtensionFramesFromStack(err);
       throw err;
@@ -1962,6 +2231,7 @@ export function installWorkerPatchingOn(win: Window & typeof globalThis): void {
     SharedWorker: typeof win.SharedWorker === "function" ? win.SharedWorker : undefined,
     baseUrl: () => documentBaseUrl(win.document) ?? window.location.href,
     useRelay: false,
+    trustedTypes: (win as { trustedTypes?: object }).trustedTypes,
   };
   installBlobUrlTracking(win);
   installWorkerOverride(realm);
