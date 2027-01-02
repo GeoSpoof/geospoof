@@ -604,6 +604,10 @@ export const messageEventSource = getter<unknown>(
   typeof MessageEvent === "function" ? MessageEvent.prototype : undefined,
   "source"
 );
+export const messageEventData = getter<unknown>(
+  typeof MessageEvent === "function" ? MessageEvent.prototype : undefined,
+  "data"
+);
 /**
  * An accessor of this realm's window, found from the window itself up its
  * prototype chain (own accessors of the window in Chromium, Firefox and
