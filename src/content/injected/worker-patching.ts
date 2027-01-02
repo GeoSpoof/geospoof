@@ -316,9 +316,11 @@ function constructorFor<T extends object>(
  * prototype was read before, so no page code runs in this construction except
  * a Trusted Types default policy and the getters of option members GeoSpoof
  * leaves to the browser ({@link copyOptions}). A page that enforces Trusted Types, or runs
- * a default policy under a report-only one, can refuse our string: the page's
- * own URL is then constructed instead, as `docs/API.md` records. This is the
- * only retry with the page's URL.
+ * a default policy under a report-only one, can refuse our string. Where the
+ * page passed a TrustedScriptURL, the composed URL then goes through
+ * GeoSpoof's own policy ({@link privateScriptUrl}); otherwise, or when that
+ * is refused too, the page's own URL is constructed instead, as `docs/API.md`
+ * records. This is the only retry with the page's URL.
  */
 function constructComposed<T extends object>(
   construct: (url: unknown) => T,
@@ -326,10 +328,22 @@ function constructComposed<T extends object>(
   pageUrl: unknown,
   keep?: (instance: T, url: string) => T
 ): T {
+  // Once GeoSpoof's policy exists, a TrustedScriptURL the page passed is
+  // replaced by one for the composed URL straight away.
+  const direct = privatePolicy ? privateScriptUrl(composed, pageUrl) : null;
   let instance: T;
   try {
-    instance = construct(composed);
+    instance = construct(direct ?? composed);
   } catch (err) {
+    const trusted = direct === null ? privateScriptUrl(composed, pageUrl) : null;
+    if (trusted !== null) {
+      try {
+        instance = construct(trusted);
+        return keep ? keep(instance, composed) : instance;
+      } catch {
+        /* the page's own URL, below */
+      }
+    }
     logger.debug("[worker-patching] composed worker URL refused, using the page's:", err);
     if (stringStartsWith(composed, "blob:")) nativeRevokeObjectURL(composed);
     return construct(pageUrl);
@@ -689,6 +703,21 @@ function listenForAnnouncements<T extends Worker>(worker: T, add: AddListener | 
   }
   return worker;
 }
+/** The policy's name, made before any page script can replace `crypto`. */
+const POLICY_NAME: string = ((): string => {
+  try {
+    const bytes = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(bytes);
+    const HEX = "0123456789abcdef";
+    let name = "";
+    for (let i = 0; i < bytes.length; i++) {
+      name += HEX.charAt(bytes[i] >> 4) + HEX.charAt(bytes[i] & 15);
+    }
+    return name;
+  } catch {
+    return "";
+  }
+})();
 const WORKER_WRAPPER = `
 // --- Held data: worker detection ---
 //
@@ -1081,6 +1110,37 @@ function nestedBlobFor(url) {
   var reflectApply = Reflect.apply;
   var trustedTypesFactory = self.trustedTypes;
   var isScriptURL = trustedTypesFactory && trustedTypesFactory.isScriptURL;
+  // GeoSpoof's own Trusted Types policy for a composed URL this worker
+  // refused as a string, made at most once, as in the page (privateScriptUrl
+  // in worker-patching.ts): only for a TrustedScriptURL the page's code
+  // passed, with no default policy. Null once refused, undefined until tried.
+  var ttCreatePolicy = trustedTypesFactory && trustedTypesFactory.createPolicy;
+  var ttDefaultPolicy = (function() {
+    var p = trustedTypesFactory ? __i_objectGetPrototypeOf(trustedTypesFactory) : null;
+    while (p && !__i_hasOwn(p, "defaultPolicy")) p = __i_objectGetPrototypeOf(p);
+    var d = p ? __i_objectGetOwnPropertyDescriptor(p, "defaultPolicy") : undefined;
+    return d && d.get;
+  })();
+  var ttCreateScriptURL = typeof TrustedTypePolicy === "function"
+    ? TrustedTypePolicy.prototype.createScriptURL : null;
+  var ttPolicyName = ${JSONStringify(POLICY_NAME)};
+  var ttPolicy;
+  function privateScriptUrl(composedUrl, url) {
+    if (typeof ttCreatePolicy !== "function" || typeof ttCreateScriptURL !== "function" || !ttPolicyName ||
+        !(isScriptURL && reflectApply(isScriptURL, trustedTypesFactory, [url]))) return null;
+    if (ttPolicy === undefined) {
+      try {
+        if (ttDefaultPolicy && reflectApply(ttDefaultPolicy, trustedTypesFactory, []) !== null) return null;
+      } catch(e) { return null; }
+      ttPolicy = null;
+      var rules = __i_create(null);
+      rules.createScriptURL = function(input) { return input; };
+      try { ttPolicy = reflectApply(ttCreatePolicy, trustedTypesFactory, [ttPolicyName, rules]); }
+      catch(e) { /* refused: an allowlist */ }
+    }
+    if (!ttPolicy) return null;
+    try { return reflectApply(ttCreateScriptURL, ttPolicy, [composedUrl]); } catch(e) { return null; }
+  }
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
   var toLowerCase = __uncurry(String.prototype.toLowerCase);
@@ -1261,15 +1321,26 @@ function nestedBlobFor(url) {
     }
     if (composedUrl === null) return construct(url);
     if (composedUrl === __gsUnloadableData) return construct(composedUrl);
+    // Once GeoSpoof's policy exists, a TrustedScriptURL is replaced by one
+    // for the composed URL straight away.
+    var direct = ttPolicy ? privateScriptUrl(composedUrl, url) : null;
     try {
-      var nested = construct(composedUrl);
+      var nested = construct(direct !== null ? direct : composedUrl);
       __gsListenForAnnouncements(nested);
       return nested;
     } catch(e) {
       // A worker that enforces Trusted Types, or runs a default policy under
-      // a report-only one, can refuse our string; its own TrustedScriptURL
-      // must still work. Nothing else the page passed is read again, so this
-      // is the only retry.
+      // a report-only one, can refuse our string: GeoSpoof's policy, then
+      // the page's own TrustedScriptURL, must still work. Nothing else the
+      // page passed is read again, so this is the only retry with it.
+      var trusted = direct === null ? privateScriptUrl(composedUrl, url) : null;
+      if (trusted !== null) {
+        try {
+          var viaPolicy = construct(trusted);
+          __gsListenForAnnouncements(viaPolicy);
+          return viaPolicy;
+        } catch(e2) { /* the page's own URL, below */ }
+      }
       return construct(url);
     }
   };
@@ -1596,6 +1667,65 @@ function isTrustedScriptURL(value: unknown): boolean {
     isScriptURL !== undefined &&
     nativeCall(isScriptURL, trustedTypesFactory, value as never) === true
   );
+}
+type ScriptUrlPolicy = object;
+/** The factory's `createPolicy` and `defaultPolicy` getter, and a policy's `createScriptURL`. */
+const createPolicy = (trustedTypesFactory as { createPolicy?: unknown } | undefined)
+  ?.createPolicy as ((name: string, rules: object) => ScriptUrlPolicy) | undefined;
+const defaultPolicyGetter = ((): ((this: unknown) => unknown) | undefined => {
+  let proto = (trustedTypesFactory ? ObjectGetPrototypeOf(trustedTypesFactory) : null) as
+    object | null;
+  while (proto && !objectHasOwnProperty(proto, "defaultPolicy")) {
+    proto = ObjectGetPrototypeOf(proto) as object | null;
+  }
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the factory as `this`
+  const get = proto ? ObjectGetOwnPropertyDescriptor(proto, "defaultPolicy")?.get : undefined;
+  return typeof get === "function" ? (get as (this: unknown) => unknown) : undefined;
+})();
+const policyCreateScriptURL = (
+  globalThis as { TrustedTypePolicy?: { prototype: { createScriptURL?: unknown } } }
+).TrustedTypePolicy?.prototype.createScriptURL as
+  ((this: ScriptUrlPolicy, input: string) => unknown) | undefined;
+/**
+ * GeoSpoof's own Trusted Types policy, made at most once per document: null
+ * when making it was refused, undefined until then. Made only after the page
+ * refused a composed string and passed a TrustedScriptURL of its own, with no
+ * default policy: a page whose policy has no `trusted-types` allowlist lets
+ * any policy be made, without a report, and one with an allowlist refuses it
+ * once. Its name is random, so it is in no allowlist and takes no page name.
+ */
+let privatePolicy: ScriptUrlPolicy | null | undefined;
+/** A TrustedScriptURL for `composed` from GeoSpoof's policy, or null. */
+function privateScriptUrl(composed: string, pageUrl: unknown): unknown {
+  if (!createPolicy || !policyCreateScriptURL || !POLICY_NAME || !isTrustedScriptURL(pageUrl)) {
+    return null;
+  }
+  if (privatePolicy === undefined) {
+    try {
+      if (defaultPolicyGetter && nativeCall(defaultPolicyGetter, trustedTypesFactory) !== null) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+    privatePolicy = null;
+    try {
+      privatePolicy = nativeCall(
+        createPolicy,
+        trustedTypesFactory,
+        POLICY_NAME,
+        bareObject({ createScriptURL: (input: string): string => input })
+      );
+    } catch {
+      /* refused: this page has an allowlist */
+    }
+  }
+  if (!privatePolicy) return null;
+  try {
+    return nativeCall(policyCreateScriptURL, privatePolicy, composed);
+  } catch {
+    return null;
+  }
 }
 
 /**
