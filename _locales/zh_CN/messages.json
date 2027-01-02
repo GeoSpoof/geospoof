@@ -334,7 +334,7 @@
     "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
   },
   "webrtc_tooltipGeoSpoofBrowser": {
-    "message": "开启 Firefox 内置的 WebRTC 设置。只有在浏览器通过代理连接时，它才会隐藏你的 IP 地址。VPN 应用不算代理。没有代理时，网站仍可通过 WebRTC 看到你的 IP 地址，以及你的设备在本地网络中的地址，而关闭此开关时这个地址是隐藏的。要隐藏 IP 地址，请使用 VPN：网站看到的将是 VPN 的地址。",
+    "message": "当你通过代理浏览时，WebRTC 也只会经过该代理，因此网站无法借助它看到你的真实 IP 地址。没有代理时，WebRTC 与任何 Firefox 中一样工作，网站可以看到你的 IP 地址。VPN 应用在这里不算代理；使用 VPN 时，网站看到的是 VPN 的地址。",
     "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {

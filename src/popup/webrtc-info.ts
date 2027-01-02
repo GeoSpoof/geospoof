@@ -9,11 +9,11 @@
  * `disable_non_proxied_udp` policy (`src/background/webrtc.ts`).
  *
  * GeoSpoof Browser's built-in add-on has no content scripts (its manifest
- * drops them), so there the switch is only Firefox's policy. Without a proxy
- * the browser connects through, that hides no IP address, and it moves the
- * local-network address from a `.local` name into `getStats()`, as stock
- * Firefox ESR does with the same prefs (measured 2027-01-02, workflow
- * wf_444ca40e3a0be6bc, ipv6-host.md). So it gets its own text. The manifest is
+ * drops them), and there the switch turns on only Firefox's
+ * `media.peerconnection.ice.proxy_only_if_behind_proxy` (set by the browser,
+ * GeoSpoof/geospoof-browser extension patch X8): a page loaded through a proxy
+ * gets WebRTC only through that proxy, and without a proxy WebRTC is stock
+ * Firefox's, IP address included. So it gets its own text. The manifest is
  * the test because the missing page layer is exactly what changes the answer.
  */
 type ManifestLike = { content_scripts?: unknown };

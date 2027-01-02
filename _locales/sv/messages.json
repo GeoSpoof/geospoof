@@ -334,7 +334,7 @@
     "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
   },
   "webrtc_tooltipGeoSpoofBrowser": {
-    "message": "Slår på Firefox inbyggda WebRTC-inställning, som bara döljer din IP-adress när webbläsaren ansluter via en proxy. En VPN-app räknas inte som en proxy. Utan proxy ser webbplatser fortfarande din IP-adress via WebRTC, plus enhetens adress i ditt lokala nätverk, som förblir dold när reglaget är av. Använd ett VPN för att dölja din IP-adress: webbplatser ser då VPN:ets adress.",
+    "message": "När du surfar via en proxy går WebRTC också bara via den proxyn, så webbplatser kan inte använda det för att se din riktiga IP-adress. Utan proxy fungerar WebRTC som i vilken Firefox som helst och visar din IP-adress för webbplatser. En VPN-app räknas inte som en proxy här; med ett VPN ser webbplatser VPN:ets adress.",
     "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
