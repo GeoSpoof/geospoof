@@ -13,7 +13,7 @@
 
 import fs from "fs";
 import path from "path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import { __resetScopeForTest, renderScope, renderScopeLoadError } from "@/popup/scope";
 import { parsePattern } from "@/shared/utils/scope";
@@ -101,11 +101,11 @@ describe("Popup Filters tab — scope mode selector (Req 13)", () => {
 
   // Property: in a list mode the row names the list and counts its entries,
   // and in All sites mode there's no row.
-  test("the row shows the entry count and is described in words, or warns when empty", () => {
+  test("the row shows the entry count and is described in words, or warns when empty", async () => {
     const entries = fc.uniqueArray(fc.constantFrom("a.com", "b.org", "*.ru", "=c.net", "d.io"), {
       maxLength: 5,
     });
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom("all", "allowlist", "denylist") as fc.Arbitrary<Settings["scopeMode"]>,
         entries,
@@ -221,7 +221,7 @@ describe("Popup Filters tab — site list manager (Req 14)", () => {
 
   // Property: any invalid domain typed into the add field shows the inline
   // message and sends nothing; the typed input is retained (Req 14.4).
-  test("invalid manual entries are rejected inline and never sent (Req 14.4)", () => {
+  test("invalid manual entries are rejected inline and never sent (Req 14.4)", async () => {
     const invalidInputs = fc.oneof(
       fc.constant(""),
       fc.constant("nodot"),
@@ -232,7 +232,7 @@ describe("Popup Filters tab — site list manager (Req 14)", () => {
       fc.constant("foo..bar")
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(invalidInputs, (raw) => {
         // Precondition: the shared parser agrees this is invalid.
         fc.pre(parsePattern(raw) === null);
@@ -432,7 +432,7 @@ describe("Popup Filters tab — '＋ Add <site>' on the list screen", () => {
   test("it adds exactly the site it names", async () => {
     const label = fc.stringMatching(/^[a-z][a-z0-9]{0,8}$/);
     await fc.assert(
-      fc.asyncProperty(label, label, fc.boolean(), async (name, tld, www) => {
+      fc.property(label, label, fc.boolean(), async (name, tld, www) => {
         fc.pre(name !== "www" && tld.length >= 2);
         __resetScopeForTest();
         loadPopupDom();

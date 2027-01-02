@@ -11,7 +11,7 @@
  * transition by bisection.
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { spoofedLocalToUtc } from "@/content/injected/timezone-helpers";
 
 const ZONES = [
@@ -86,7 +86,7 @@ function transitions(zone: string): number[] {
 const TRANSITIONS = new Map(ZONES.map((z) => [z, transitions(z)] as const));
 
 describe("spoofedLocalToUtc: wall clocks around transitions", () => {
-  test("each wall clock within three hours of a transition gives the engine's instant", () => {
+  test("each wall clock within three hours of a transition gives the engine's instant", async () => {
     const arb = fc.constantFrom(...ZONES.filter((z) => TRANSITIONS.get(z)!.length)).chain((zone) =>
       fc.record({
         zone: fc.constant(zone),
@@ -95,7 +95,7 @@ describe("spoofedLocalToUtc: wall clocks around transitions", () => {
         delta: fc.integer({ min: -180, max: 180 }),
       })
     );
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ zone, at, delta }) => {
         // The wall clock just before the transition, as if it were UTC, moved.
         const raw =
@@ -172,7 +172,7 @@ describe("computeEpochAdjustment: local strings with a real zone west of UTC", (
     expect(new Date(2021, 0, 1).getTimezoneOffset()).toBe(480);
     expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(REAL);
   });
-  test("each local string within three hours of a transition gives the engine's instant", () => {
+  test("each local string within three hours of a transition gives the engine's instant", async () => {
     const arb = fc
       .record({
         zone: fc.constantFrom(...ZONES),
@@ -184,7 +184,7 @@ describe("computeEpochAdjustment: local strings with a real zone west of UTC", (
         form: fc.constantFrom("iso", "comment", "nul"),
       })
       .filter(({ zone, own }) => !own || TRANSITIONS.get(zone)!.length > 0);
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ zone, own, pick, delta, form }) => {
         const list = own ? TRANSITIONS.get(zone)! : REAL_TRANSITIONS;
         const at = list[pick % list.length];

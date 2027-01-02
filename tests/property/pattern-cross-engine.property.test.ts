@@ -15,7 +15,7 @@
  * (the polyfill path is already covered by the other pattern tests).
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { URLPattern as PolyfillURLPattern } from "urlpattern-polyfill/urlpattern";
 import { patternToInits } from "@/shared/utils/scope";
 
@@ -80,8 +80,8 @@ const urlArb = fc.constantFrom(
 );
 
 (hasNative ? describe : describe.skip)("Property 15: native vs polyfill URLPattern parity", () => {
-  test("both engines return the same match result for every pattern/URL pair", () => {
-    fc.assert(
+  test("both engines return the same match result for every pattern/URL pair", async () => {
+    await fc.assert(
       fc.property(patternArb, urlArb, (pattern, url) => {
         const native = testWith(NativeURLPattern as URLPatternCtor, pattern, url);
         const poly = testWith(PolyfillURLPattern, pattern, url);

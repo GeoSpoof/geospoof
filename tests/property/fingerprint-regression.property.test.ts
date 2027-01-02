@@ -3,7 +3,7 @@
  * Feature: fingerprint-regression-fix
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 describe("Fingerprint Regression Fix Properties", () => {
   // ── Shared infrastructure replicating injected.ts registry logic ──
@@ -59,8 +59,8 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 3.1, 3.2, 3.3, 3.4, 8.5, 9.1, 9.2**
    */
-  test("Feature: fingerprint-regression-fix, Property 4: toString Override Correctness", () => {
-    fc.assert(
+  test("Feature: fingerprint-regression-fix, Property 4: toString Override Correctness", async () => {
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[a-zA-Z_][a-zA-Z0-9_]{0,20}$/),
         fc.boolean(),
@@ -202,10 +202,10 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 1.1, 1.2, 1.3, 6.3**
    */
-  test("Feature: fingerprint-regression-fix, Property 1: Date Constructor Identity Descriptors", () => {
+  test("Feature: fingerprint-regression-fix, Property 1: Date Constructor Identity Descriptors", async () => {
     installDateOverride();
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constant(null), () => {
         // Verify Date.name
         expect(Date.name).toBe("Date");
@@ -243,7 +243,7 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 2.1, 2.2, 2.3, 2.4, 6.1**
    */
-  test("Feature: fingerprint-regression-fix, Property 2: Date Constructor Prototype Chain Integrity", () => {
+  test("Feature: fingerprint-regression-fix, Property 2: Date Constructor Prototype Chain Integrity", async () => {
     const OriginalDate = installDateOverride();
 
     // Generator for various Date constructor argument patterns
@@ -271,7 +271,7 @@ describe("Fingerprint Regression Fix Properties", () => {
         .map(([y, mo, d, h, mi, s]) => [y, mo, d, h, mi, s])
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(dateArgsArb, (args) => {
         // Prototype chain invariants
         expect(Date.prototype).toBe(OriginalDate.prototype);
@@ -294,10 +294,10 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 2.5**
    */
-  test("Feature: fingerprint-regression-fix, Property 3: Date Static Property Completeness", () => {
+  test("Feature: fingerprint-regression-fix, Property 3: Date Static Property Completeness", async () => {
     const OriginalDate = installDateOverride();
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constant(null), () => {
         const originalProps = Object.getOwnPropertyNames(OriginalDate);
         for (const prop of originalProps) {
@@ -322,10 +322,10 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 5.1, 5.2, 5.3, 5.4, 6.2**
    */
-  test("Feature: fingerprint-regression-fix, Property 5: Date Static Method toString Masking", () => {
+  test("Feature: fingerprint-regression-fix, Property 5: Date Static Method toString Masking", async () => {
     installDateOverride();
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constant(null), () => {
         // Date.toString() → "function Date() { [native code] }"
         expect(Date.toString()).toBe("function Date() { [native code] }");
@@ -357,12 +357,12 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 7.1, 7.2**
    */
-  test("Feature: fingerprint-regression-fix, Property 6: valueOf and toPrimitive Numeric Consistency", () => {
+  test("Feature: fingerprint-regression-fix, Property 6: valueOf and toPrimitive Numeric Consistency", async () => {
     installDateOverride();
 
     const epochArb = fc.integer({ min: -8640000000000000, max: 8640000000000000 });
 
-    fc.assert(
+    await fc.assert(
       fc.property(epochArb, (epoch) => {
         const d = new Date(epoch);
         const time = d.getTime();
@@ -385,12 +385,12 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 7.3**
    */
-  test("Feature: fingerprint-regression-fix, Property 7: toPrimitive String Hint Consistency", () => {
+  test("Feature: fingerprint-regression-fix, Property 7: toPrimitive String Hint Consistency", async () => {
     installDateOverride();
 
     const epochArb = fc.integer({ min: -8640000000000000, max: 8640000000000000 });
 
-    fc.assert(
+    await fc.assert(
       fc.property(epochArb, (epoch) => {
         const d = new Date(epoch);
 
@@ -410,7 +410,7 @@ describe("Fingerprint Regression Fix Properties", () => {
    *
    * **Validates: Requirements 8.1, 8.2, 8.3**
    */
-  test("Feature: fingerprint-regression-fix, Property 8: Minimal Override Surface", () => {
+  test("Feature: fingerprint-regression-fix, Property 8: Minimal Override Surface", async () => {
     // Capture native references BEFORE installing overrides
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const nativeCall = Function.prototype.call;
@@ -424,7 +424,7 @@ describe("Fingerprint Regression Fix Properties", () => {
 
     installDateOverride();
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constant(null), () => {
         // Function.prototype methods other than toString must be unmodified
         // eslint-disable-next-line @typescript-eslint/unbound-method

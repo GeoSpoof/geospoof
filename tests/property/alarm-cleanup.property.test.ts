@@ -10,7 +10,7 @@
  * are created.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 
 function makeSettings(overrides?: Partial<Settings>): Settings {
@@ -94,7 +94,7 @@ describe("Property 6: Alarm cleanup on re-navigation", () => {
     const listener = await captureOnUpdatedListener(settings);
 
     await fc.assert(
-      fc.asyncProperty(tabIdArb, validUrlArb, validUrlArb, async (tabId, url1, url2) => {
+      fc.property(tabIdArb, validUrlArb, validUrlArb, async (tabId, url1, url2) => {
         vi.clearAllMocks();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings });
 
@@ -144,7 +144,7 @@ describe("Property 6: Alarm cleanup on re-navigation", () => {
     const listener = await captureOnUpdatedListener(settings);
 
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         tabIdArb,
         tabIdArb.filter((id) => id > 5000), // ensure different tab IDs
         validUrlArb,

@@ -13,7 +13,7 @@
  *   reallyfreegeoip:{ ip, city, country_name, latitude: number, longitude: number }
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { importBackground } from "../helpers/import-background";
@@ -176,7 +176,7 @@ beforeEach(() => {
 describe("Feature: vpn-region-sync, Property 6: VPN settings validation round-trip", () => {
   test("valid vpnSyncEnabled is preserved through validation", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), async (vpnSyncEnabled) => {
+      fc.property(fc.boolean(), async (vpnSyncEnabled) => {
         const { validateSettings } = await importBackground();
         const settings: Partial<Settings> = { ...DEFAULT_SETTINGS, vpnSyncEnabled };
         const validated = validateSettings(settings);
@@ -188,7 +188,7 @@ describe("Feature: vpn-region-sync, Property 6: VPN settings validation round-tr
 
   test("invalid vpnSyncEnabled is replaced with false", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.anything().filter((v) => typeof v !== "boolean"),
         async (invalidValue) => {
           const { validateSettings } = await importBackground();
@@ -203,7 +203,7 @@ describe("Feature: vpn-region-sync, Property 6: VPN settings validation round-tr
 
   test("save and load round-trip preserves vpnSyncEnabled", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), async (vpnSyncEnabled) => {
+      fc.property(fc.boolean(), async (vpnSyncEnabled) => {
         const { saveSettings, loadSettings } = await importBackground();
         const settings: Settings = { ...DEFAULT_SETTINGS, vpnSyncEnabled };
         await saveSettings(settings);
@@ -222,7 +222,7 @@ describe("Feature: vpn-region-sync, Property 6: VPN settings validation round-tr
 describe("Feature: vpn-region-sync, Property 1: Invalid IP rejection", () => {
   test("arbitrary non-IP strings are rejected", async () => {
     const { isValidIpAddress } = await importBackground();
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 0, maxLength: 100 }).filter((s) => {
           const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -243,7 +243,7 @@ describe("Feature: vpn-region-sync, Property 1: Invalid IP rejection", () => {
 
   test("valid IPv4 addresses are accepted", async () => {
     const { isValidIpAddress } = await importBackground();
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 255 }),
         fc.integer({ min: 0, max: 255 }),
@@ -266,7 +266,7 @@ describe("Feature: vpn-region-sync, Property 1: Invalid IP rejection", () => {
 describe("Feature: vpn-region-sync, Property 2: Out-of-range coordinate rejection", () => {
   test("out-of-range latitude causes GEOLOCATION_FAILED", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: 91, max: 1000, noNaN: true }),
         fc.double({ min: -180, max: 180, noNaN: true }),
         async (lat, lon) => {
@@ -338,7 +338,7 @@ describe("Feature: vpn-region-sync, Property 2: Out-of-range coordinate rejectio
 
   test("out-of-range negative latitude causes GEOLOCATION_FAILED", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: -1000, max: -91, noNaN: true }),
         fc.double({ min: -180, max: 180, noNaN: true }),
         async (lat, lon) => {
@@ -410,7 +410,7 @@ describe("Feature: vpn-region-sync, Property 2: Out-of-range coordinate rejectio
 
   test("out-of-range longitude causes GEOLOCATION_FAILED", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: -90, max: 90, noNaN: true }),
         fc.double({ min: 181, max: 1000, noNaN: true }),
         async (lat, lon) => {
@@ -489,7 +489,7 @@ describe("Feature: vpn-region-sync, Property 2: Out-of-range coordinate rejectio
 describe("Feature: vpn-region-sync, Property 3: Sync coordinates flow-through", () => {
   test("valid coordinates flow through syncVpnLocation unchanged", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
         fc.string({ minLength: 1, maxLength: 30 }),
@@ -526,7 +526,7 @@ describe("Feature: vpn-region-sync, Property 3: Sync coordinates flow-through", 
 describe("Feature: vpn-region-sync, Property 4: Success response completeness", () => {
   test("successful sync returns all required fields with correct types and ranges", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
         fc.string({ minLength: 1, maxLength: 30 }),
@@ -567,7 +567,7 @@ describe("Feature: vpn-region-sync, Property 4: Success response completeness", 
 describe("Feature: vpn-region-sync, Property 5: Error response structure", () => {
   test("IP detection failure returns proper error structure", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
+      fc.property(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -597,7 +597,7 @@ describe("Feature: vpn-region-sync, Property 5: Error response structure", () =>
 
   test("geolocation failure returns proper error structure", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
+      fc.property(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -633,7 +633,7 @@ describe("Feature: vpn-region-sync, Property 5: Error response structure", () =>
     const validErrorCodes = ["IP_DETECTION_FAILED", "GEOLOCATION_FAILED", "NETWORK"];
 
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom("ip_fail", "geo_fail", "network"), async (failureType) => {
+      fc.property(fc.constantFrom("ip_fail", "geo_fail", "network"), async (failureType) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -725,7 +725,7 @@ describe("Feature: vpn-region-sync, Property 5: Error response structure", () =>
 describe("Feature: vpn-region-sync, Property 7: Cache hit returns cached result", () => {
   test("cached IP returns cached result without new geolocation API call", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
         async (lat, lon) => {
@@ -773,7 +773,7 @@ describe("Feature: vpn-region-sync, Property 7: Cache hit returns cached result"
 describe("Feature: vpn-region-sync, Property 8: Force refresh bypasses cache", () => {
   test("forceRefresh=true makes fresh API call even with cached result", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
@@ -815,7 +815,7 @@ describe("Feature: vpn-region-sync, Property 8: Force refresh bypasses cache", (
 describe("Feature: vpn-region-sync, Property 9: Rate limiting enforces minimum interval", () => {
   test("consecutive API calls are spaced at least MIN_REQUEST_INTERVAL apart", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 2, max: 4 }), async (callCount) => {
+      fc.property(fc.integer({ min: 2, max: 4 }), async (callCount) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter, MIN_REQUEST_INTERVAL } =
           await importBackground();
         await clearIpGeoCache();
@@ -897,7 +897,7 @@ describe("Feature: vpn-region-sync, Property 9: Rate limiting enforces minimum i
 describe("Feature: ipwhois-migration, Property 1: Two HTTPS requests per sync", () => {
   test("successful sync makes exactly two HTTPS fetch calls to correct endpoints", async () => {
     await fc.assert(
-      fc.asyncProperty(ipv4Arb(), async (ip) => {
+      fc.property(ipv4Arb(), async (ip) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -940,7 +940,7 @@ describe("Feature: ipwhois-migration, Property 1: Two HTTPS requests per sync", 
 describe("Feature: ipwhois-migration, Property 2: Field mapping correctness", () => {
   test("ipwho.is fields are correctly mapped to IpGeolocationResult", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         ipv4Arb(),
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
@@ -1008,7 +1008,7 @@ describe("Feature: ipwhois-migration, Property 3: Invalid coordinate rejection",
     );
 
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           // Bad lat, any lon
           fc.tuple(outOfRangeLatArb, fc.double({ min: -180, max: 180, noNaN: true })),
@@ -1088,7 +1088,7 @@ describe("Feature: ipwhois-migration, Property 3: Invalid coordinate rejection",
     // Use strings that parseFloat() returns NaN for (not parseable as numbers at all)
     const nonNumericArb = fc.constantFrom("abc", "not-a-number", "hello", "xyz", "lat:12");
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           fc.tuple(nonNumericArb, fc.constant(0)),
           fc.tuple(fc.constant(0), nonNumericArb),
@@ -1166,7 +1166,7 @@ describe("Feature: ipwhois-migration, Property 3: Invalid coordinate rejection",
     // Use strings that parseFloat() returns NaN for (not parseable as numbers at all)
     const nonNumericArb = fc.constantFrom("abc", "not-a-number", "hello", "xyz", "lat:12");
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           fc.tuple(nonNumericArb, fc.constant(0)),
           fc.tuple(fc.constant(0), nonNumericArb),
@@ -1261,7 +1261,7 @@ describe("Feature: ipwhois-migration, Property 4: Missing city/country defaults 
     );
 
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           // Missing city
           fc.tuple(nonStringArb, fc.string({ minLength: 1, maxLength: 20 })),
@@ -1323,7 +1323,7 @@ describe("Feature: ipwhois-migration, Property 5: Invalid IP rejection", () => {
     );
 
     await fc.assert(
-      fc.asyncProperty(invalidIpArb, async (badIp) => {
+      fc.property(invalidIpArb, async (badIp) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -1395,7 +1395,7 @@ describe("Feature: ipwhois-migration, Property 5: Invalid IP rejection", () => {
 
   test("missing ip in ipwho.is response returns GEOLOCATION_FAILED", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(fc.constant(undefined), fc.constant(null), fc.constant("")),
         async (missingIp) => {
           const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
@@ -1488,7 +1488,7 @@ describe("Feature: ipwhois-migration, Property 6: Non-2xx HTTP status returns er
 
   test("non-2xx from ipify returns IP_DETECTION_FAILED with status in message", async () => {
     await fc.assert(
-      fc.asyncProperty(non2xxStatusArb, async (status) => {
+      fc.property(non2xxStatusArb, async (status) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -1520,7 +1520,7 @@ describe("Feature: ipwhois-migration, Property 6: Non-2xx HTTP status returns er
 
   test("non-2xx from both geolocation services returns GEOLOCATION_FAILED with status in message", async () => {
     await fc.assert(
-      fc.asyncProperty(non2xxStatusArb, async (status) => {
+      fc.property(non2xxStatusArb, async (status) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -1567,7 +1567,7 @@ describe("Feature: ipwhois-migration, Property 6: Non-2xx HTTP status returns er
 describe("Feature: ipwhois-migration, Property 7: Network error returns appropriate error code", () => {
   test("network error during ipify returns NETWORK error", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
+      fc.property(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -1598,7 +1598,7 @@ describe("Feature: ipwhois-migration, Property 7: Network error returns appropri
 
   test("network error during both geolocation services returns NETWORK error", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
+      fc.property(fc.string({ minLength: 1, maxLength: 50 }), async (errorMsg) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter } = await importBackground();
         await clearIpGeoCache();
         await resetRateLimiter();
@@ -1644,7 +1644,7 @@ describe("Feature: ipwhois-migration, Property 7: Network error returns appropri
 describe("Feature: ipwhois-migration, Property 8: Cache hit avoids geolocation call", () => {
   test("cache hit returns cached result with only one fetch call", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         ipv4Arb(),
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
@@ -1694,7 +1694,7 @@ describe("Feature: ipwhois-migration, Property 8: Cache hit avoids geolocation c
 describe("Feature: ipwhois-migration, Property 9: Force refresh bypasses cache", () => {
   test("force refresh makes two fetch calls and returns fresh result", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         ipv4Arb(),
         fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }),
@@ -1742,7 +1742,7 @@ describe("Feature: ipwhois-migration, Property 9: Force refresh bypasses cache",
 describe("Feature: ipwhois-migration, Property 10: Rate limiting enforces minimum interval", () => {
   test("consecutive syncs are spaced at least MIN_REQUEST_INTERVAL apart", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 2, max: 4 }), async (callCount) => {
+      fc.property(fc.integer({ min: 2, max: 4 }), async (callCount) => {
         const { syncVpnLocation, clearIpGeoCache, resetRateLimiter, MIN_REQUEST_INTERVAL } =
           await importBackground();
         await clearIpGeoCache();

@@ -3,7 +3,7 @@
  * Feature: anti-fingerprint-hardening
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 describe("Anti-Fingerprint Hardening Properties", () => {
   // ── Shared infrastructure replicating injected.ts registry logic ──
@@ -90,8 +90,8 @@ describe("Anti-Fingerprint Hardening Properties", () => {
    *
    * Validates: Requirements 1.1, 1.2, 1.5
    */
-  test("Feature: anti-fingerprint-hardening, Property 1: toString Masking Completeness", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 1: toString Masking Completeness", async () => {
+    await fc.assert(
       fc.property(
         // Generate a random native function name (valid JS identifier)
         fc.stringMatching(/^[a-zA-Z_][a-zA-Z0-9_]{0,20}$/),
@@ -133,7 +133,7 @@ describe("Anti-Fingerprint Hardening Properties", () => {
    *
    * Validates: Requirements 2.3, 2.4
    */
-  test("Feature: anti-fingerprint-hardening, Property 2: Property Descriptor Consistency", () => {
+  test("Feature: anti-fingerprint-hardening, Property 2: Property Descriptor Consistency", async () => {
     // Define the prototype methods we can test installOverride against
     const targets: Array<{ target: object; prop: string }> = [
       { target: Date.prototype, prop: "getTimezoneOffset" },
@@ -143,7 +143,7 @@ describe("Anti-Fingerprint Hardening Properties", () => {
       { target: Intl.DateTimeFormat.prototype, prop: "resolvedOptions" },
     ];
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: targets.length - 1 }), (targetIndex) => {
         const { target, prop } = targets[targetIndex];
 
@@ -239,8 +239,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 6.3, 7.1
    */
-  test("Feature: anti-fingerprint-hardening, Property 5: Explicit Timezone Preservation in resolvedOptions", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 5: Explicit Timezone Preservation in resolvedOptions", async () => {
+    await fc.assert(
       fc.property(
         // Spoofed timezone
         fc.record({
@@ -292,8 +292,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 7.2
    */
-  test("Feature: anti-fingerprint-hardening, Property 6: Default Timezone Spoofing in resolvedOptions", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 6: Default Timezone Spoofing in resolvedOptions", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES_AF),
@@ -343,8 +343,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 6.4, 6.5
    */
-  test("Feature: anti-fingerprint-hardening, Property 7: getTimezoneOffset Matches Native Intl Offset", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 7: getTimezoneOffset Matches Native Intl Offset", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES_AF),
@@ -394,8 +394,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 6.6
    */
-  test("Feature: anti-fingerprint-hardening, Property 8: DST-Observing Timezones Produce Varying Offsets", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 8: DST-Observing Timezones Produce Varying Offsets", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...DST_ZONES),
         fc.integer({ min: 2000, max: 2030 }),
@@ -431,8 +431,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8
    */
-  test("Feature: anti-fingerprint-hardening, Property 3: Date Getter Timezone Consistency", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 3: Date Getter Timezone Consistency", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES_AF),
@@ -519,8 +519,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 5.9
    */
-  test("Feature: anti-fingerprint-hardening, Property 4: Date Getter Passthrough When Disabled", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 4: Date Getter Passthrough When Disabled", async () => {
+    await fc.assert(
       fc.property(
         fc.date({ noInvalidDate: true, min: new Date("1970-01-01"), max: new Date("2030-12-31") }),
         (date) => {
@@ -573,8 +573,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 4.1, 4.2
    */
-  test("Feature: anti-fingerprint-hardening, Property 9: Temporal.Now Methods Return Spoofed Timezone", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 9: Temporal.Now Methods Return Spoofed Timezone", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           identifier: fc.constantFrom(...ALL_TEST_ZONES_AF),
@@ -632,8 +632,8 @@ describe("Scoped resolvedOptions & Offset Properties", () => {
    *
    * Validates: Requirements 4.3
    */
-  test("Feature: anti-fingerprint-hardening, Property 10: Temporal.Now Passthrough When Disabled", () => {
-    fc.assert(
+  test("Feature: anti-fingerprint-hardening, Property 10: Temporal.Now Passthrough When Disabled", async () => {
+    await fc.assert(
       fc.property(fc.constantFrom(...ALL_TEST_ZONES_AF), (tzId) => {
         const contentScript = setupContentScript({
           enabled: false,

@@ -9,7 +9,7 @@
  * should create browser.alarms alarms with names containing that tab ID.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 
 function makeSettings(overrides?: Partial<Settings>): Settings {
@@ -94,7 +94,7 @@ describe("Property 4: Alarm scheduling on navigation", () => {
     const listener = await captureOnUpdatedListener(settings);
 
     await fc.assert(
-      fc.asyncProperty(tabIdArb, validUrlArb, async (tabId, url) => {
+      fc.property(tabIdArb, validUrlArb, async (tabId, url) => {
         (browser.alarms.create as ReturnType<typeof vi.fn>).mockClear();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings });
 
@@ -130,7 +130,7 @@ describe("Property 4: Alarm scheduling on navigation", () => {
     const listener = await captureOnUpdatedListener(settings);
 
     await fc.assert(
-      fc.asyncProperty(tabIdArb, validUrlArb, async (tabId, url) => {
+      fc.property(tabIdArb, validUrlArb, async (tabId, url) => {
         (browser.alarms.create as ReturnType<typeof vi.fn>).mockClear();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings });
 
@@ -156,7 +156,7 @@ describe("Property 4: Alarm scheduling on navigation", () => {
     );
 
     await fc.assert(
-      fc.asyncProperty(tabIdArb, restrictedUrlArb, async (tabId, url) => {
+      fc.property(tabIdArb, restrictedUrlArb, async (tabId, url) => {
         (browser.alarms.create as ReturnType<typeof vi.fn>).mockClear();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings });
 

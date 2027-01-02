@@ -3,7 +3,7 @@
  * Feature: geolocation-spoof-extension-mvp
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { SpoofedGeolocationPosition } from "@/shared/types/location";
 import { setupContentScript } from "../helpers/content.test.helper";
 
@@ -22,7 +22,7 @@ describe("Content Script Injection Properties", () => {
    */
   test("Property 24: New Tab Content Script Injection", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
