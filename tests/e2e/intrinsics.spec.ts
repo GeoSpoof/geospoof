@@ -178,6 +178,7 @@ const HOOKED_RUN = `async () => {
     await run("document.open window", () => document.open("/blank", "hooked2", "").close());
     await run("append iframe", () => { const f = document.createElement("iframe"); document.body.append(f); return [f.contentWindow, f.contentDocument]; });
     await run("innerHTML iframe", () => { const e = document.createElement("div"); document.body.appendChild(e); e.innerHTML = "<iframe></iframe>"; return wait(50); });
+    await run("frame written in parts", () => { const f = document.createElement("iframe"); document.body.append(f); const d = f.contentDocument; d.open(); d.write("<div><template shadowrootmode='closed'><iframe></iframe></template>"); d.writeln("</div>"); d.close(); return wait(50); });
     await run("XSLT", () => {
       const x = new XSLTProcessor();
       x.importStylesheet(new DOMParser().parseFromString('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><p/></xsl:template></xsl:stylesheet>', "text/xml"));

@@ -118,7 +118,8 @@ export const ODD_CALLS = `async () => {
     [Element.prototype, "replaceChildren"], [Element.prototype, "moveBefore"], [CharacterData.prototype, "after"],
     [Document.prototype, "append"], [DocumentFragment.prototype, "replaceChildren"], [Range.prototype, "insertNode"],
     [Range.prototype, "surroundContents"], [Element.prototype, "setHTMLUnsafe"], [ShadowRoot.prototype, "setHTMLUnsafe"],
-    [Document.prototype, "write"], [Document.prototype, "execCommand"], [Node.prototype, "cloneNode"],
+    [Document.prototype, "write"], [Document.prototype, "writeln"], [Document.prototype, "open"],
+    [Document.prototype, "close"], [Document.prototype, "execCommand"], [Node.prototype, "cloneNode"],
     [Document.prototype, "importNode"], [Range.prototype, "cloneContents"], [Element.prototype, "attachShadow"]]) {
     const fn = proto[m];
     if (!fn) continue;

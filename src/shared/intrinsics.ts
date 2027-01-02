@@ -742,6 +742,11 @@ export const documentElementOf = getter<Element | null>(
   typeof Document === "function" ? Document.prototype : undefined,
   "documentElement"
 );
+/** A document's `readyState`. */
+export const readyStateOf = getter<string>(
+  typeof Document === "function" ? Document.prototype : undefined,
+  "readyState"
+);
 /**
  * A window's number of child frames, from the native getter: a page can
  * replace `window.length` with a value of its own. Works on any same-origin

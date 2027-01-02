@@ -102,31 +102,32 @@ export function openFrameChannel(receive: (win: Window) => void): void {
   if (!__SAFARI__) afterDocumentOpen(() => eventTargetAddEventListener(window, name, listener));
 }
 /**
- * This closure's window's `performance`, read once at init with its own
- * getter: an `EventTarget` both worlds share, which `document.open` doesn't
- * clear, and which no page listener has a private name on.
+ * Where this closure's requests go, read once at init: an `EventTarget` both
+ * worlds share and no page listener has a private name on. Outside Safari,
+ * this window's `performance`, read with its own getter, which `document.open`
+ * doesn't clear (it clears the window's listeners). On Safari, the window
+ * itself, which a page can't replace: WebKit runs a frame's scripts again
+ * after `document.open`, which adds their listeners again, after the page's
+ * own code may have replaced the frame's `performance`.
  */
-let ownPerformance: Performance | null | undefined;
-function requestTarget(): Performance | null {
-  if (ownPerformance === undefined) {
-    try {
-      ownPerformance = windowPerformanceOf ? windowPerformanceOf(window) : null;
-    } catch {
-      ownPerformance = null;
+let ownTarget: EventTarget | null | undefined;
+function requestTarget(): EventTarget | null {
+  if (ownTarget === undefined) {
+    if (__SAFARI__) {
+      ownTarget = window;
+    } else {
+      try {
+        ownTarget = windowPerformanceOf ? windowPerformanceOf(window) : null;
+      } catch {
+        ownTarget = null;
+      }
     }
   }
-  return ownPerformance;
+  return ownTarget;
 }
 // Read now, while no page script has run.
 requestTarget();
-/**
- * Ask this closure's content script to watch `win`'s document ("w"): a realm
- * this script patched that runs no content script of its own. The event goes
- * to `performance`, where only the content script listens under the name.
- */
-export function request(win: Window, data: string): void {
-  const target = requestTarget();
-  if (!target || !NativeMessageEvent) return;
+function dispatchRequest(target: EventTarget, win: Window, data: string): void {
   try {
     eventTargetDispatchEvent(
       target,
@@ -138,4 +139,15 @@ export function request(win: Window, data: string): void {
   } catch {
     // A window that is gone.
   }
+}
+/**
+ * Ask this closure's content script about `win`'s document
+ * (`content/shadow-frames.ts`): "w" watch a realm this script patched that runs
+ * no content script of its own; "b" and "a" a `write`, `writeln` or `close`
+ * starts and ended; "o" `document.open` ran; "c" `close` ran. The event goes to
+ * `requestTarget()`, where only the content script listens under the name.
+ */
+export function request(win: Window, data: string): void {
+  const target = requestTarget();
+  if (target && NativeMessageEvent) dispatchRequest(target, win, data);
 }

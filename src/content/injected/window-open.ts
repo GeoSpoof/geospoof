@@ -9,8 +9,9 @@
  *
  * `document.open(url, name, features)` is the same operation by another name.
  */
-import { nativeApply } from "@/shared/intrinsics";
+import { defaultViewOf, nativeApply } from "@/shared/intrinsics";
 import { installOverride } from "./function-masking";
+import { request } from "./channel";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -35,6 +36,16 @@ function patchOpened(opened: Window, patch: (win: Window) => void): void {
   }
 }
 
+/** Tell the content script `doc` was opened again ("o"). */
+function reopened(doc: unknown): void {
+  let win: Window | null = null;
+  try {
+    win = defaultViewOf(doc);
+  } catch {
+    win = null;
+  }
+  if (win) request(win, "o");
+}
 /**
  * Wrap `open` on one realm's window and `Document.prototype`, so windows opened
  * from that realm are patched with `patch`.
@@ -63,7 +74,15 @@ export function installWindowOpenOn(
     const nativeDocumentOpen = proto?.open;
     if (typeof nativeDocumentOpen === "function") {
       installOverride(proto, "open", function (this: unknown, ...args: unknown[]): unknown {
-        const result = nativeApply(nativeDocumentOpen, this as Document, args as []) as unknown;
+        let result: unknown;
+        try {
+          result = nativeApply(nativeDocumentOpen, this as Document, args as []) as unknown;
+        } finally {
+          // With fewer than three arguments it reopens the document (or the
+          // browser ignores it): the content script listens again on it, and
+          // looks up what its parser makes (`content/shadow-frames.ts`).
+          if (args.length < 3) reopened(this);
+        }
         // With three or more arguments it opens a window; otherwise it reopens
         // the document and returns it.
         if (args.length >= 3 && result) patchOpened(result as Window, patch);
