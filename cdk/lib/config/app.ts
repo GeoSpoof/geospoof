@@ -197,7 +197,8 @@ export interface GeoTzCdnEnv {
   /**
    * Email for the 5xx alarm + cost-budget notifications. Sourced from the
    * GEOSPOOF_ALARM_EMAIL env var so it stays out of this public repo. If unset,
-   * the alarm topic is still created (no subscriber) and the budget is skipped.
+   * the stacks create the alarm topic with no subscriber and skip the budget,
+   * which is why `lib/app.ts` refuses to synthesize without it (requireAlarmEmail).
    */
   readonly alarmEmail?: string;
   /** Monthly cost-budget limit in USD. Only created when alarmEmail is set. */
@@ -259,9 +260,35 @@ if (existsSync(envFile)) {
   process.loadEnvFile(envFile);
 }
 
-function alarmEmailFor(name: EnvName): string | undefined {
-  return (
-    process.env[`GEOSPOOF_ALARM_EMAIL_${name.toUpperCase()}`] ?? process.env.GEOSPOOF_ALARM_EMAIL
+/** The alarm email for `name`, or undefined when neither variable holds one. Blank reads as unset. */
+export function alarmEmailFor(
+  name: EnvName,
+  vars: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  const own = vars[`GEOSPOOF_ALARM_EMAIL_${name.toUpperCase()}`]?.trim();
+  const shared = vars.GEOSPOOF_ALARM_EMAIL?.trim();
+  return own || shared || undefined;
+}
+
+/**
+ * The alarm email `lib/app.ts` synthesizes an environment's stacks with, or an
+ * error saying what to set. Both stacks subscribe it to their alarm topic and
+ * create their budget only when it is set, so a checkout without it (a fresh
+ * worktree has no gitignored cdk/.env) would synthesize both without them, and
+ * a deploy would delete the subscription and the budget already deployed.
+ * Observed 2027-01-02: `cdk diff` of GeoSpoofApnsRelay-dev from such a worktree
+ * listed both as destroyed. The stacks themselves still accept no email, for
+ * the tests.
+ */
+export function requireAlarmEmail(env: Pick<GeoTzCdnEnv, "name" | "alarmEmail">): string {
+  const email = env.alarmEmail?.trim();
+  if (email) return email;
+  throw new Error(
+    `No alarm email for ${env.name}. Set GEOSPOOF_ALARM_EMAIL_${env.name.toUpperCase()} ` +
+      `(or the shared GEOSPOOF_ALARM_EMAIL) in the environment or in cdk/.env ` +
+      `(see cdk/.env.example; a new worktree can copy the main checkout's cdk/.env). ` +
+      `Without it GeoSpoofGeoTzCdn-${env.name} and GeoSpoofApnsRelay-${env.name} synthesize ` +
+      `with no alarm email subscription and no cost budget, so a deploy would delete the deployed ones.`
   );
 }
 

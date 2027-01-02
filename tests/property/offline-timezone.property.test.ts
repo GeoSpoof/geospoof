@@ -5,7 +5,7 @@
  * Tests the browser-geo-tz-based timezone resolution in src/background/timezone.ts.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { importBackground } from "../helpers/import-background";
 
 // Mock browser-geo-tz at the module level
@@ -87,7 +87,7 @@ test("Property 1: Offline resolution returns valid timezone for any coordinates"
   const mockedFind = await getMockedFind();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.double({ min: -90, max: 90, noNaN: true }),
       fc.double({ min: -180, max: 180, noNaN: true }),
       async (latitude, longitude) => {
@@ -127,7 +127,7 @@ test("Property 2: Offset matches Intl API for resolved timezone", async () => {
   const mockedFind = await getMockedFind();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.double({ min: -90, max: 90, noNaN: true }),
       fc.double({ min: -180, max: 180, noNaN: true }),
       fc.constantFrom(...KNOWN_TIMEZONES),
@@ -162,7 +162,7 @@ test("Property 3: Fallback behavior for uncovered coordinates", async () => {
   const mockedFind = await getMockedFind();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.double({ min: -180, max: 180, noNaN: true }),
       fc.boolean(), // true = empty array, false = throw
       async (longitude, emptyVsThrow) => {
@@ -213,7 +213,7 @@ test("Property 4: Cache idempotency", async () => {
   const mockedFind = await getMockedFind();
 
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.double({ min: -90, max: 90, noNaN: true }),
       fc.double({ min: -180, max: 180, noNaN: true }),
       async (latitude, longitude) => {

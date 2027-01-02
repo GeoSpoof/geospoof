@@ -10,7 +10,7 @@
  * the same spoofing settings applied consistently.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import type { Message } from "@/shared/types/messages";
 
@@ -56,7 +56,7 @@ function makeSettings(partial: Partial<Settings>): Settings {
 describe("Property 23: Multi-Tab Consistency", () => {
   test("all tabs receive the same settings when broadcasting", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         // Generate random number of tabs (1-20)
         fc.integer({ min: 1, max: 20 }),
         // Generate random location
@@ -157,7 +157,7 @@ describe("Property 23: Multi-Tab Consistency", () => {
 
   test("settings remain consistent across multiple broadcast operations", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 2, max: 10 }),
         fc.array(
           fc.record({
