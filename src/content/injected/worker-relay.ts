@@ -22,8 +22,8 @@
  *     does the same 500 ms later if a go message was lost.
  *
  * Pages that use Trusted Types or have shared memory keep today's behavior,
- * and so does `SharedWorker`. On Firefox, early workers past the first
- * `FIREFOX_HELD_WORKER_CAP` in a document do too. Every failure leaves the page with a working,
+ * and so does `SharedWorker`. On Firefox the held workers start through a
+ * queue, `FIREFOX_HELD_WORKER_CAP` at a time. Every failure leaves the page with a working,
  * unpatched worker or the error its own worker would have produced.
  *
  * The page side runs after page scripts may have replaced intrinsics, so
@@ -41,6 +41,14 @@ import {
 } from "./state";
 import { onSettingsApplied } from "./settings-listener";
 import { COMPOSE_DATA_SOURCE } from "./worker-data-url";
+import {
+  eventStopImmediatePropagation,
+  messageEventData,
+  NativeWeakMap,
+  objectHasOwnProperty,
+  weakMapGet,
+  weakMapSet,
+} from "@/shared/intrinsics";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -53,13 +61,27 @@ export type RelaySource = { kind: "blob"; blob: Blob } | { kind: "data"; url: st
 /** First in-band message; the relay identifies it by position. */
 type RelayInit = { k: string; kind: "blob"; blob: Blob } | { k: string; kind: "data"; url: string };
 
-/** Flush message; identified by an own property named RELAY_KEY (value 1). */
-type RelayGo = { payload: string; debug: boolean } & Record<string, unknown>;
-
+/**
+ * Flush message; identified by an own property named RELAY_KEY (value 1).
+ * With `wait` (Firefox), the relay holds the payload until a slot message
+ * (RELAY_KEY: 2) and then reports its child's start (RELAY_KEY: "s").
+ */
+type RelayGo = { payload: string; debug: boolean; wait?: boolean } & Record<string, unknown>;
 /** Null-prototype record held until the flush. */
 interface PendingRelay {
   worker: Worker;
   baseUrl: string;
+  /** Firefox: this relay's place in the start queue, set at the flush. */
+  start?: QueuedStart;
+}
+/** Null-prototype record of one relay in Firefox's start queue. */
+interface QueuedStart {
+  worker: Worker;
+  /** The go carried no payload, so the child sends no start message. */
+  unpatched: boolean;
+  /** 0 waiting, 1 granted a slot, 2 done (its slot is free again). */
+  state: 0 | 1 | 2;
+  timer: unknown;
 }
 
 type PostMessageFn = (this: Worker, message: unknown) => void;
@@ -92,6 +114,20 @@ const nativeWorkerTerminate: TerminateFn | null =
   workerProto && typeof workerProto.terminate === "function"
     ? (workerProto.terminate as TerminateFn)
     : null;
+/** `addEventListener` and `removeEventListener` where a `Worker` inherits them. */
+type ListenerFn = (this: Worker, type: string, fn: (e: Event) => void, capture: boolean) => void;
+const workerEventMethods: { add: ListenerFn; remove: ListenerFn } | null = (() => {
+  let proto: object | null = workerProto;
+  while (proto && !objectHasOwnProperty(proto, "addEventListener")) {
+    proto = Object.getPrototypeOf(proto) as object | null;
+  }
+  const owner = proto as { addEventListener?: unknown; removeEventListener?: unknown } | null;
+  return owner &&
+    typeof owner.addEventListener === "function" &&
+    typeof owner.removeEventListener === "function"
+    ? { add: owner.addEventListener as ListenerFn, remove: owner.removeEventListener as ListenerFn }
+    : null;
+})();
 const reflectApply: typeof Reflect.apply | null =
   typeof Reflect === "object" && typeof Reflect.apply === "function" ? Reflect.apply : null;
 const objectCreate: ((proto: null) => object) | null =
@@ -217,6 +253,10 @@ export const RELAY_SOURCE = `(function () {
   var hasOwn = Object.prototype.hasOwnProperty;
   var inited = false, key = null, src = null, child = null, started = false;
   var queue = [], timer = 0, debug = false;
+  // Firefox's start queue: the payload of a go that said wait, held until the
+  // page's slot message; whether the page waits for a start report; and the
+  // child's start token, posted by the child before anything else runs.
+  var held = null, reporting = false, reported = false, ack = null;
 ${COMPOSE_DATA_SOURCE}
   function note(what, e) {
     if (debug) {
@@ -315,7 +355,33 @@ ${COMPOSE_DATA_SOURCE}
     }
   }
 
+  // A random own-property name for the child's start message. Not the
+  // document's key: the child's code can read its own source.
+  function token() {
+    var bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    var t = "";
+    for (var i = 0; i < bytes.length; i++) t += (bytes[i] + 256).toString(16).slice(1);
+    return t;
+  }
+  // Tell the page this child started, or won't: its start slot is free.
+  function report() {
+    if (!reporting || reported) return;
+    reported = true;
+    try {
+      var m = {};
+      m[key] = "s";
+      self.postMessage(m);
+    } catch (e) {
+      note("start report failed", e);
+    }
+  }
   function childUrl(payload) {
+    if (payload && ack !== null) {
+      var m = {};
+      m[ack] = 1;
+      payload = "postMessage(" + JSON.stringify(m) + ");" + payload;
+    }
     if (src.kind === "blob") {
       return URL.createObjectURL(
         payload
@@ -354,9 +420,17 @@ ${COMPOSE_DATA_SOURCE}
     if (started) return;
     started = true;
     clearTimeout(timer);
+    if (reporting && payload) {
+      try {
+        ack = token();
+      } catch (e) {
+        ack = null;
+      }
+    }
     // One launch: a failed patched start is reported as a load failure,
     // never retried without the payload.
     if (!src || !launch(payload)) {
+      report();
       surface();
       queue = null;
       src = null;
@@ -364,6 +438,15 @@ ${COMPOSE_DATA_SOURCE}
     }
     child.addEventListener("message", function (e) {
       try {
+        if (ack !== null) {
+          var m = e.data;
+          if (m !== null && typeof m === "object" && hasOwn.call(m, ack)) {
+            ack = null;
+            report();
+            return;
+          }
+        }
+        report();
         forward(self, e.data, e.ports);
       } catch (x) {
         note("forward to page failed", x);
@@ -371,6 +454,7 @@ ${COMPOSE_DATA_SOURCE}
     });
     child.addEventListener("error", function (e) {
       try {
+        report();
         if (typeof ErrorEvent === "function" && e instanceof ErrorEvent) return;
         surface();
       } catch (x) {
@@ -410,8 +494,26 @@ ${COMPOSE_DATA_SOURCE}
         return;
       }
       if (key !== null && d !== null && typeof d === "object" && hasOwn.call(d, key)) {
+        if (d[key] === 2) {
+          // The page's slot: start the child held for it.
+          if (held !== null) {
+            var p = held;
+            held = null;
+            start(p);
+          }
+          return;
+        }
+        if (started || reporting) return;
         debug = d.debug === true;
-        start(typeof d.payload === "string" ? d.payload : "");
+        var payload = typeof d.payload === "string" ? d.payload : "";
+        if (d.wait === true) {
+          // Firefox: wait for a slot in the page's start queue.
+          reporting = true;
+          held = payload;
+          clearTimeout(timer);
+          return;
+        }
+        start(payload);
         return;
       }
       if (child) forward(child, d, e.ports);
@@ -446,18 +548,31 @@ let giveUpTimer: unknown = null;
 let relayGaveUp = false;
 
 /**
- * Most early workers held per document on Firefox. A held worker's code runs
- * in a nested worker, and Firefox 159 sometimes never starts a nested worker
- * when many start at once, with no error event (without GeoSpoof: 3 of 750 at
- * 30 simultaneous starts, none of 250 at 10). Workers past the cap take
- * today's path and start unpatched, as top-level workers, which always start.
- * Chrome and WebKit showed no such failure, so they're uncapped.
+ * Most held workers whose nested start is in progress at once per document, on
+ * Firefox. A held worker's code runs in a nested worker, and Firefox 159
+ * sometimes never starts a nested worker when many start at once, with no
+ * error event (without GeoSpoof: 3 of 750 at 30 simultaneous starts, none of
+ * 250 at 10). So on Firefox the flush starts held workers through a queue, in
+ * creation order: a relay starts its child when the page gives it a slot, and
+ * frees the slot when it reports that the child started or failed. Chrome and
+ * WebKit showed no such failure, so their held workers all start at once.
  */
 export const FIREFOX_HELD_WORKER_CAP = 8;
-const heldWorkerCap: number = __FIREFOX__ ? FIREFOX_HELD_WORKER_CAP : Infinity;
-
-/** Workers held in this document so far. Never reset. */
-let heldCount = 0;
+const queueStarts: boolean = __FIREFOX__;
+/**
+ * A slot is freed after this long without a report: a child that never
+ * starts, a relay the page terminated. A patched child reports as its first
+ * act; an unpatched one only when it first posts or fails, so its slot is
+ * freed soon after its start whatever it does.
+ */
+const SLOT_TIMEOUT_PATCHED = 2000;
+const SLOT_TIMEOUT_UNPATCHED = 100;
+/** Firefox's start queue: every relay the flush queued, in creation order. */
+const startQueue = Object.create(null) as Record<number, QueuedStart>;
+let startQueueLength = 0;
+let startQueueHead = 0;
+let startsInProgress = 0;
+const queuedStarts = new NativeWeakMap<Worker, QueuedStart>();
 
 /** True when the page passed a TrustedScriptURL or has a default policy. */
 function pageUsesTrustedTypes(scriptURL: unknown): boolean {
@@ -483,7 +598,7 @@ function pageUsesTrustedTypes(scriptURL: unknown): boolean {
 /**
  * Whether a dedicated inline classic worker created now should be held: no
  * settings yet, the give-up latch isn't set, the payload isn't already
- * known, and the document is under the held-worker cap (Firefox only).
+ * known.
  * Before the settings event, only Firefox's early values can set the state in
  * the third term, and they're safe to bake into a worker, so those pages keep
  * the direct, patched path.
@@ -492,8 +607,7 @@ export function relayApplies(): boolean {
   return (
     !settingsReceived &&
     !relayGaveUp &&
-    !(spoofingEnabled && (timezoneData !== null || localeData !== null)) &&
-    heldCount < heldWorkerCap
+    !(spoofingEnabled && (timezoneData !== null || localeData !== null))
   );
 }
 
@@ -545,6 +659,7 @@ export function createRelayedWorker(
 
     const entry = objectCreate(null) as PendingRelay;
     entry.worker = r;
+    if (queueStarts) listenForStartReport(r, entry, workerEventMethods, reflectApply);
     // Captured now, so a pushState before the flush doesn't move the
     // importScripts base.
     entry.baseUrl = window.location.href;
@@ -567,8 +682,79 @@ export function createRelayedWorker(
     logger.debug("[worker-relay] relay setup failed, falling back:", err);
     return null;
   }
-  heldCount++;
   return r;
+}
+/**
+ * Firefox: consume `r`'s start report, the relay's message with an own
+ * property named by the key, before any page listener sees it. Added before
+ * the page holds `r`, as a capturing listener, so it runs first, and removed
+ * once the report arrives.
+ */
+function listenForStartReport(
+  r: Worker,
+  entry: PendingRelay,
+  methods: typeof workerEventMethods,
+  apply: typeof Reflect.apply
+): void {
+  if (!methods) throw new Error("no event methods");
+  const key = RELAY_KEY as string;
+  const listener = (event: Event): void => {
+    let data: unknown;
+    try {
+      data = messageEventData(event);
+    } catch {
+      return;
+    }
+    if (data === null || typeof data !== "object" || !objectHasOwnProperty(data, key)) return;
+    eventStopImmediatePropagation(event);
+    apply(methods.remove, r, ["message", listener, true]);
+    if (entry.start) startDone(entry.start);
+  };
+  apply(methods.add, r, ["message", listener, true]);
+}
+/** Give waiting relays their slots, in creation order, up to the cap. */
+function grantStarts(): void {
+  if (!reflectApply || !nativeWorkerPostMessage || !nativeSetTimeout || !objectCreate) return;
+  while (startsInProgress < FIREFOX_HELD_WORKER_CAP && startQueueHead < startQueueLength) {
+    const queued = startQueue[startQueueHead];
+    delete startQueue[startQueueHead];
+    startQueueHead++;
+    if (queued.state !== 0) continue;
+    queued.state = 1;
+    startsInProgress++;
+    const slot = objectCreate(null) as Record<string, unknown>;
+    slot[RELAY_KEY as string] = 2;
+    try {
+      reflectApply(nativeWorkerPostMessage, queued.worker, [slot]);
+    } catch (err) {
+      logger.debug("[worker-relay] slot message failed to post:", err);
+    }
+    queued.timer = reflectApply(nativeSetTimeout, window, [
+      () => startDone(queued),
+      queued.unpatched ? SLOT_TIMEOUT_UNPATCHED : SLOT_TIMEOUT_PATCHED,
+    ]);
+  }
+}
+/** The page terminated `worker`: if it's a queued relay, its slot isn't needed. */
+export function relayTerminated(worker: Worker): void {
+  const queued = weakMapGet(queuedStarts, worker);
+  if (queued) startDone(queued);
+}
+/** A queued relay's child started, failed, or ran out of time: free its slot. */
+function startDone(queued: QueuedStart): void {
+  if (queued.state === 2) return;
+  const granted = queued.state === 1;
+  queued.state = 2;
+  if (!granted) return;
+  startsInProgress--;
+  try {
+    if (reflectApply && nativeClearTimeout) {
+      reflectApply(nativeClearTimeout, window, [queued.timer]);
+    }
+  } catch (err) {
+    logger.debug("[worker-relay] clearing a slot timer failed:", err);
+  }
+  grantStarts();
 }
 
 /** Give-up timer: settings didn't arrive in time. */
@@ -623,13 +809,26 @@ function flush(allowPayload: boolean): void {
       payload = built;
     }
     const go: RelayGo = { [key]: 1, payload, debug };
+    if (queueStarts) go.wait = true;
     try {
       reflectApply(nativeWorkerPostMessage, entry.worker, [go]);
     } catch (err) {
       logger.debug("[worker-relay] go message failed to post:", err);
+      continue;
+    }
+    if (queueStarts) {
+      const queued = objectCreate(null) as QueuedStart;
+      queued.worker = entry.worker;
+      queued.unpatched = payload === "";
+      queued.state = 0;
+      queued.timer = null;
+      entry.start = queued;
+      weakMapSet(queuedStarts, entry.worker, queued);
+      startQueue[startQueueLength++] = queued;
     }
   }
   pendingCount = 0;
+  if (queueStarts) grantStarts();
 }
 
 /**
