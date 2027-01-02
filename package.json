@@ -50,7 +50,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@types/firefox-webext-browser": "^143.0.1",
     "@types/node": "^24.19.5",
     "@types/webextension-polyfill": "^0.12.6",
