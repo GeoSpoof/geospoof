@@ -17,19 +17,23 @@ import {
   arrayFind,
   bareObject,
   dateGetTime,
+  dateSetUTCFullYear,
   dateTimeFormatFormatToParts,
   nativeCall,
-  regExpTest,
+  stringCharCodeAt,
   stringMatch,
   stringPadStart,
-  stringTrim,
+  stringSubstring,
   NativeMap,
   mapGet,
   mapSet,
 } from "@/shared/intrinsics";
+import { dateStringGrammar, makeDateStringIsLocal, zonedForm } from "@/shared/date-string-zone";
+import { makeZoneNamer, type ZoneNamer } from "@/shared/zone-name";
 import type { TimezoneData } from "./types";
 import {
   OriginalDate,
+  OriginalDateParse,
   OriginalDateTimeFormat,
   originalGetTimezoneOffset,
   originalResolvedOptions,
@@ -42,21 +46,27 @@ const logger = createLogger("INJ");
  * Resolve the REAL system IANA timezone id via the native (pre-override)
  * Intl.DateTimeFormat, cached for the lifetime of the realm. Used to compute the
  * real system offset at full sub-minute precision (see computeEpochAdjustment),
- * independent of the spoofed timezone. Falls back to "UTC" if resolution fails.
+ * independent of the spoofed timezone.
  *
- * "Real" means the zone the engine itself uses for local time. On Chromium a
- * CDP override can change that under the realm (one that lands, changes or is
- * kept after this was cached), so `computeEpochAdjustment` re-checks it there.
+ * Read when the module loads, before any page code, with "UTC" if that read
+ * fails; so no page call decides it. "Real" means the zone the engine itself
+ * uses for local time, which can change under the realm (see
+ * `computeEpochAdjustment`); the re-check there clears it and it is read
+ * again, inside the page's call and without a catch, so a failure propagates
+ * and leaves nothing cached.
  */
-let _realTimeZoneId: string | undefined;
+let _realTimeZoneId: string | undefined = ((): string => {
+  try {
+    return nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
+  } catch {
+    return "UTC";
+  }
+})();
 function getRealTimeZoneId(): string {
   if (_realTimeZoneId !== undefined) return _realTimeZoneId;
-  try {
-    _realTimeZoneId = nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
-  } catch {
-    _realTimeZoneId = "UTC";
-  }
-  return _realTimeZoneId;
+  const id = nativeCall(originalResolvedOptions, new OriginalDateTimeFormat()).timeZone;
+  _realTimeZoneId = id;
+  return id;
 }
 
 /**
@@ -78,6 +88,30 @@ export function engineReportsZone(id: string): boolean {
     return own === wanted;
   } catch {
     return false;
+  }
+}
+
+/**
+ * `tz` when this engine can format in its zone, otherwise the `Etc/GMT` zone
+ * nearest its offset (whole hours by `MathRound`, so -210 is `Etc/GMT+3`,
+ * clamped to -12…+14, no DST). Decided when settings are applied, never
+ * inside a page's call, so every override has a zone it can use. The
+ * background makes the same decision for everything it sends
+ * (`src/background/engine-zone.ts`); this covers settings that reach the page
+ * another way.
+ */
+export function zoneThisEngineHas(tz: TimezoneData): TimezoneData {
+  try {
+    void new OriginalDateTimeFormat("en-US", bareObject({ timeZone: tz.identifier }));
+    return tz;
+  } catch {
+    let hours = MathRound(tz.offset / 60);
+    if (!(hours <= 14)) hours = 14;
+    if (hours < -12) hours = -12;
+    const identifier =
+      hours === 0 ? "Etc/GMT" : hours > 0 ? `Etc/GMT-${hours}` : `Etc/GMT+${-hours}`;
+    logger.error("Time zone not available in this browser; using", identifier);
+    return { identifier, offset: hours * 60, dstOffset: 0 };
   }
 }
 
@@ -143,9 +177,12 @@ function formatterFor(
 ): Intl.DateTimeFormat {
   let formatter = mapGet(cache, timezoneId);
   if (!formatter) {
-    options.timeZone = timezoneId;
+    // Off Object.prototype before the write: an assignment to an object that
+    // inherits from it runs a page setter for `timeZone`.
+    const bare = bareObject(options);
+    bare.timeZone = timezoneId;
     // Throws for a zone the engine doesn't have, so nothing bad is kept.
-    formatter = new OriginalDateTimeFormat("en-US", bareObject(options));
+    formatter = new OriginalDateTimeFormat("en-US", bare);
     mapSet(cache, timezoneId, formatter);
   }
   return formatter;
@@ -174,6 +211,7 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
   }
 
   const fmt = formatterFor(partsFormatters, timezoneId, {
+    era: "short",
     weekday: "short",
     year: "numeric",
     month: "numeric",
@@ -193,7 +231,8 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
     minute = 0,
     second = 0;
   let weekday = "";
-
+  // en-US Gregorian eras are "AD" and "BC"; the year before 1 AD is 1 BC.
+  let beforeCommonEra = false;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     switch (p.type) {
@@ -209,6 +248,9 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
       case "weekday":
         weekday = p.value;
         break;
+      case "era":
+        beforeCommonEra = p.value === "BC";
+        break;
       case "hour":
         hour = NativeParseInt(p.value, 10);
         break;
@@ -223,7 +265,8 @@ export function resolvePartsForDate(date: Date, timezoneId: string): ResolvedDat
 
   // hour12:false with en-US can produce "24" for midnight — normalize to 0
   if (hour === 24) hour = 0;
-
+  // Astronomical numbering, as Date's own getters count: 1 BC is year 0.
+  if (beforeCommonEra) year = 1 - year;
   const result: ResolvedDateParts = { year, month, day, weekday, hour, minute, second };
 
   logger.trace("resolvePartsForDate:", epoch, timezoneId, year, month, day, hour, minute, second);
@@ -256,8 +299,7 @@ export function deriveOffsetFromParts(date: Date, timezoneId: string): number | 
   if (!parts) return undefined;
 
   // Construct a UTC date from the local wall-clock components.
-  // Date.UTC expects 0-indexed month.
-  const localAsUTC = DateUTC(
+  const localAsUTC = wallClockAsUtc(
     parts.year,
     parts.month - 1,
     parts.day,
@@ -290,6 +332,63 @@ export function deriveOffsetFromParts(date: Date, timezoneId: string): number | 
   return offsetMinutes;
 }
 
+/**
+ * The time value of a wall clock read as if it were UTC, with the year taken
+ * literally (`Date.UTC` maps 0-99 to 1900-1999) and valid at both ends of the
+ * range, where the wall clock of an instant can lie past ±8.64e15: the date
+ * is built 400 years nearer zero (a whole number of weeks, so month, day and
+ * weekday are the same) and shifted back. Numbers that large stay exact.
+ */
+function wallClockAsUtc(
+  year: number,
+  month0: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number
+): number {
+  const toward = year > 0 ? -400 : 400;
+  const tmp = new OriginalDate(DateUTC(2000, 0, 1, hour, minute, second));
+  dateSetUTCFullYear(tmp, year + toward, month0, day);
+  return dateGetTime(tmp) - (toward / 400) * FOUR_HUNDRED_YEARS_MS;
+}
+
+/** The last valid time value, and 400 Gregorian years (146,097 days) in ms. */
+export const MAX_TIME_VALUE = 8.64e15;
+export const FOUR_HUNDRED_YEARS_MS = 146097 * 86400000;
+
+/**
+ * The spoofed wall clock of `date` as a Date whose UTC getters read it, and
+ * how many years to add to its `getUTCFullYear()`. Where the wall clock lies
+ * past either end of the time range it is read 400 years nearer zero, which
+ * keeps the month, day, weekday and time, and `years` corrects the year.
+ */
+export function spoofedWallClock(
+  date: Date,
+  timezoneId: string,
+  fallbackOffset: number
+): { local: Date; years: number } {
+  const offsetMinutes = getIntlBasedOffset(date, timezoneId, fallbackOffset);
+  return wallClockAt(dateGetTime(date) + offsetMinutes * 60000);
+}
+
+/** `wall` (a wall clock as if UTC) as an in-range Date, and the years to add back. */
+export function wallClockAt(wall: number): { local: Date; years: number } {
+  if (wall > MAX_TIME_VALUE) {
+    return { local: new OriginalDate(wall - FOUR_HUNDRED_YEARS_MS), years: 400 };
+  }
+  if (wall < -MAX_TIME_VALUE) {
+    return { local: new OriginalDate(wall + FOUR_HUNDRED_YEARS_MS), years: -400 };
+  }
+  return { local: new OriginalDate(wall), years: 0 };
+}
+
+/** A year as `Date.prototype.toString` prints it: a sign if negative, then at least 4 digits. */
+export function formatDateYear(year: number): string {
+  const digits = stringPadStart(NativeString(year < 0 ? -year : year), 4, "0");
+  return year < 0 ? `-${digits}` : digits;
+}
+
 /** Parse a GMT offset string like "GMT+5:30" or "GMT-8" into fractional minutes from UTC.
  *  Returns exact fractional minutes for sub-minute offsets (e.g. "GMT+9:18:59" → 558.9833...).
  *  This matches native getTimezoneOffset() behavior which returns fractional values for
@@ -318,7 +417,8 @@ export function parseGMTOffset(gmtString: string): number {
 /**
  * Resolve the actual UTC offset for a given date and IANA timezone using
  * Intl.DateTimeFormat. Returns offset in minutes from UTC (positive = east).
- * Falls back to the stored timezone.offset on any error.
+ * `fallbackOffset` is kept for callers that estimate with it; nothing falls
+ * back to it here.
  *
  * Results are cached per (epoch, timezoneId) to guarantee that repeated calls
  * for the same date always return the same offset. This is critical on Chrome
@@ -336,29 +436,30 @@ export function getIntlBasedOffset(date: Date, timezoneId: string, fallbackOffse
     logger.trace("getIntlBasedOffset: cache hit", _offsetCacheValue);
     return _offsetCacheValue;
   }
-  try {
-    const formatter = formatterFor(offsetFormatters, timezoneId, {
-      timeZoneName: "shortOffset",
-    });
-    const parts = dateTimeFormatFormatToParts(formatter, date);
-    const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
-    const result = parseGMTOffset(tzPart?.value ?? "GMT");
-    logger.trace("getIntlBasedOffset:", epoch, timezoneId, tzPart?.value ?? "GMT", result);
-    _offsetCacheEpoch = epoch;
-    _offsetCacheTz = timezoneId;
-    _offsetCacheValue = result;
-    return result;
-  } catch {
-    // Invalid IANA identifier or unsupported environment — use fallback
-    logger.warn("getIntlBasedOffset: fallback", timezoneId, fallbackOffset);
-    return fallbackOffset;
-  }
+  // No fallback: callers pass valid Dates (the NaN rule runs first, and
+  // offsetAt clamps probes to the range), and the zone is one this engine has
+  // (checked when settings are applied), so a failure left is the engine's and
+  // propagates. Only a result is remembered.
+  void fallbackOffset;
+  const formatter = formatterFor(offsetFormatters, timezoneId, {
+    timeZoneName: "shortOffset",
+  });
+  const parts = dateTimeFormatFormatToParts(formatter, date);
+  const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
+  const result = parseGMTOffset(tzPart?.value ?? "GMT");
+  logger.trace("getIntlBasedOffset:", epoch, timezoneId, tzPart?.value ?? "GMT", result);
+  _offsetCacheEpoch = epoch;
+  _offsetCacheTz = timezoneId;
+  _offsetCacheValue = result;
+  return result;
 }
 
 /**
  * Compute the local time in the spoofed timezone by shifting the UTC epoch
  * by the Intl-based offset. Returns a Date whose UTC methods give the
- * wall-clock time in the spoofed timezone.
+ * wall-clock time in the spoofed timezone, except its year at the ends of
+ * the time range, which `spoofedWallClock` corrects (month, day, weekday and
+ * time are right everywhere).
  *
  * This is the same offset used by getTimezoneOffset, guaranteeing consistency
  * across all Date API overrides.
@@ -368,8 +469,7 @@ export function getLocalDateViaOffset(
   timezoneId: string,
   fallbackOffset: number
 ): Date {
-  const offsetMinutes = getIntlBasedOffset(date, timezoneId, fallbackOffset);
-  return new OriginalDate(dateGetTime(date) + offsetMinutes * 60000);
+  return spoofedWallClock(date, timezoneId, fallbackOffset).local;
 }
 
 /** Convert an offset in minutes east of UTC to a `GMT±HHMM` string.
@@ -386,68 +486,121 @@ export function formatGMTOffset(offsetMinutes: number): string {
   return `GMT${sign}${stringPadStart(NativeString(hours), 2, "0")}${stringPadStart(NativeString(minutes), 2, "0")}`;
 }
 
-/** Extract the long timezone name (e.g. "Pacific Daylight Time") for a date and IANA tz. */
+/** One day in milliseconds. */
+const DAY_MS = 86400000;
+
+/**
+ * The UTC instant whose wall clock in the spoofed zone is `rawLocal`, given as
+ * if that wall clock were UTC (what `Date.UTC` and the `setUTC*` methods
+ * compute from components). `NaN` stays `NaN`.
+ *
+ * The offsets a day either side bound every instant that wall clock can mean.
+ * When they agree, it means one. When they differ, each is tried, and the
+ * answer is the one ECMA-262's `UTC(t)` gives, as every engine does: a wall
+ * clock a transition repeats means both, and the earlier is taken; one it
+ * skips means neither, and is read at the offset before the transition, which
+ * lands it after the gap.
+ */
+export function spoofedLocalToUtc(
+  rawLocal: number,
+  timezoneId: string,
+  fallbackOffset: number
+): number {
+  if (NativeIsNaN(rawLocal)) return NaN;
+  const before = offsetAt(rawLocal - DAY_MS, timezoneId, fallbackOffset);
+  const after = offsetAt(rawLocal + DAY_MS, timezoneId, fallbackOffset);
+  if (before === after) return rawLocal - before * 60000;
+  const early = rawLocal - before * 60000;
+  const late = rawLocal - after * 60000;
+  const earlyHolds = offsetAt(early, timezoneId, fallbackOffset) === before;
+  const lateHolds = offsetAt(late, timezoneId, fallbackOffset) === after;
+  if (lateHolds && !(earlyHolds && early < late)) return late;
+  return early;
+}
+
+/**
+ * The spoofed offset at the instant `ms`, taken at the nearer end of the time
+ * range when `ms` lies past it: a wall clock near either end can put a probe
+ * instant outside the range, and the zone's offset there is its earliest or
+ * latest one.
+ */
+export function offsetAt(ms: number, timezoneId: string, fallbackOffset: number): number {
+  const clamped =
+    ms > MAX_TIME_VALUE ? MAX_TIME_VALUE : ms < -MAX_TIME_VALUE ? -MAX_TIME_VALUE : ms;
+  return getIntlBasedOffset(new OriginalDate(clamped), timezoneId, fallbackOffset);
+}
+
+const longOffsetFormatters = new NativeMap<string, Intl.DateTimeFormat>();
+const zoneNamers = new NativeMap<string, ZoneNamer>();
+
+function timeZoneNamePart(formatter: Intl.DateTimeFormat, t: number): string {
+  const parts = dateTimeFormatFormatToParts(formatter, new OriginalDate(t));
+  const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
+  return tzPart?.value ?? "";
+}
+
+/**
+ * The zone name `toString` and `toTimeString` print for a date (e.g. "Pacific
+ * Daylight Time"): the name the engine itself would print in that zone
+ * (`src/shared/zone-name.ts`).
+ */
 export function getLongTimezoneName(date: Date, timezoneId: string): string {
-  try {
-    const formatter = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
-    const parts = dateTimeFormatFormatToParts(formatter, date);
-    const tzPart = arrayFind(parts, (p) => p.type === "timeZoneName");
-    return tzPart?.value ?? timezoneId;
-  } catch {
-    return timezoneId;
+  // No fallback (see getIntlBasedOffset): an answer here is always the engine's.
+  let namer = mapGet(zoneNamers, timezoneId);
+  if (!namer) {
+    const long = formatterFor(longNameFormatters, timezoneId, { timeZoneName: "long" });
+    const longOffset = formatterFor(longOffsetFormatters, timezoneId, {
+      timeZoneName: "longOffset",
+    });
+    namer = makeZoneNamer(
+      (t) => timeZoneNamePart(long, t),
+      (t) => offsetAt(t, timezoneId, 0),
+      (t) => timeZoneNamePart(longOffset, t),
+      dateGrammar === 1, // V8
+      dateGetTime(new OriginalDate())
+    );
+    mapSet(zoneNamers, timezoneId, namer);
   }
+  return namer(dateGetTime(date));
 }
 
 // ── Date constructor helpers ─────────────────────────────────────────
 
+const dateStringIsLocal = makeDateStringIsLocal();
+const dateGrammar = dateStringGrammar((s) => nativeCall(OriginalDateParse, OriginalDate, s));
+
 /**
- * Determine if a date string lacks an explicit timezone indicator.
- * Returns true if the string is "ambiguous" (no tz info), meaning
- * the JS engine will parse it using the local timezone.
- *
- * Explicit indicators: Z, UTC, GMT, ±HH:MM, ±HHMM, ±HH (at end)
- * ISO 8601 date-only (e.g. "2024-01-15") is treated as explicit (UTC per spec).
+ * Whether this engine reads a date string as local time, by its own parser's
+ * rules (`src/shared/date-string-zone.ts`): only such a string is moved into
+ * the spoofed zone. A string that names its zone (a `Z`, an offset, one of the
+ * engine's zone words, an ISO date-only form) means the same instant in every
+ * zone and is left as the engine read it.
  */
 export function isAmbiguousDateString(str: string): boolean {
-  // ISO 8601 date-only: YYYY-MM-DD with no time component → UTC per ECMAScript spec
-  if (regExpTest(/^\d{4}-\d{2}-\d{2}$/, stringTrim(str))) {
-    return false;
-  }
-
-  // Check for explicit timezone indicators
-  const hasExplicitTz =
-    // Trailing Z (UTC designator) — e.g. "2024-01-15T12:00:00Z"
-    regExpTest(/Z$/i, stringTrim(str)) ||
-    // UTC or GMT keywords (case-insensitive)
-    regExpTest(/\b(?:UTC|GMT)\b/i, str) ||
-    // ±HH:MM, ±HHMM, or ±HH at end of string
-    regExpTest(/[+-]\d{2}(?::?\d{2})?$/, stringTrim(str));
-
-  return !hasExplicitTz;
+  return dateStringIsLocal(dateGrammar, str, stringCharCodeAt);
 }
 
 /**
  * Compute the epoch adjustment in milliseconds to shift a timestamp
  * from real-local-time interpretation to spoofed-local-time interpretation.
  *
- * The algorithm resolves the spoofed offset at the correct UTC instant
- * (the wall-clock time interpreted in the spoofed timezone) and then
- * verifies the offset at the *final* adjusted epoch, iterating until
- * stable. This guarantees that `getUTC*` component differences on the
- * adjusted date exactly match what `getTimezoneOffset` reports, even
- * for historical dates with sub-minute LMT offsets where Chrome's Intl
- * engine may return slightly different shortOffset strings for nearby
- * UTC instants.
+ * The wall clock the string named is recovered from the instant the engine
+ * chose in the real zone, and then resolved in the spoofed zone by
+ * `spoofedLocalToUtc`, the rule the constructor's components and the local
+ * setters use. Both offsets are read at full sub-minute precision, so the
+ * fractions of historical LMT offsets cancel.
  *
  * @param parsedDate - Date object parsed in real local time
  * @param timezoneId - Spoofed IANA timezone identifier
  * @param fallbackOffset - Fallback offset from timezoneData (minutes, positive = east)
+ * @param source - The string that was parsed, when there is one
  * @returns adjustment in milliseconds (add to epoch)
  */
 export function computeEpochAdjustment(
   parsedDate: Date,
   timezoneId: string,
-  fallbackOffset: number
+  fallbackOffset: number,
+  source?: string
 ): number {
   // (a) Real system offset in minutes (positive = west of UTC, getTimezoneOffset
   //     convention), resolved at FULL sub-minute precision.
@@ -463,63 +616,73 @@ export function computeEpochAdjustment(
   //     both sides at the same precision so the fraction cancels correctly.
   const realEastFallback = -nativeCall(originalGetTimezoneOffset, parsedDate);
   let realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
-  // On Chromium the engine's zone can change after the realm cached it (a CDP
-  // override that lands after this realm installed the injected overrides, or
-  // one Chrome keeps after Engine-level Spoofing is turned off), whatever the
-  // payload says now. Native getTimezoneOffset always follows the engine, and
-  // it differs from the cached zone's offset by under a minute only through
-  // truncation, so a gap of a minute or more means the cache is stale.
+  // The zone this realm cached as its real one can stop being the zone its
+  // "native" getTimezoneOffset follows, in every engine. On Chromium the
+  // engine's zone can change after the realm cached it (a CDP override that
+  // lands after this realm installed the injected overrides, or one Chrome
+  // keeps after Engine-level Spoofing is turned off). And where another
+  // GeoSpoof layer patched this realm first, this layer's natives are that
+  // layer's overrides: the zone cached here is the lower layer's spoofed zone,
+  // which changes with the location. Native getTimezoneOffset differs from the
+  // cached zone's offset by under a minute only through truncation, so a gap
+  // of a minute or more means the cache is stale, whatever the payload says.
   // (`realOffset` is positive-west, `realEastFallback` positive-east.)
-  if (__CHROMIUM__ && MathAbs(realOffset + realEastFallback) >= 1) {
+  if (MathAbs(realOffset + realEastFallback) >= 1) {
     _realTimeZoneId = undefined;
     realOffset = -getIntlBasedOffset(parsedDate, getRealTimeZoneId(), realEastFallback);
   }
-
-  // (b) Compute the wall-clock time as a UTC epoch.
-  //     parsedDate.getTime() is the UTC instant the browser chose when parsing
-  //     the ambiguous string in the real local timezone. Adding realOffset * 60000
-  //     "undoes" the real timezone interpretation, giving us the raw wall-clock epoch.
-  const utcEpoch = dateGetTime(parsedDate) + realOffset * 60000;
-
-  try {
-    // (c) Create a probe date at the estimated UTC instant for the spoofed timezone.
-    //     fallbackOffset is positive-east (Intl convention), so subtract it to go from
-    //     wall-clock to UTC in the spoofed timezone.
-    const probeDate = new OriginalDate(utcEpoch - fallbackOffset * 60000);
-
-    logger.trace(
-      "computeEpochAdjustment: inputs",
-      realOffset,
-      utcEpoch,
-      dateGetTime(probeDate),
-      fallbackOffset
-    );
-
-    // (d) Resolve the actual spoofed offset at the probe instant (positive = east).
-    let spoofedOffset = getIntlBasedOffset(probeDate, timezoneId, fallbackOffset);
-
-    // (e) Refine for DST boundary crossings: if the resolved offset differs
-    //     from our initial estimate, the probe was at the wrong instant. Re-probe
-    //     with the corrected offset.
-    if (spoofedOffset !== fallbackOffset) {
-      const refinedProbe = new OriginalDate(utcEpoch - spoofedOffset * 60000);
-      const originalOffset = spoofedOffset;
-      spoofedOffset = getIntlBasedOffset(refinedProbe, timezoneId, fallbackOffset);
-      logger.debug("computeEpochAdjustment: DST refinement", originalOffset, spoofedOffset);
-    }
-
-    // (f) Every engine's native Date constructor interprets ambiguous local-time
-    //     inputs using the FULL sub-minute offset (only getTimezoneOffset() may
-    //     truncate, on a separate code path). Keeping full precision here makes
-    //     the epoch — and therefore getTime/valueOf/Date.parse/component arithmetic —
-    //     match what a real browser in the spoofed zone reports (e.g. Asia/Tokyo 1879
-    //     resolves to -558.9833, not -558 or -560). getTimezoneOffset's per-engine
-    //     truncation is applied only in its own override, not here.
-    return MathRound((-spoofedOffset - realOffset) * 60000);
-  } catch {
-    // Fall back to a simple adjustment using the fallback offset on any error.
-    const adjustment = MathRound((-fallbackOffset - realOffset) * 60000);
-    logger.warn("computeEpochAdjustment: fallback", fallbackOffset, adjustment);
-    return adjustment;
+  // (b) The wall clock, as if it were UTC: the parsed instant at the real
+  //     offset it was read with.
+  const parsed = dateGetTime(parsedDate);
+  let wall = parsed - realOffset * 60000;
+  if (source !== undefined) {
+    wall = wallInRealGap(parsed, wall, -realOffset, realEastFallback, source);
+  }
+  // (c) That wall clock in the spoofed zone. Every engine's native Date
+  //     constructor interprets local time at the FULL sub-minute offset (only
+  //     getTimezoneOffset() may truncate, on its own path), so no truncation
+  //     here: Asia/Tokyo 1879 resolves to -558.9833, not -558 or -560.
+  return MathRound(spoofedLocalToUtc(wall, timezoneId, fallbackOffset) - parsed);
+}
+/**
+ * The wall clock a local string named, where the real zone skipped it.
+ *
+ * The engine reads such a wall clock at the offset before the transition,
+ * which lands its instant after the gap; there the real offset maps the
+ * instant back to a wall clock as much later as the gap is wide. The string
+ * after the gap names that same instant, so the instant alone can't say which
+ * of the two it was. The string's own fields read as UTC can (`zonedForm`
+ * writes them so the parser reads the designator), and a reading counts only
+ * when it is one of the two.
+ *
+ * Every local string does the same work here, wherever the real zone's
+ * transitions fall: the offsets a day before and before the gap, and the
+ * re-readings until one gives either wall clock (outside a gap both are the
+ * same), are read for every string, and only then is the gap decided.
+ */
+function wallInRealGap(
+  parsed: number,
+  wall: number,
+  east: number,
+  nativeEast: number,
+  source: string
+): number {
+  const dayBefore = parsed - DAY_MS;
+  const nativeDayBefore =
+    dayBefore >= -MAX_TIME_VALUE
+      ? -nativeCall(originalGetTimezoneOffset, new OriginalDate(dayBefore))
+      : NaN;
+  const realId = getRealTimeZoneId();
+  const skipped = east - offsetAt(dayBefore, realId, east);
+  const before = offsetAt(parsed - (skipped > 0 ? skipped : 0) * 60000, realId, east);
+  const inGap = nativeDayBefore !== nativeEast && skipped > 0 && before < east;
+  const other = inGap ? parsed + before * 60000 : wall;
+  for (let k = 0; ; k++) {
+    const zoned = zonedForm(source, k, stringCharCodeAt, stringSubstring);
+    if (zoned === undefined) return wall;
+    if (zoned === "" || isAmbiguousDateString(zoned)) continue;
+    const time = dateGetTime(new OriginalDate(zoned));
+    if (MathAbs(time - other) < 1) return other;
+    if (MathAbs(time - wall) < 1) return wall;
   }
 }

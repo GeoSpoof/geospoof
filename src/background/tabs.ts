@@ -53,7 +53,9 @@ export async function sendSettingsToTab(
     return false;
   }
 
-  const pageUrl = tab.url || (await tabPageUrl(tab));
+  // A tab on an ordinary URL is judged by it at once; only an `about:` or
+  // unknown URL waits for the top frame's answer (`tabPageUrl`).
+  const pageUrl = tab.url && !tab.url.startsWith("about:") ? tab.url : await tabPageUrl(tab);
   // Chromium Engine-level: from here an older settings sync can't change this
   // tab's engine zone under the page. Waits for its commands in flight; if one
   // can still land, no frame keeps native Date/Intl on this delivery.

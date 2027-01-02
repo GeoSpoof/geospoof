@@ -23,7 +23,7 @@ import {
   setEngineTimezoneMode,
   setEngineTimezoneData,
 } from "./state";
-import { engineReportsZone, validateTimezoneData } from "./timezone-helpers";
+import { engineReportsZone, validateTimezoneData, zoneThisEngineHas } from "./timezone-helpers";
 import { validateLocaleData } from "./locale-helpers";
 import {
   setDebugEnabled as setLoggerDebugEnabled,
@@ -149,13 +149,15 @@ export function installSettingsListener(): void {
       setEngineTimezoneMode(engineMode);
       if (detail.timezone) {
         if (validateTimezoneData(detail.timezone)) {
-          const engineOwned =
-            engineMode && engineSettled && engineReportsZone(detail.timezone.identifier);
-          setTimezoneData(engineOwned ? null : detail.timezone);
+          // A zone this engine doesn't have is replaced here, once, so no
+          // override meets it inside a page's call.
+          const zone = zoneThisEngineHas(detail.timezone);
+          const engineOwned = engineMode && engineSettled && engineReportsZone(zone.identifier);
+          setTimezoneData(engineOwned ? null : zone);
           // `document.lastModified` sits below the engine's emulation, so its
           // override still needs the zone where the engine owns Date/Intl.
-          setEngineTimezoneData(engineOwned ? detail.timezone : null);
-          logger.debug("Timezone data updated:", detail.timezone, { engineOwned });
+          setEngineTimezoneData(engineOwned ? zone : null);
+          logger.debug("Timezone data updated:", zone, { engineOwned });
         } else {
           logger.error("Invalid timezone data received, timezone spoofing disabled");
           setTimezoneData(null);

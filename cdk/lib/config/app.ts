@@ -88,6 +88,20 @@ export interface SiteGroupsCatalogConfig {
   readonly githubSubjectPatterns: readonly string[];
 }
 
+/**
+ * Publishing the GeoSpoof app's public release notes page, `app/changelog.html`,
+ * on the CDN. geospoof-ios's `.github/workflows/release-notes.yml` assumes this
+ * role; geospoof.com/changelog reads the page.
+ */
+export interface AppChangelogConfig {
+  /**
+   * OIDC `sub` claim patterns allowed to publish the page. Full `sub`
+   * patterns, not "owner/repo" - same caveat as
+   * `GpsReleaseConfig.githubSubjectPatterns`.
+   */
+  readonly githubSubjectPatterns: readonly string[];
+}
+
 /** One APNs signing key: its public Key ID, and where the secret holding it lives. */
 export interface ApnsKeyConfig {
   /** Apple Key ID. The secret's own `keyId` must equal this or the relay signs nothing. */
@@ -174,6 +188,12 @@ export interface GeoTzCdnEnv {
    * PROD ONLY: installed extensions fetch from cdn.geospoof.com.
    */
   readonly siteGroupsCatalog?: SiteGroupsCatalogConfig;
+  /**
+   * When set, the stack provisions the role the app repo's (geospoof-ios)
+   * release-notes workflow assumes to write `app/changelog.html`, and nothing
+   * else. PROD ONLY: geospoof.com/changelog reads cdn.geospoof.com.
+   */
+  readonly appChangelog?: AppChangelogConfig;
   /**
    * Email for the 5xx alarm + cost-budget notifications. Sourced from the
    * GEOSPOOF_ALARM_EMAIL env var so it stays out of this public repo. If unset,
@@ -356,6 +376,17 @@ export const environments: Record<EnvName, GeoTzCdnEnv> = {
     // A tag or any other branch cannot write the catalog.
     siteGroupsCatalog: {
       githubSubjectPatterns: ["repo:*/geospoof@1170325630:ref:refs/heads/main"],
+    },
+    // The app repo (GeoSpoof/geospoof-ios, private) publishes its release notes
+    // page, app/changelog.html. Its immutable subject, owner wildcarded as above
+    // (repo id 1370853340; read with
+    //   gh api repos/GeoSpoof/geospoof-ios/actions/oidc/customization/sub \
+    //     --jq '{immutable:.use_immutable_subject,prefix:.sub_claim_prefix}'
+    // ). Main ONLY: release-notes.yml runs on a schedule, on pushes to main and by
+    // dispatch from main, and no job in it has an `environment:`, so the `sub`
+    // stays `...:ref:refs/heads/main`. No other branch or tag can write the page.
+    appChangelog: {
+      githubSubjectPatterns: ["repo:*/geospoof-ios@1370853340:ref:refs/heads/main"],
     },
     // Prod serves the APNs PRODUCTION host with the prod account's key.
     apnsRelay: {

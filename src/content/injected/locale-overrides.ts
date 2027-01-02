@@ -51,6 +51,7 @@ import {
   nativeConstruct,
   weakMapGet,
   weakMapSet,
+  argAt,
 } from "@/shared/intrinsics";
 import { spoofingEnabled, localeData } from "./state";
 import {
@@ -62,6 +63,7 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { snapshotLocales } from "./intl-arguments";
+import { brandErrorPrototype, isBrandError } from "./date-receiver";
 import { createLogger } from "@/shared/utils/debug-logger";
 
 const logger = createLogger("INJ");
@@ -276,10 +278,11 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
     // `mirrorConstructorShape`; issue #295 verification, P3).
     const Override = {
       [name]: function (this: unknown): object {
+        // Read past the end, an index comes from Object.prototype (argAt).
         // eslint-disable-next-line prefer-rest-params
-        const locales: unknown = arguments[0];
+        const locales: unknown = argAt(arguments, 0);
         // eslint-disable-next-line prefer-rest-params
-        const options: unknown = arguments[1];
+        const options: unknown = argAt(arguments, 1);
         // Without `new`, the others throw: let the native do it (#311).
         if (!new.target && !callableWithoutNew) {
           try {
@@ -291,8 +294,9 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
         }
         // Honor new.target so `class X extends Intl.NumberFormat {}` and
         // Reflect.construct keep the subclass prototype. Called without `new`,
-        // NumberFormat and Collator still return an instance, so fall back to Native.
-        const newTarget = (new.target ?? Native) as unknown as new (...a: unknown[]) => object;
+        // NumberFormat and Collator are called as functions with the page's
+        // `this`, so NumberFormat's own legacy chaining runs as natively.
+        const newTarget = new.target as unknown as (new (...a: unknown[]) => object) | undefined;
         // Typed alias rather than `Native as never`, so `Reflect.construct` resolves
         // to its generic overload and yields `object` — no assertion needed on the
         // result, which `noteInjectedLocale` requires.
@@ -303,7 +307,13 @@ function patchIntlConstructor(intl: typeof Intl, name: (typeof INTL_CONSTRUCTORS
         // one the background confirmed this engine accepts.
         try {
           const effective = resolveEffectiveLocales(locales);
-          const instance = nativeConstruct(NativeCtor, [effective.locales, options], newTarget);
+          const instance =
+            newTarget === undefined
+              ? nativeApply(Native as unknown as (...a: unknown[]) => object, this, [
+                  effective.locales,
+                  options,
+                ])
+              : nativeConstruct(NativeCtor, [effective.locales, options], newTarget);
           // Remember that this instance's locale came from us, so
           // `resolvedOptions()` reports the tag rather than the engine's
           // per-service truncation of it.
@@ -395,13 +405,10 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
           // The native read is cheap and side-effect-free, and on the spoofing
           // path its result is simply discarded.
           const native = nativeApply(nativeLanguageGet, this, []) as string;
-          try {
-            const tag = activeTag();
-            if (tag !== null) return tag;
-          } catch (error) {
-            logger.error("Error in navigator.language override:", error);
-          }
-          return native;
+          // Not caught: a failure here is the engine's and propagates, rather
+          // than answering with the browser's own language.
+          const tag = activeTag();
+          return tag !== null ? tag : native;
         },
       });
     }
@@ -411,16 +418,13 @@ function patchNavigatorLanguage(win: Window & typeof globalThis): void {
         get: function (this: unknown): readonly string[] {
           // Native first for the brand check — see the `language` getter above.
           const native = nativeApply(nativeLanguagesGet, this, []) as readonly string[];
-          try {
-            const languages = activeLanguages();
-            if (languages) {
-              // Fresh copy per read, frozen like the native value, so a page
-              // mutating the result can't corrupt our state or observe that the
-              // same array object is handed out twice.
-              return ObjectFreeze(arraySlice(languages));
-            }
-          } catch (error) {
-            logger.error("Error in navigator.languages override:", error);
+          // Not caught, as for `language`.
+          const languages = activeLanguages();
+          if (languages) {
+            // Fresh copy per read, frozen like the native value, so a page
+            // mutating the result can't corrupt our state or observe that the
+            // same array object is handed out twice.
+            return ObjectFreeze(arraySlice(languages));
           }
           return native;
         },
@@ -485,7 +489,9 @@ function patchLocaleMethod(
         ? (ObjectGetOwnPropertyDescriptor(proto, "valueOf")?.value as
             ((this: unknown) => unknown) | undefined)
         : undefined;
-
+    // Only valueOf's own brand-check error does: anything else (the stack,
+    // for one) propagates rather than reaching the native.
+    const brandError = typeof brand === "function" ? brandErrorPrototype(brand) : null;
     installOverride(
       proto,
       method,
@@ -493,11 +499,12 @@ function patchLocaleMethod(
         if (typeof brand === "function") {
           try {
             nativeApply(brand, this, []);
-          } catch {
+          } catch (e) {
+            if (!isBrandError(e, brandError)) throw e;
             return nativeApply(native, this, args);
           }
         }
-        const locales = args[localesArgIndex];
+        const locales = argAt(args, localesArgIndex);
         if (activeTag() === null || (kind === "array" && locales !== undefined)) {
           // Each element's own toLocaleString reads a given list itself.
           return nativeApply(native, this, args);

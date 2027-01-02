@@ -83,14 +83,16 @@ export function resolveManifestVersion(
 }
 
 /**
- * `content_scripts` entries with `match_origin_as_fallback: true` (Firefox and
- * Chromium). Without it neither content script runs in a frame with an opaque
- * origin, such as a `data:` or sandboxed frame, so those frames kept the real
- * time zone (issue #295). The browser then matches such a frame by the origin
- * that created it. It also injects into `about:blank` frames the parent's
- * iframe patching already covers, which `content/frame-guard.ts` makes both
- * scripts skip. Not Safari: its build ships in the app from `main`, and
- * Safari's handling of the key (18.4+) is unmeasured.
+ * `content_scripts` entries with `match_origin_as_fallback: true`. Without it
+ * neither content script runs in a frame with an opaque origin, such as a
+ * `data:` or sandboxed frame, so those frames kept the real time zone (issue
+ * #295). The browser then matches such a frame by the origin that created it.
+ * It also injects into `about:blank` and `about:srcdoc` frames, where both
+ * scripts install as they do everywhere; the parent's iframe patching is
+ * single over them (`content/injected/realm-guard.ts`). On Safari it is what
+ * runs them in a `srcdoc` frame at all, which gets a new window there. Safari
+ * reads the key from 18.4; earlier versions ignore it, as WebKit ignores
+ * manifest keys it doesn't know, and keep the parent's patch.
  */
 function withOpaqueFrames(entries: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   return entries.map((entry) => ({ ...entry, match_origin_as_fallback: true }));
@@ -333,7 +335,7 @@ export function generateManifest(target: BrowserTarget, version: string): Record
       // document_start, independent of background-page startup. Keep this as a
       // single static path; combining it with runtime registration would
       // double-install every override on supported Safari versions.
-      content_scripts: [
+      content_scripts: withOpaqueFrames([
         ...(shared.content_scripts as Array<Record<string, unknown>>),
         {
           matches: ["<all_urls>"],
@@ -342,7 +344,7 @@ export function generateManifest(target: BrowserTarget, version: string): Record
           all_frames: true,
           world: "MAIN",
         },
-      ],
+      ]),
     };
   }
 

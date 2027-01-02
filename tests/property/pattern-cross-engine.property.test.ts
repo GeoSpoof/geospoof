@@ -17,7 +17,7 @@
 
 import fc from "fast-check";
 import { URLPattern as PolyfillURLPattern } from "urlpattern-polyfill/urlpattern";
-import { patternToInit } from "@/shared/utils/scope";
+import { patternToInits } from "@/shared/utils/scope";
 
 type URLPatternCtor = typeof PolyfillURLPattern;
 const NativeURLPattern = (globalThis as { URLPattern?: URLPatternCtor }).URLPattern;
@@ -25,12 +25,8 @@ const hasNative = typeof NativeURLPattern === "function";
 
 /** Construct + test with a given engine, treating any throw as a non-match. */
 function testWith(Ctor: URLPatternCtor, pattern: string, url: string): boolean {
-  const init = patternToInit(pattern);
-  if (init === null) {
-    return false;
-  }
   try {
-    return new Ctor(init).test(url);
+    return patternToInits(pattern).some((init) => new Ctor(init).test(url));
   } catch {
     return false;
   }
@@ -48,6 +44,10 @@ const patternArb = fc.constantFrom(
   "https://example.com",
   "*://example.com",
   "example.com:8443",
+  // A default port written out (the URL parser drops it from the URL).
+  "example.com:80",
+  "example.com:443",
+  "*://example.com:443",
   // IDN patterns (stored Unicode; the compiler converts the host to A-labels).
   "münchen.de",
   "*.рф",
@@ -66,6 +66,9 @@ const urlArb = fc.constantFrom(
   "http://127.0.0.1:8080/api/v1",
   "https://example.com:8443/maps/here",
   "ftp://example.com/",
+  "http://example.com:443/",
+  "https://example.com:80/",
+  "wss://example.com/",
   "https://example.com/search?q=1#frag",
   "https://other.org/path",
   // IDN URLs: the Punycode (A-label) form a browser produces, plus a Unicode form.

@@ -177,6 +177,35 @@ function handler(otherOrigin: () => string) {
             `f.src = ${child}; document.body.append(f);</script></body></html>`
         );
       }
+      case "/frameset":
+        // A frameset document whose one frame is a named about:blank window.
+        return send(
+          "text/html",
+          `<!doctype html><html><head><title>frameset</title></head>` +
+            `<frameset rows="*"><frame name="f1" src="about:blank"></frameset></html>`
+        );
+      case "/grandchildren":
+        // A frame page whose own script inserts three frames while it parses:
+        // one with its src set, a javascript: one, and an initial about:blank one.
+        return send(
+          "text/html",
+          `<!doctype html><html><body><script>window.__g = {};` +
+            `const g1 = document.createElement("iframe"); g1.src = "/blank"; document.body.append(g1); __g.src = g1;` +
+            `const g2 = document.createElement("iframe"); g2.src = "javascript:'<p>j</p>'"; document.body.append(g2); __g.javascript = g2;` +
+            `const g3 = document.createElement("iframe"); document.body.append(g3); __g.blank = g3;` +
+            `</script></body></html>`
+        );
+      case "/document-write":
+        // A page that writes a table one row per document.write while it
+        // parses, with ten frames already in it, and records how long it took.
+        return send(
+          "text/html",
+          `<!doctype html><html><head><title>write</title></head><body>` +
+            `<iframe></iframe>`.repeat(10) +
+            `<table><script>window.__t0 = performance.now();` +
+            `for (let i = 0; i < 20000; i++) document.write("<tr><td>" + i + "</td><td><span>x</span></td></tr>");` +
+            `window.__ms = performance.now() - window.__t0;</script></table></body></html>`
+        );
       case "/forge":
         return send("text/html", FORGE);
       case "/early-worklet":
@@ -205,6 +234,15 @@ function handler(otherOrigin: () => string) {
           `<!doctype html><html><head><title>parent</title></head><body>` +
             `<iframe id="xo" src="${otherOrigin()}/blank"></iframe></body></html>`
         );
+      case "/slow-frame":
+        // A frame page whose first script has run long before it finishes
+        // loading: its load event comes 1.5 s later.
+        res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+        res.write(
+          `<!doctype html><html><head><script>window.__early = true;</script></head><body>`
+        );
+        setTimeout(() => res.end(`</body></html>`), 1500);
+        return;
       case "/favicon.ico":
         res.writeHead(204);
         return res.end();

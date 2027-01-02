@@ -69,7 +69,7 @@ const tokyo = (overrides: Partial<Settings> = {}): Settings =>
 const seeds = () => registered.filter((s) => s.id.startsWith("gs-seed-"));
 
 describe("early seeds on Safari", () => {
-  test("a background spawn registers them, without matchOriginAsFallback", async () => {
+  test("a background spawn registers them, with matchOriginAsFallback", async () => {
     installNative();
     await bootSafari(tokyo());
     await flush();
@@ -81,10 +81,25 @@ describe("early seeds on Safari", () => {
       runAt: "document_start",
       world: "ISOLATED",
     });
-    expect(seeds()[0]).not.toHaveProperty("matchOriginAsFallback");
+    // So they run in srcdoc and opaque frames, as both manifest scripts do.
+    expect(seeds()[0]).toHaveProperty("matchOriginAsFallback", true);
   });
 
   test("a later spawn leaves matching seeds alone", async () => {
+    installNative();
+    await bootSafari(tokyo());
+    await flush();
+    await bootSafari(tokyo());
+    await flush();
+    expect(registrations).toBe(1);
+    expect(scripting().unregisterContentScripts).not.toHaveBeenCalled();
+  });
+
+  test("before 18.4, which ignores the key and doesn't report it, a later spawn leaves them alone", async () => {
+    const report = scripting().getRegisteredContentScripts as () => Promise<Registered[]>;
+    scripting().getRegisteredContentScripts = vi.fn(async () =>
+      (await report()).map(({ matchOriginAsFallback: _ignored, ...rest }) => rest)
+    );
     installNative();
     await bootSafari(tokyo());
     await flush();

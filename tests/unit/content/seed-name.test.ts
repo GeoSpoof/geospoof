@@ -34,7 +34,7 @@ describe("content script seed name", () => {
     (browser.runtime.sendMessage as unknown as Mock).mockReturnValue(new Promise<never>(() => {}));
     // Its own names: the previous test's content script still listens on the others.
     const comment = document.createComment(
-      `${process.env.EVENT_NAME || "__x_evt"} gsettings1 gannounce1 gseed1`
+      `${process.env.EVENT_NAME || "__x_evt"} gsettings1 gannounce1 gseed1 gframe1 gwatch1`
     );
     document.documentElement.appendChild(comment);
     await import("@/content/index");

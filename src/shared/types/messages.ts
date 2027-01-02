@@ -35,6 +35,7 @@ export type MessageType =
   | "SET_DEBUG_LOGGING"
   | "SET_VERBOSITY_LEVEL"
   | "SET_THEME"
+  | "SET_SHOW_ADDRESS"
   | "SET_UI_LANGUAGE"
   | "SAVE_FAVORITE"
   | "REMOVE_FAVORITE"
@@ -154,6 +155,11 @@ export interface SetThemePayload {
   theme: "system" | "light" | "dark";
 }
 
+/** The popup's "Show full address" switch. */
+export interface SetShowAddressPayload {
+  enabled: boolean;
+}
+
 /**
  * Sets the popup UI language override. `language` is a supported `_locales`
  * code, or `""` to follow the browser UI language. Popup-only preference — no
@@ -257,6 +263,8 @@ export type ContentSettingsReply = UpdateSettingsPayload & { revision?: number }
 export interface GetSettingsPayload {
   /** Content scripts: this document is its tab's top frame (`window.top === window`). */
   topFrame?: boolean;
+  /** Content scripts: the top window's origin, when the top window is an `about:` document. */
+  topOrigin?: string;
 }
 
 /**

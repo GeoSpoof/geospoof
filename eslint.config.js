@@ -124,7 +124,25 @@ export default [
   // These are the common ways to look one up at run time; see
   // `src/shared/intrinsics.ts`. `tests/e2e/intrinsics.spec.ts` checks the rest.
   {
-    files: ["src/content/injected/**/*.ts"],
+    // Everything the injected bundle imports runs in the page's realm too
+    // (activation-protocol.ts only on GeoSpoof's own activation page).
+    files: [
+      "src/content/injected/**/*.ts",
+      "src/content/activation-responder.ts",
+      "src/shared/before-page-scripts.ts",
+      "src/shared/channel.ts",
+      "src/shared/date-string-zone.ts",
+      "src/shared/document-open.ts",
+      "src/shared/frame-context.ts",
+      "src/shared/intrinsics.ts",
+      "src/shared/native-offset-precision.ts",
+      "src/shared/seed/event.ts",
+      "src/shared/utils/debug-logger.ts",
+      "src/shared/utils/safe-time.ts",
+      "src/shared/worker-payload.ts",
+      "src/shared/xslt-date-rewrite.ts",
+      "src/shared/zone-name.ts",
+    ],
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -147,6 +165,29 @@ export default [
         {
           selector: ":matches(CallExpression, NewExpression, ArrayExpression) > SpreadElement",
           message: "Spread runs the page-replaceable array iterator; use arraySlice or a loop.",
+        },
+        {
+          selector:
+            "CallExpression > MemberExpression.callee[property.name=/^(exec|test|match|matchAll|replace|replaceAll|search|split)$/]",
+          message:
+            "These run the page-replaceable exec and Symbol methods; use regExpExec, regExpTest, stringMatch, stringReplace or stringSplit from @/shared/intrinsics.",
+        },
+        {
+          selector:
+            "CallExpression > MemberExpression.callee[computed=true][property.value=/^(exec|test|match|matchAll|replace|replaceAll|search|split)$/]",
+          message:
+            "These run the page-replaceable exec and Symbol methods; use regExpExec, regExpTest, stringMatch, stringReplace or stringSplit from @/shared/intrinsics.",
+        },
+        {
+          selector: "ArrayPattern",
+          message:
+            "Array destructuring runs the page-replaceable array iterator; read the indexes instead.",
+        },
+        {
+          selector:
+            "NewExpression[callee.name=/^(NativeBlob|Blob)$/][arguments.length>0]:not([arguments.0.callee.name='sequenceOf'])",
+          message:
+            "A sequence argument runs the page-replaceable array iterator; wrap it in sequenceOf from @/shared/intrinsics.",
         },
       ],
     },
