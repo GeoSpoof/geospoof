@@ -5,6 +5,7 @@
 
 import type { GeocodeResponse } from "@/shared/types/messages";
 import { loadSettings, requestSettings, applyTheme } from "./settings";
+import { userChangeMark } from "./user-changes";
 import { closeOnboarding } from "./onboarding";
 import { displaySearchResults } from "./search";
 import { announce } from "./announce";
@@ -675,6 +676,9 @@ document.addEventListener("DOMContentLoaded", () => {
  * extra work and no flash.
  */
 async function initPopupSettings(): Promise<void> {
+  // Taken before the request, so a control changed while it (and the catalog
+  // fetch below) is pending keeps the user's choice.
+  const mark = userChangeMark();
   const settings = await requestSettings();
 
   if (settings.uiLanguage) {
@@ -685,7 +689,7 @@ async function initPopupSettings(): Promise<void> {
     localizeWebsiteLinks(resolveUiLocale(settings.uiLanguage, browserUiLanguage()));
   }
 
-  await loadSettings(settings);
+  await loadSettings(settings, mark);
 
   // Bring back an unfinished Filters screen or editor kept for this site (S7).
   const proLocked = __SAFARI__ && settings.proFeaturesBlocked === true;

@@ -13,6 +13,7 @@ import path from "path";
 import type { Settings } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { loadSettings } from "@/popup/settings";
+import { userChangeMark } from "@/popup/user-changes";
 import { __resetSiteLocationsForTest } from "@/popup/site-locations";
 import { TOKYO, TOKYO_NAME, TOKYO_TZ } from "../../helpers/site-locations";
 const HTML = fs.readFileSync(path.join(__dirname, "../../../assets/popup.html"), "utf8");
@@ -93,5 +94,12 @@ describe("a reload answered after the user changed a control", () => {
     reload.answer(STORED);
     await reload.done;
     expect(toggle("webrtcToggle").checked).toBe(false);
+  });
+  test("a preloaded snapshot keeps changes made after the caller's mark", async () => {
+    vi.mocked(browser.runtime.sendMessage).mockResolvedValue(undefined);
+    const mark = userChangeMark();
+    userSets(toggle("webrtcToggle"), true);
+    await loadSettings(STORED, mark);
+    expect(toggle("webrtcToggle").checked).toBe(true);
   });
 });

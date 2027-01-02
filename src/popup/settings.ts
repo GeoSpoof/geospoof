@@ -45,11 +45,14 @@ export async function requestSettings(): Promise<Settings> {
  *
  * Accepts an already-fetched `preloaded` object so the init path can resolve
  * the UI language from settings and still reuse the same fetch here (avoiding a
- * duplicate GET_SETTINGS round-trip).
+ * duplicate GET_SETTINGS round-trip). A caller passing `preloaded` passes the
+ * {@link userChangeMark} it took before requesting it.
  */
-export async function loadSettings(preloaded?: Settings): Promise<void> {
+export async function loadSettings(
+  preloaded?: Settings,
+  mark: number = userChangeMark()
+): Promise<void> {
   try {
-    const mark = userChangeMark();
     const settings = preloaded ?? (await requestSettings());
     // A control the user changed after the request keeps what they chose: this
     // snapshot can predate that change's write (see ./user-changes).
