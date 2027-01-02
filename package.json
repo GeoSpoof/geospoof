@@ -64,8 +64,8 @@
     "lint-staged": "^17.7.1",
     "prettier": "^3.10.3",
     "typescript": "~6.0",
-    "typescript-eslint": "^8.75.0",
-    "vite": "8.4.2",
+    "typescript-eslint": "^8.76.0",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
     "web-ext": "^10.10.0"
   },
