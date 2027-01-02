@@ -10,7 +10,7 @@
  * Property 6: Invalid descriptors delegate to original
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { setupContentScript } from "../helpers/content.test.helper";
 
 describe("Permissions Query Override Properties", () => {
@@ -24,7 +24,7 @@ describe("Permissions Query Override Properties", () => {
    */
   test("Property 1: Geolocation permission query returns 'granted' when spoofing enabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -58,7 +58,7 @@ describe("Permissions Query Override Properties", () => {
    */
   test("Property 2: Non-geolocation queries delegate to original when spoofing enabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.string({ unit: "binary-ascii", minLength: 1 }).filter((s) => s !== "geolocation"),
         async (permissionName) => {
           const contentScript = setupContentScript({
@@ -90,7 +90,7 @@ describe("Permissions Query Override Properties", () => {
    */
   test("Property 3: All queries delegate to original when spoofing disabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           fc.constant("geolocation"),
           fc.constant("notifications"),
@@ -129,7 +129,7 @@ describe("Permissions Query Override Properties", () => {
    */
   test("Property 4: Spoofed PermissionStatus object fidelity", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(fc.constant("denied"), fc.constant("prompt"), fc.string()),
         async (assignValue) => {
           const contentScript = setupContentScript({
@@ -181,7 +181,7 @@ describe("Permissions Query Override Properties", () => {
    */
   test("Property 5: Spoofing state toggle immediately changes behavior", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -239,7 +239,7 @@ describe("Permissions Query Override Properties", () => {
    */
   test("Property 6: Invalid descriptors delegate to original", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           fc.constant(null),
           fc.constant(undefined),

@@ -325,6 +325,18 @@
     "message": "WebRTC 保護",
     "description": "Label for the toggle that enables WebRTC IP leak protection."
   },
+  "webrtc_infoAriaLabel": {
+    "message": "WebRTC 保護の詳細情報",
+    "description": "Accessible label on the ⓘ next to the WebRTC Protection switch."
+  },
+  "webrtc_tooltip": {
+    "message": "Web での音声通話やビデオ通話を支えるブラウザ機能 WebRTC を通じて、サイトがあなたの IP アドレスを知ることを防ぎます。オンの間はこうした通話がつながらないため、通話が必要なときはオフにしてください。訪れたサイトそのものからは IP アドレスを隠しません。それには VPN が必要です。",
+    "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
+  },
+  "webrtc_tooltipGeoSpoofBrowser": {
+    "message": "Firefox に組み込まれた WebRTC の設定をオンにします。この設定が IP アドレスを隠すのは、ブラウザがプロキシ経由で接続しているときだけです。VPN アプリはプロキシに含まれません。プロキシがない場合、サイトは WebRTC を通じて引き続き IP アドレスを確認でき、さらにローカルネットワーク上のデバイスのアドレスも確認できます。このアドレスはスイッチがオフのときは隠されています。IP アドレスを隠すには VPN を使用してください。サイトには VPN のアドレスが表示されます。",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+  },
   "toggle_preserveGeoPrompt": {
     "message": "位置情報の許可を表示",
     "description": "Label for the toggle that makes GeoSpoof show the browser's native geolocation permission prompt (and only substitute the spoofed location after the user allows) instead of silently auto-granting it to every site."

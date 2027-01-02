@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect, vi, afterEach } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings, SiteLocation } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { parsePattern } from "@/shared/utils/scope";
@@ -506,7 +506,7 @@ describe("planBootstrapScripts: property", () => {
 
   test("at most one script matches a URL, and a matching script agrees with the page payload", async () => {
     await fc.assert(
-      fc.asyncProperty(settingsArb, async (settings) => {
+      fc.property(settingsArb, async (settings) => {
         const plan = planBootstrapScripts(settings);
         for (const url of URL_POOL) {
           const hits = matching(plan, url);

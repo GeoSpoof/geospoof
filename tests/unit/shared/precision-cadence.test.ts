@@ -8,7 +8,7 @@
  */
 
 import { describe, test, expect, vi, afterEach } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   DAY_MS,
   HOUR_MS,
@@ -177,8 +177,8 @@ const arbPageSettings: fc.Arbitrary<PageLocationSettings> = fc.record({
 });
 
 describe("Never is today's expression (AC5)", () => {
-  test("resolvePageLocation(s, null) deep-equals the pre-change builder expression", () => {
-    fc.assert(
+  test("resolvePageLocation(s, null) deep-equals the pre-change builder expression", async () => {
+    await fc.assert(
       fc.property(arbPageSettings, (s) => {
         const today = applyPrecisionOffset(
           s.location,

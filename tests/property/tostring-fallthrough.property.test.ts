@@ -12,7 +12,7 @@
 
 "use strict";
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,8 +55,8 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For any arrow function NOT in the override registry,
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — arrow functions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — arrow functions", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (_n) => {
         // Create a fresh arrow function not in the registry
         const fn: AnyFunction = (..._args: unknown[]) => undefined;
@@ -76,8 +76,8 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For any function expression NOT in the override registry,
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — function expressions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — function expressions", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (_n) => {
         const fn: AnyFunction = function (..._args: unknown[]) {
           return undefined;
@@ -98,8 +98,8 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For any async function NOT in the override registry,
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — async functions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — async functions", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (_n) => {
         // eslint-disable-next-line @typescript-eslint/require-await
         const fn: AnyFunction = async function (..._args: unknown[]) {
@@ -121,8 +121,8 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For any generator function NOT in the override registry,
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — generator functions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — generator functions", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (_n) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const fn: any = function* (..._args: unknown[]) {
@@ -145,8 +145,8 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For any async arrow function NOT in the override registry,
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — async arrow functions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — async arrow functions", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (_n) => {
         // eslint-disable-next-line @typescript-eslint/require-await
         const fn: AnyFunction = async (..._args: unknown[]) => undefined;
@@ -166,8 +166,8 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For any class constructor NOT in the override registry,
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — class constructors", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — class constructors", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (_n) => {
         class TestClass {
           value = 0;
@@ -188,7 +188,7 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For native built-in functions (Array.isArray, Object.keys, etc.),
    * the overridden toString returns the same string as the original.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — native built-ins", () => {
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — native built-ins", async () => {
     const builtins: AnyFunction[] = [
       Array.isArray,
       Object.keys,
@@ -212,7 +212,7 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
       Math.random,
     ];
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: builtins.length - 1 }), (idx) => {
         const fn = builtins[idx];
 
@@ -231,7 +231,7 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
    * For non-function values, both the override and original toString throw
    * the same TypeError.
    */
-  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — non-function this throws TypeError", () => {
+  test("Feature: prototype-lie-detection-fix, Property 6: ToString Fallthrough Identity — non-function this throws TypeError", async () => {
     const nonFunctions: unknown[] = [
       null,
       undefined,
@@ -243,7 +243,7 @@ describe("Prototype Lie Detection Fix — ToString Fallthrough Properties", () =
       Symbol("test"),
     ];
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: nonFunctions.length - 1 }), (idx) => {
         const value = nonFunctions[idx];
 

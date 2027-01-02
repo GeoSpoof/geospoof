@@ -14,7 +14,7 @@
  */
 
 import { describe, test, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   resolveReportedLocation,
   offsetHash01,
@@ -54,8 +54,8 @@ const approximateArb: fc.Arbitrary<LocationPrecision> = radiusArb.map((radiusMet
 }));
 
 describe("precision offset — Property 1: exact mode is the identity", () => {
-  test("exact mode returns the anchor unchanged", () => {
-    fc.assert(
+  test("exact mode returns the anchor unchanged", async () => {
+    await fc.assert(
       fc.property(inRangeAnchorArb, seedArb, (anchor, seed) => {
         const out = resolveReportedLocation(anchor, { mode: "exact" }, seed);
         expect(out.latitude).toBe(anchor.latitude);
@@ -67,8 +67,8 @@ describe("precision offset — Property 1: exact mode is the identity", () => {
 });
 
 describe("precision offset — Property 2: approximate output is within the radius", () => {
-  test("the offset point is within radiusMeters of the anchor", () => {
-    fc.assert(
+  test("the offset point is within radiusMeters of the anchor", async () => {
+    await fc.assert(
       fc.property(inRangeAnchorArb, approximateArb, seedArb, (anchor, precision, seed) => {
         const out = resolveReportedLocation(anchor, precision, seed);
         const radius = (precision as { radiusMeters: number }).radiusMeters;
@@ -88,7 +88,7 @@ describe("precision offset — Property 2: approximate output is within the radi
 });
 
 describe("precision offset — Property 3: output is always a valid coordinate", () => {
-  test("latitude in [-90,90] and longitude in [-180,180) for any input", () => {
+  test("latitude in [-90,90] and longitude in [-180,180) for any input", async () => {
     // Deliberately include out-of-range and non-finite anchors to exercise the
     // clamp/wrap guards.
     const wildAnchorArb: fc.Arbitrary<ReportedCoordinates> = fc.record({
@@ -113,7 +113,7 @@ describe("precision offset — Property 3: output is always a valid coordinate",
         { mode: "approximate", radiusMeters: 10_000_000 }
       )
     );
-    fc.assert(
+    await fc.assert(
       fc.property(wildAnchorArb, precisionArb, seedArb, (anchor, precision, seed) => {
         const out = resolveReportedLocation(anchor, precision, seed);
         expect(Number.isFinite(out.latitude)).toBe(true);
@@ -129,12 +129,12 @@ describe("precision offset — Property 3: output is always a valid coordinate",
 });
 
 describe("precision offset — Property 4: determinism", () => {
-  test("identical inputs yield identical output", () => {
+  test("identical inputs yield identical output", async () => {
     const precisionArb: fc.Arbitrary<LocationPrecision> = fc.oneof(
       fc.constant<LocationPrecision>({ mode: "exact" }),
       approximateArb
     );
-    fc.assert(
+    await fc.assert(
       fc.property(inRangeAnchorArb, precisionArb, seedArb, (anchor, precision, seed) => {
         const a = resolveReportedLocation(anchor, precision, seed);
         const b = resolveReportedLocation(anchor, precision, seed);
@@ -146,8 +146,8 @@ describe("precision offset — Property 4: determinism", () => {
 });
 
 describe("precision offset — Property 5: seed sensitivity", () => {
-  test("distinct seeds yield distinct offsets for the same anchor", () => {
-    fc.assert(
+  test("distinct seeds yield distinct offsets for the same anchor", async () => {
+    await fc.assert(
       fc.property(
         inRangeAnchorArb,
         // A non-degenerate radius so distinct draws map to distinct points.
@@ -210,8 +210,8 @@ describe("precision offset — Property 6: directional spread / area-uniform dis
 });
 
 describe("offsetHash01", () => {
-  test("is deterministic for identical inputs", () => {
-    fc.assert(
+  test("is deterministic for identical inputs", async () => {
+    await fc.assert(
       fc.property(
         seedArb,
         fc.double({ min: -90, max: 90, noNaN: true }),
@@ -225,8 +225,8 @@ describe("offsetHash01", () => {
     );
   });
 
-  test("always returns a value in [0, 1)", () => {
-    fc.assert(
+  test("always returns a value in [0, 1)", async () => {
+    await fc.assert(
       fc.property(
         seedArb,
         fc.double({ min: -90, max: 90, noNaN: true }),

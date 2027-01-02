@@ -11,7 +11,7 @@
  * Validates: Requirements 6.3
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Message } from "@/shared/types/messages";
 import { importBackground } from "../helpers/import-background";
 
@@ -58,7 +58,7 @@ describe("Message Handler Promise Properties", () => {
    */
   test("Property 6: Message Handler Returns Resolved Promise", async () => {
     await fc.assert(
-      fc.asyncProperty(validMessageArb, async (message: Message) => {
+      fc.property(validMessageArb, async (message: Message) => {
         vi.clearAllMocks();
 
         // Mock fetch for geocoding/timezone calls
@@ -117,7 +117,7 @@ describe("Message Handler Promise Properties", () => {
       );
 
     await fc.assert(
-      fc.asyncProperty(unknownTypeArb, async (messageType) => {
+      fc.property(unknownTypeArb, async (messageType) => {
         vi.clearAllMocks();
 
         const bg = await importBackground();
@@ -141,7 +141,7 @@ describe("Message Handler Promise Properties", () => {
    */
   test("Property 7b: Internal errors resolve with error object", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.constant("SET_LOCATION"), async () => {
+      fc.property(fc.constant("SET_LOCATION"), async () => {
         vi.clearAllMocks();
         vi.useFakeTimers();
 

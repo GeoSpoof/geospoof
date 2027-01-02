@@ -31,7 +31,7 @@
 
 "use strict";
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyFunction = (...args: any[]) => any;
@@ -122,8 +122,8 @@ describe("toString stack scrub — Feature: tostring-stack-leak-fix", () => {
       expect(err.stack).toContain("at Object.toString (<anonymous>)");
     });
 
-    test("Property: no extension origin survives regardless of how many injected frames are present", () => {
-      fc.assert(
+    test("Property: no extension origin survives regardless of how many injected frames are present", async () => {
+      await fc.assert(
         fc.property(
           fc.integer({ min: 0, max: 6 }),
           fc.integer({ min: 1, max: 6 }),
@@ -207,11 +207,11 @@ describe("toString stack scrub — Feature: tostring-stack-leak-fix", () => {
       Symbol("s"),
     ];
 
-    test("Property: rejecting a non-function throws the same TypeError as native", () => {
+    test("Property: rejecting a non-function throws the same TypeError as native", async () => {
       const registry = new Map<AnyFunction, string>();
       const patched = makePatchedToString(registry, nativeToString, nativeCall, SELF_URL);
 
-      fc.assert(
+      await fc.assert(
         fc.property(fc.integer({ min: 0, max: nonFunctions.length - 1 }), (idx) => {
           const value = nonFunctions[idx];
 
@@ -275,11 +275,11 @@ describe("toString stack scrub — Feature: tostring-stack-leak-fix", () => {
   });
 
   describe("success paths are unchanged by the try/catch wrapper", () => {
-    test("Property: registered overrides return the masked native string", () => {
+    test("Property: registered overrides return the masked native string", async () => {
       const registry = new Map<AnyFunction, string>();
       const patched = makePatchedToString(registry, nativeToString, nativeCall, SELF_URL);
 
-      fc.assert(
+      await fc.assert(
         fc.property(identifierArb, (name) => {
           const fn: AnyFunction = (..._a: unknown[]) => undefined;
           registry.set(fn, name);
@@ -290,7 +290,7 @@ describe("toString stack scrub — Feature: tostring-stack-leak-fix", () => {
       );
     });
 
-    test("Property: unregistered functions fall through identically to native toString", () => {
+    test("Property: unregistered functions fall through identically to native toString", async () => {
       const registry = new Map<AnyFunction, string>();
       const patched = makePatchedToString(registry, nativeToString, nativeCall, SELF_URL);
 
@@ -304,7 +304,7 @@ describe("toString stack scrub — Feature: tostring-stack-leak-fix", () => {
         Math.max,
       ];
 
-      fc.assert(
+      await fc.assert(
         fc.property(fc.integer({ min: 0, max: candidates.length - 1 }), (idx) => {
           const fn = candidates[idx];
           expect(patched.call(fn)).toBe(nativeToString.call(fn));

@@ -180,7 +180,7 @@ describe("the worker-filter cache keeps the newer snapshot", () => {
 
   const PAGE = "https://example.org/";
   const BODY = "/*worker body*/";
-  const listeners: { request?: Listener; headers?: Listener } = {};
+  const listeners: { headers?: Listener; response?: Listener } = {};
   let filters: FakeFilter[] = [];
   let n = 0;
   const tabs = browser.tabs as unknown as Record<string, unknown> & {
@@ -214,10 +214,14 @@ describe("the worker-filter cache keeps the newer snapshot", () => {
       requestHeaders: [{ name: "Sec-Fetch-Dest", value: "sharedworker" }],
     };
     const before = filters.length;
-    listeners.request!(details);
+    listeners.headers!(details);
+    listeners.response!({
+      ...details,
+      statusCode: 200,
+      responseHeaders: [{ name: "Content-Type", value: "text/javascript" }],
+    } as Details);
     const filter = filters[before];
     expect(filter, "a filter is attached").toBeDefined();
-    listeners.headers!(details);
     filter.ondata!({ data: new TextEncoder().encode(BODY).buffer });
     filter.onstop!();
     return filter.written.join("");
@@ -232,12 +236,12 @@ describe("the worker-filter cache keeps the newer snapshot", () => {
         filters.push(f);
         return f;
       },
-      onBeforeRequest: {
-        addListener: (fn: Listener) => (listeners.request = fn),
-        removeListener: () => undefined,
-      },
       onBeforeSendHeaders: {
         addListener: (fn: Listener) => (listeners.headers = fn),
+        removeListener: () => undefined,
+      },
+      onHeadersReceived: {
+        addListener: (fn: Listener) => (listeners.response = fn),
         removeListener: () => undefined,
       },
     };

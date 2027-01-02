@@ -7,7 +7,7 @@
  * tests/setup.ts, rather than testing local mock objects.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import fs from "fs";
 import path from "path";
 import { displaySearchResults } from "@/popup/search";
@@ -29,7 +29,7 @@ describe("Property 11: Geocoding Query Triggers API Call", () => {
 
   test("should trigger geocoding for queries with 3 or more characters after trimming", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 3, maxLength: 100 }), async (query) => {
+      fc.property(fc.string({ minLength: 3, maxLength: 100 }), async (query) => {
         vi.mocked(browser.runtime.sendMessage).mockClear();
         const trimmedQuery = query.trim();
         if (trimmedQuery.length >= 3) {
@@ -52,7 +52,7 @@ describe("Property 11: Geocoding Query Triggers API Call", () => {
 
   test("should not trigger geocoding for queries shorter than 3 characters", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 0, maxLength: 2 }), async (query) => {
+      fc.property(fc.string({ minLength: 0, maxLength: 2 }), async (query) => {
         vi.mocked(browser.runtime.sendMessage).mockClear();
         const trimmedQuery = query.trim();
         if (trimmedQuery.length >= 3) {
@@ -84,7 +84,7 @@ describe("Property 11: Geocoding Query Triggers API Call", () => {
 
   test("should handle queries with leading/trailing whitespace", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 3, maxLength: 50 }), async (query) => {
+      fc.property(fc.string({ minLength: 3, maxLength: 50 }), async (query) => {
         vi.mocked(browser.runtime.sendMessage).mockClear();
         const fullQuery = "  " + query + "  ";
         const trimmedQuery = fullQuery.trim();
@@ -107,7 +107,7 @@ describe("Property 11: Geocoding Query Triggers API Call", () => {
 
   test("should send correct GEOCODE_QUERY message format", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 3, maxLength: 100 }), async (query) => {
+      fc.property(fc.string({ minLength: 3, maxLength: 100 }), async (query) => {
         vi.mocked(browser.runtime.sendMessage).mockClear();
         const trimmedQuery = query.trim();
         if (trimmedQuery.length >= 3) {
@@ -153,8 +153,8 @@ describe("Property 12: Search Results Display", () => {
     country: fc.string({ minLength: 1, maxLength: 50 }),
   });
 
-  test("should display all search results passed to it", () => {
-    fc.assert(
+  test("should display all search results passed to it", async () => {
+    await fc.assert(
       fc.property(fc.array(geocodeResultArb, { minLength: 1, maxLength: 10 }), (results) => {
         const onSelect = vi.fn();
         displaySearchResults(results, onSelect);
@@ -180,8 +180,8 @@ describe("Property 12: Search Results Display", () => {
     expect(noResults!.textContent).toBe("No locations found");
   });
 
-  test("should display result name and coordinates for each result", () => {
-    fc.assert(
+  test("should display result name and coordinates for each result", async () => {
+    await fc.assert(
       fc.property(fc.array(geocodeResultArb, { minLength: 1, maxLength: 5 }), (results) => {
         const onSelect = vi.fn();
         displaySearchResults(results, onSelect);
@@ -204,8 +204,8 @@ describe("Property 12: Search Results Display", () => {
     );
   });
 
-  test("should include data attributes for latitude and longitude", () => {
-    fc.assert(
+  test("should include data attributes for latitude and longitude", async () => {
+    await fc.assert(
       fc.property(fc.array(geocodeResultArb, { minLength: 1, maxLength: 5 }), (results) => {
         const onSelect = vi.fn();
         displaySearchResults(results, onSelect);
@@ -240,7 +240,7 @@ describe("Property 13: Location Selection Updates Spoofed Coordinates", () => {
 
   test("should update spoofed location when result is selected", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -271,7 +271,7 @@ describe("Property 13: Location Selection Updates Spoofed Coordinates", () => {
 
   test("should handle multiple location selections", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(
           fc.record({
             latitude: fc.double({ min: -90, max: 90, noNaN: true }),
@@ -309,7 +309,7 @@ describe("Property 13: Location Selection Updates Spoofed Coordinates", () => {
 
   test("should preserve coordinate precision in location update", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
