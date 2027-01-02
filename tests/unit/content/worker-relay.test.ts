@@ -6,7 +6,7 @@
  * Node's real `Blob`, `URL` (with `createObjectURL`), `atob`, and
  * `structuredClone`. Child blob URLs are read back with `resolveObjectURL`.
  */
-import { describe, test, expect, beforeAll } from "vitest";
+import { describe, test, expect, beforeAll, vi } from "vitest";
 import vm from "node:vm";
 import { Blob as NodeBlob, atob as nodeAtob, resolveObjectURL } from "node:buffer";
 import { URL as NodeURL } from "node:url";
@@ -26,6 +26,8 @@ function polyfillGeolocation(): void {
 }
 
 let RELAY_SOURCE = "";
+/** The relay as the Chromium build has it, the one engine with a data: URL length limit. */
+let CHROMIUM_RELAY_SOURCE = "";
 let COMPOSE_DATA_SOURCE = "";
 let MAX_DATA_URL = 0;
 let UNLOADABLE_DATA_URL = "";
@@ -35,6 +37,13 @@ beforeAll(async () => {
   ({ RELAY_SOURCE } = await import("@/content/injected/worker-relay"));
   ({ COMPOSE_DATA_SOURCE, MAX_DATA_URL, UNLOADABLE_DATA_URL } =
     await import("@/content/injected/worker-data-url"));
+  vi.stubGlobal("__CHROMIUM__", true);
+  vi.resetModules();
+  try {
+    ({ RELAY_SOURCE: CHROMIUM_RELAY_SOURCE } = await import("@/content/injected/worker-relay"));
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 type Handler = (event: unknown) => void;
@@ -73,7 +82,7 @@ const KEY = "0123456789abcdef0123456789abcdef";
 const SOURCE = "postMessage('page code');";
 const PAYLOAD = "/* payload */ var spoofed = true;";
 
-function makeRelay() {
+function makeRelay(source = RELAY_SOURCE) {
   const timers: Timer[] = [];
   let nextTimer = 1;
   const fakeSetTimeout = (fn: () => void, delay: number): number => {
@@ -134,7 +143,7 @@ function makeRelay() {
     structuredClone,
     console,
   });
-  vm.runInContext(RELAY_SOURCE, context);
+  vm.runInContext(source, context);
 
   const deliver = (data: unknown, ports: unknown[] = []): void => {
     self.emit("message", { data, ports });
@@ -264,18 +273,12 @@ describe("relay worker: control protocol", () => {
     expect(relay.children[0].url).toBe(expected);
   });
 
-  test("4. data source: an empty payload or a URL too long to compose start the page's URL; one that can't load starts nothing", () => {
+  test("4. data source: an empty payload starts the page's URL; one that can't load starts nothing", () => {
     const url = "data:application/javascript,postMessage(1)";
     const unpatched = makeRelay();
     initData(unpatched, url);
     unpatched.go("");
     expect(unpatched.children[0].url).toBe(url);
-
-    const long = "data:application/javascript," + "a".repeat(MAX_DATA_URL);
-    const tooLong = makeRelay();
-    initData(tooLong, long);
-    tooLong.go(PAYLOAD);
-    expect(tooLong.children[0].url).toBe(long);
 
     // Never the page's own URL: it can't load either, and the child doesn't.
     for (const rejected of [
@@ -287,6 +290,22 @@ describe("relay worker: control protocol", () => {
       relay.go(PAYLOAD);
       expect(relay.children[0].url).toBe(UNLOADABLE_DATA_URL);
     }
+  });
+  test("4. data source: a URL past Chromium's limit is composed on data: elsewhere", () => {
+    const long = "data:application/javascript," + "a".repeat(MAX_DATA_URL);
+    const relay = makeRelay();
+    initData(relay, long);
+    relay.go(PAYLOAD);
+    expect(relay.children[0].url).toBe(loadCompose()(long, PAYLOAD));
+  });
+  test("4. data source on Chromium: a URL too long to compose starts from a blob: URL with the payload", async () => {
+    const source = "a".repeat(MAX_DATA_URL);
+    const relay = makeRelay(CHROMIUM_RELAY_SOURCE);
+    initData(relay, "data:application/javascript," + source);
+    relay.go(PAYLOAD);
+    const url = relay.children[0].url;
+    expect(url.startsWith("blob:")).toBe(true);
+    expect(await blobText(url)).toBe(PAYLOAD + "\n" + source);
   });
 
   test("5. no go within SELF_TIMEOUT: the child starts unpatched; a later go is ignored", async () => {

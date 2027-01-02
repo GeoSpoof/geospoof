@@ -8,7 +8,7 @@
  * processor) is the reference decoder: a composed URL is right when it decodes
  * to the payload, a newline, and whatever the page's own URL decodes to.
  */
-import { describe, test, expect, beforeAll, afterAll } from "vitest";
+import { describe, test, expect, beforeAll, afterAll, vi } from "vitest";
 import vm from "node:vm";
 import { Worker } from "node:worker_threads";
 import {
@@ -31,10 +31,10 @@ interface Helpers {
   context: vm.Context;
 }
 
-function loadHelpers(): Helpers {
+function loadHelpers(source = COMPOSE_DATA_SOURCE): Helpers {
   const context = vm.createContext({ URL, atob, encodeURIComponent, TextDecoder });
   const h = vm.runInContext(
-    `${COMPOSE_DATA_SOURCE}\n({ compose: __gsComposeData, decode: __gsDecodeData, inlineHref: __gsInlineHref, fits: __gsDataUrlFits, unloadable: __gsUnloadableData })`,
+    `${source}\n({ compose: __gsComposeData, decode: __gsDecodeData, inlineHref: __gsInlineHref, fits: __gsDataUrlFits, unloadable: __gsUnloadableData })`,
     context
   ) as Omit<Helpers, "context">;
   return { ...h, context };
@@ -90,12 +90,36 @@ function prefixFor(payload: string): string {
   return "data:application/javascript," + encodeURIComponent(payload + "\n");
 }
 
+/** The composer as the Chromium build has it, the one engine with a length limit. */
+const chromium = {} as { source: string; helpers: Helpers };
+beforeAll(async () => {
+  vi.stubGlobal("__CHROMIUM__", true);
+  vi.resetModules();
+  try {
+    const mod = await import("@/content/injected/worker-data-url");
+    chromium.source = mod.COMPOSE_DATA_SOURCE;
+    chromium.helpers = loadHelpers(mod.COMPOSE_DATA_SOURCE);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 describe("__gsComposeData", () => {
   test("the source names none of the WORKER_WRAPPER placeholders", () => {
     expect(COMPOSE_DATA_SOURCE).not.toContain("__ORIGINAL_SCRIPT_URL__");
     expect(COMPOSE_DATA_SOURCE).not.toContain("__SPOOF_CORE__");
     expect(COMPOSE_DATA_SOURCE).not.toContain("__NESTED_WRAPPER_TEMPLATE__");
-    expect(COMPOSE_DATA_SOURCE).toContain(String(MAX_DATA_URL));
+  });
+  test("the limit is Chromium's alone: elsewhere a URL of any length fits", async () => {
+    expect(chromium.source).toContain(String(MAX_DATA_URL));
+    expect(helpers.fits(`data:application/javascript,${"a".repeat(MAX_DATA_URL * 3)}`)).toBe(true);
+    expect(
+      chromium.helpers.fits(`data:application/javascript,${"a".repeat(MAX_DATA_URL * 3)}`)
+    ).toBe(false);
+    expect(
+      await decode(
+        compose(`data:application/javascript,${"a".repeat(MAX_DATA_URL)}`, PAYLOAD) as string
+      )
+    ).toBe(PAYLOAD + "\n" + "a".repeat(MAX_DATA_URL));
   });
 
   test("percent-encoded body is appended as the parsed URL has it (lone %, #fragment, raw non-ASCII)", async () => {
@@ -151,20 +175,20 @@ describe("__gsComposeData", () => {
     // Under the limit as a string, over it once parsed.
     expect(prefixFor("p").length + body.length).toBeLessThanOrEqual(MAX_DATA_URL);
     expect(new URL(prefixFor("p") + body).href.length).toBeGreaterThan(MAX_DATA_URL);
-    const composed = compose(page, "p");
+    const composed = chromium.helpers.compose(page, "p");
     expect(composed).not.toBeNull();
-    expect(helpers.fits(composed as string)).toBe(false);
+    expect(chromium.helpers.fits(composed as string)).toBe(false);
   });
 
   test("a parsed length of exactly MAX_DATA_URL fits, one more does not", () => {
     const prefixLength = new URL(prefixFor(PAYLOAD)).href.length;
     const fits = "a".repeat(MAX_DATA_URL - prefixLength);
-    const accepted = compose(`data:application/javascript,${fits}`, PAYLOAD);
+    const accepted = chromium.helpers.compose(`data:application/javascript,${fits}`, PAYLOAD);
     expect(accepted).not.toBeNull();
     expect(new URL(accepted as string).href.length).toBe(MAX_DATA_URL);
-    expect(helpers.fits(accepted as string)).toBe(true);
-    const over = compose(`data:application/javascript,${fits}a`, PAYLOAD);
-    expect(helpers.fits(over as string)).toBe(false);
+    expect(chromium.helpers.fits(accepted as string)).toBe(true);
+    const over = chromium.helpers.compose(`data:application/javascript,${fits}a`, PAYLOAD);
+    expect(chromium.helpers.fits(over as string)).toBe(false);
   });
 
   test("no comma, or invalid base64: null", () => {

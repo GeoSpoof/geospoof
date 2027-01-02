@@ -1087,12 +1087,18 @@ describe("Nested data: workers inside held data: workers", () => {
     const r = realm(payload, "data:", PARENT_HREF);
     r.run('new self.Worker("data:application/javascript")');
     r.run('new self.Worker("data:application/javascript;base64,@@@@")');
-    r.run('new self.Worker("data:application/javascript," + "a".repeat(2000000))');
     expect(r.nested.map((n) => n.url)).toEqual([
       "data:text/javascript;base64,=",
       "data:text/javascript;base64,=",
-      "data:text/javascript;base64,=",
     ]);
+  });
+  test("16. a nested data: worker past Chromium's limit is composed on data: elsewhere", async () => {
+    const payload = await heldDataPayload();
+    const r = realm(payload, "data:", PARENT_HREF);
+    r.run('new self.Worker("data:application/javascript," + "a".repeat(2000000))');
+    expect(r.nested).toHaveLength(1);
+    expect(r.mintedNested).toBe(0);
+    expect(decodeComposed(r.nested[0].url).endsWith("\n" + "a".repeat(2000000))).toBe(true);
   });
 
   test("16. the page's replacements of the built-ins the composer uses change nothing", async () => {

@@ -394,7 +394,13 @@ ${COMPOSE_DATA_SOURCE}
       var composed = __gsComposeData(src.url, payload);
       if (composed === null) return __gsUnloadableData;
       if (__gsDataUrlFits(composed)) return composed;
-      note("payload not composed into the data: URL, starting unpatched");
+      // Too long for a data: URL (Chromium only): the child runs from a
+      // blob: URL, as a classic data: worker created after the settings does.
+      var decoded = __gsDecodeData(src.url);
+      if (decoded === null) return __gsUnloadableData;
+      return URL.createObjectURL(
+        new Blob([payload + "\\n" + decoded], { type: "application/javascript" })
+      );
     }
     return src.url;
   }

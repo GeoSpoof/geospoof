@@ -44,12 +44,17 @@ import {
 } from "@/shared/intrinsics";
 
 /**
- * Longest composed URL, measured after URL parsing, that the composer returns.
- * Chrome refuses worker URLs longer than about 2 MiB once parsed (a raw
- * non-ASCII character becomes `%XX` per UTF-8 byte), and Chrome is the
- * binding engine, so one limit applies on every engine.
+ * Longest composed URL, measured after URL parsing, that the composer returns
+ * on Chromium. Chrome refuses worker URLs longer than about 2 MiB once parsed
+ * (a raw non-ASCII character becomes `%XX` per UTF-8 byte).
  */
 export const MAX_DATA_URL = 2_000_000;
+/**
+ * The limit on this engine: {@link MAX_DATA_URL} on Chromium, none elsewhere.
+ * Firefox 162 and WebKit started 40,000,000-character `data:` workers, so a
+ * composed URL there loads whenever the page's own would.
+ */
+export const DATA_URL_LIMIT: number = __CHROMIUM__ ? MAX_DATA_URL : Infinity;
 
 /**
  * A `data:` URL every engine refuses to load (its base64 body is invalid), so
@@ -273,7 +278,7 @@ export function decodeDataUrl(url: string): string | null {
  *   re-emitted as themselves, except bytes below 0x21, `#`, `%` and bytes from
  *   0x7F up, which become `%XX`.
  * - `__gsDataUrlFits(url)`: whether the parsed URL is at most
- *   {@link MAX_DATA_URL} characters long.
+ *   {@link DATA_URL_LIMIT} characters long.
  * - `__gsUnloadableData`: {@link UNLOADABLE_DATA_URL}.
  *
  * Text is built in chunks joined once, so the cost stays linear in every
@@ -425,7 +430,7 @@ var __gsUnloadableData = "data:text/javascript;base64,=";
   };
   __gsDataUrlFits = function (url) {
     var href = parse(url);
-    return href !== null && href.length <= ${MAX_DATA_URL};
+    return href !== null && href.length <= ${DATA_URL_LIMIT};
   };
 })();
 `;
