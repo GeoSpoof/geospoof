@@ -8,6 +8,10 @@ import fs from "fs";
 import path from "path";
 import { DEFAULT_SETTINGS, type Settings } from "@/shared/types/settings";
 import { loadSettings, trackSettingsWrite } from "@/popup/settings";
+import { initAccuracyControl } from "@/popup/accuracy";
+import { initPrecisionCadenceControl, initPrecisionControl } from "@/popup/precision";
+import { initLocaleControl } from "@/popup/locale";
+import { heldBackground, settle, type HeldBackground } from "../../helpers/popup-background";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve = (): void => {};
@@ -86,5 +90,85 @@ describe("loadSettings and toggle writes", () => {
     await loadSettings();
     expect(reads()).toBeGreaterThanOrEqual(1);
     expect(webrtcToggle().checked).toBe(false);
+  });
+});
+
+/**
+ * The Settings controls with a module of their own send their writes from that
+ * module. Each is changed through its real handler, a reload runs while the
+ * write is held, and the control must still show the new value after it.
+ */
+describe("loadSettings and the Settings controls' writes", () => {
+  beforeEach(() => {
+    const html = fs.readFileSync(path.join(__dirname, "../../../assets/popup.html"), "utf8");
+    document.documentElement.innerHTML = html;
+  });
+
+  const byId = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+  function change(el: HTMLInputElement | HTMLSelectElement, value: string): void {
+    if (el instanceof HTMLInputElement && el.type === "radio") el.checked = true;
+    else el.value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  /** A reload that reads while the writes are held, answered once it has started. */
+  async function reloadDuringWrites(bg: HeldBackground): Promise<void> {
+    const loading = loadSettings();
+    await settle();
+    bg.answerWrites();
+    await loading;
+  }
+
+  test("Accuracy: a committed Custom value survives the reload", async () => {
+    const bg = heldBackground();
+    initAccuracyControl();
+    change(byId("accuracySelect"), "custom");
+    const input = byId<HTMLInputElement>("accuracyCustomInput");
+    input.value = "50";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    byId<HTMLButtonElement>("accuracyCustomConfirm").click();
+
+    await reloadDuringWrites(bg);
+
+    expect(bg.stored.accuracySetting).toEqual({ mode: "fixed", meters: 50 });
+    expect(byId<HTMLSelectElement>("accuracySelect").value).toBe("custom");
+    expect(input.value).toBe("50");
+  });
+
+  test("Randomize: a Distance survives the reload", async () => {
+    const bg = heldBackground();
+    initPrecisionControl();
+    const radio = byId<HTMLInputElement>("randomizeDistance100");
+    change(radio, "100");
+
+    await reloadDuringWrites(bg);
+
+    expect(bg.stored.locationPrecision).toEqual({ mode: "approximate", radiusMeters: 100 });
+    expect(radio.checked).toBe(true);
+  });
+
+  test("Randomize: a Pick a new point cadence survives the reload", async () => {
+    const bg = heldBackground({ locationPrecision: { mode: "approximate", radiusMeters: 100 } });
+    initPrecisionCadenceControl();
+    const select = byId<HTMLSelectElement>("precisionCadenceSelect");
+    change(select, "hour");
+
+    await reloadDuringWrites(bg);
+
+    expect(bg.stored.precisionCadence).toBe("hour");
+    expect(select.value).toBe("hour");
+  });
+
+  test("Reported language: a new choice survives the reload", async () => {
+    const bg = heldBackground();
+    initLocaleControl();
+    const select = byId<HTMLSelectElement>("localeSelect");
+    change(select, "match");
+
+    await reloadDuringWrites(bg);
+
+    expect(bg.stored.localeSpoofing).toEqual({ mode: "match" });
+    expect(select.value).toBe("match");
   });
 });

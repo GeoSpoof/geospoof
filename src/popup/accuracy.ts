@@ -45,6 +45,7 @@ import type { AccuracySetting } from "@/shared/types/settings";
 import type { Message, SetAccuracyPayload } from "@/shared/types/messages";
 import { isCustomValueDirty, setRowLocked, syncValueRow } from "./settings-rows";
 import { setCaptionActive } from "./settings-captions";
+import { trackSettingsWrite } from "./settings";
 
 /** Inclusive bounds for a valid custom accuracy value, in metres. */
 export const MIN_ACCURACY_M = 1;
@@ -205,7 +206,7 @@ async function sendAccuracy(accuracySetting: AccuracySetting): Promise<void> {
     payload: { accuracySetting },
   };
   try {
-    await browser.runtime.sendMessage(message);
+    await trackSettingsWrite(browser.runtime.sendMessage(message));
   } catch (error: unknown) {
     console.error("Failed to set accuracy:", error);
   }

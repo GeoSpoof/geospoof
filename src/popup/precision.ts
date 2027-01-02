@@ -54,6 +54,7 @@ import {
 import { t, uiLocale } from "./i18n";
 import { fitNavBar, wireButtonRow } from "./filters-nav";
 import { SETTINGS_PRO_NOTE_ID, syncValueRow } from "./settings-rows";
+import { trackSettingsWrite } from "./settings";
 
 /**
  * The Distance options: Off, or a stop in metres. A stop's radio has the metres
@@ -354,7 +355,7 @@ async function sendPrecision(precision: LocationPrecision): Promise<void> {
     payload: { precision },
   };
   try {
-    await browser.runtime.sendMessage(message);
+    await trackSettingsWrite(browser.runtime.sendMessage(message));
   } catch (error: unknown) {
     console.error("Failed to set location precision:", error);
   }
@@ -423,7 +424,7 @@ async function sendPrecisionCadence(cadence: PrecisionCadence): Promise<void> {
     payload: { cadence },
   };
   try {
-    await browser.runtime.sendMessage(message);
+    await trackSettingsWrite(browser.runtime.sendMessage(message));
   } catch (error: unknown) {
     console.error("Failed to set location precision cadence:", error);
   }

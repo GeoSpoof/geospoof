@@ -44,7 +44,7 @@ export async function requestSettings(): Promise<Settings> {
  * settings while one was in flight would render them from before that write
  * and flip its toggle back, where it stayed: clicking WebRTC Protection right
  * after Location Protection, whose handler reloads the settings, left the
- * WebRTC toggle off while the stored setting was on. Every toggle that
+ * WebRTC toggle off while the stored setting was on. Every control that
  * loadSettings() renders must send its write through trackSettingsWrite().
  */
 const pendingWrites = new Set<Promise<unknown>>();
@@ -61,26 +61,37 @@ export function trackSettingsWrite<T>(write: Promise<T>): Promise<T> {
   return write;
 }
 
+/** Settings read by {@link requestSettingsAfterWrites}, with the count of tracked writes they include. */
+export interface SettingsSnapshot {
+  settings: Settings;
+  writesStarted: number;
+}
+
 /** The settings as stored after every tracked write, read again if one starts meanwhile. */
-async function requestSettingsAfterWrites(): Promise<Settings> {
+export async function requestSettingsAfterWrites(): Promise<SettingsSnapshot> {
   for (;;) {
     const started = writesStarted;
     await Promise.allSettled([...pendingWrites]);
     const settings = await requestSettings();
-    if (started === writesStarted) return settings;
+    if (started === writesStarted) return { settings, writesStarted: started };
   }
 }
 
 /**
  * Load current settings on popup open and reflect them into the UI.
  *
- * Accepts an already-fetched `preloaded` object so the init path can resolve
+ * Accepts an already-fetched `preloaded` snapshot so the init path can resolve
  * the UI language from settings and still reuse the same fetch here (avoiding a
- * duplicate GET_SETTINGS round-trip).
+ * duplicate GET_SETTINGS round-trip). A tracked write started after that read
+ * makes it stale, so the settings are read again: otherwise the popup's startup
+ * render would undo a control the user changed while the startup read was out.
  */
-export async function loadSettings(preloaded?: Settings): Promise<void> {
+export async function loadSettings(preloaded?: SettingsSnapshot): Promise<void> {
   try {
-    const settings = preloaded ?? (await requestSettingsAfterWrites());
+    const settings =
+      preloaded?.writesStarted === writesStarted
+        ? preloaded.settings
+        : (await requestSettingsAfterWrites()).settings;
     // On Safari the containing app owns onboarding (and on iOS the home-screen
     // Setup card), so suppress the popup's duplicate overlay. Firefox/Chromium
     // have no app, so the popup onboarding is the only first-run guidance.
