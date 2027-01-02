@@ -14,6 +14,7 @@ import { createLogger, setDebugEnabled, setVerbosityLevel } from "@/shared/utils
 import { now } from "@/shared/utils/safe-time";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { channelNames, type ChannelNames } from "@/shared/channel";
+import { installShadowFrameWatch } from "./shadow-frames";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { SEED_NAME_KEY, SEED_QUEUE_KEY, seedReadyEvent } from "@/shared/seed/event";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
@@ -138,6 +139,10 @@ if (names) {
     { once: true }
   );
 }
+// Frames in shadow roots the injected script can't open, found here and handed
+// to it (`shadow-frames.ts`), whatever the settings: the frames are patched
+// with the settings the injected script has.
+if (names) installShadowFrameWatch(names);
 
 /** Data dispatched to the injected script via CustomEvent. */
 interface SettingsEventDetail {

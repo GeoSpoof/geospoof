@@ -133,6 +133,7 @@ export default [
       "src/shared/channel.ts",
       "src/shared/date-string-zone.ts",
       "src/shared/document-open.ts",
+      "src/shared/frame-context.ts",
       "src/shared/intrinsics.ts",
       "src/shared/native-offset-precision.ts",
       "src/shared/seed/event.ts",

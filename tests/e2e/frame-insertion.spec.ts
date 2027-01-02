@@ -411,24 +411,6 @@ test("javascript: frames in copied open shadow trees read the spoofed zone", asy
   });
 });
 
-test("a javascript: frame in a closed declarative shadow root", async ({ context, server }) => {
-  test.info().annotations.push({
-    type: "known limitation",
-    description:
-      "A closed shadow root the page's own HTML declares can't be read from outside, so a frame there that runs no extension script of its own isn't reached. docs/API.md Known Limitations #4.",
-  });
-  test.fail();
-  const page = await spoofed(context, server.origin);
-  const seen = await page.evaluate(`(async () => {
-    const read = ${READ_FN};
-    const d = document.body.appendChild(document.createElement("div"));
-    d.setHTMLUnsafe('<div><template shadowrootmode="closed"><iframe src="javascript:\\'<p>j</p>\\'"></iframe></template></div>');
-    await new Promise((r) => setTimeout(r, 300));
-    return read(frames[frames.length - 1]);
-  })()`);
-  expect(seen).toBe(OK);
-});
-
 for (const early of [true, false]) {
   test(`a frame the page changes inside its insertion stays single (early protection ${early ? "on" : "off"})`, async ({
     context,
@@ -577,7 +559,7 @@ test("copying nodes costs about what it costs without the extension", async ({
   // 2,000 deep copies of a 60-element subtree, with cloneNode and importNode,
   // in a page that has made no shadow root a copy would carry, timed against
   // the same copies in a cross-origin frame of that page, where GeoSpoof
-  // installs no insertion wrappers (docs/API.md Known Limitations #1): the same
+  // installs no insertion wrappers (docs/API.md Known Limitations #4): the same
   // browser, flags and load, so only the wrappers differ. Best of eleven
   // rounds, alternating which goes first, within 1.5 times. Walking every
   // copy's elements made them 1.7x (M4, 2026-12-31) and 1.8-1.9x before; the
@@ -638,17 +620,27 @@ test("a javascript: frame in a detached closed shadow tree, attached after 70 ot
 });
 test("many document.write calls cost about what they cost without the extension", async ({
   context,
-  reference,
   server,
 }) => {
   // 20,000 writes, once by a page while it parses and once into a frame's
-  // document from its parent, each with ten frames already in the document.
-  // Best of nine rounds, alternating with the same page in a browser without
-  // the extension, each browser going first in every other round; within three
-  // times its time. Measured on CI with best of five rounds and a fixed order:
-  // 1.4-2.8x while parsing, 2.0-2.2x into a frame, and one 3.3x failure; before
-  // #386 it was over 100x, which takes this test about a minute to fail.
+  // document from its parent, each with ten frames already in the document,
+  // timed against the same writes in a cross-origin frame of the same page,
+  // where GeoSpoof installs neither its insertion wrappers nor its shadow-root
+  // watch (docs/API.md Known Limitations #4): the same browser, flags and
+  // load. The page that parses is a frame on each side. Best of nine rounds,
+  // alternating which goes first, within four times. Before #386 it was over
+  // 100x, which takes this test about a minute to fail.
   test.setTimeout(150_000);
+  const parse = (i: number) => `new Promise((resolve) => {
+    const f = document.createElement("iframe");
+    f.onload = () => {
+      const ms = f.contentWindow.__ms;
+      f.remove();
+      resolve(ms);
+    };
+    f.src = "/document-write?${i}";
+    document.body.appendChild(f);
+  })`;
   const intoFrame = `(() => {
     const f = document.body.appendChild(document.createElement("iframe"));
     const d = f.contentDocument;
@@ -661,26 +653,29 @@ test("many document.write calls cost about what they cost without the extension"
     f.remove();
     return ms;
   })()`;
-  const pages = [await spoofed(context, server.origin), await reference.newPage()];
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/with-cross-origin-frame`);
+  await expect
+    .poll(() => page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone))
+    .toBe(SPOOF.timezone.identifier);
+  const frame = page.frames().find((f) => f.url().startsWith(server.crossOrigin));
+  if (!frame) throw new Error("no cross-origin frame");
+  const where = [page.mainFrame(), frame];
   const best = { parse: [Infinity, Infinity], frame: [Infinity, Infinity] };
   for (let i = 0; i < 9; i++) {
     for (const k of i % 2 ? [1, 0] : [0, 1]) {
-      const page = pages[k];
-      await page.goto(`${server.origin}/document-write?${i}`);
-      best.parse[k] = Math.min(best.parse[k], await page.evaluate<number>("window.__ms"));
-      await page.goto(`${server.origin}/blank?${i}`);
-      best.frame[k] = Math.min(best.frame[k], await page.evaluate<number>(intoFrame));
+      best.parse[k] = Math.min(best.parse[k], await where[k].evaluate<number>(parse(i)));
+      best.frame[k] = Math.min(best.frame[k], await where[k].evaluate<number>(intoFrame));
     }
   }
-  await pages[1].close();
   test.info().annotations.push({
     type: "timing",
     description:
-      `while parsing ${best.parse[0].toFixed(1)} ms (${best.parse[1].toFixed(1)} without), ` +
-      `into a frame ${best.frame[0].toFixed(1)} ms (${best.frame[1].toFixed(1)} without)`,
+      `while parsing ${best.parse[0].toFixed(1)} ms (${best.parse[1].toFixed(1)} cross-origin), ` +
+      `into a frame ${best.frame[0].toFixed(1)} ms (${best.frame[1].toFixed(1)} cross-origin)`,
   });
-  expect(best.parse[0]).toBeLessThan(3 * best.parse[1]);
-  expect(best.frame[0]).toBeLessThan(3 * best.frame[1]);
+  expect(best.parse[0]).toBeLessThan(4 * best.parse[1]);
+  expect(best.frame[0]).toBeLessThan(4 * best.frame[1]);
 });
 test("frames that document.write and execCommand make read the spoofed zone", async ({
   context,

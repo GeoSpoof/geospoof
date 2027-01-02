@@ -1,0 +1,335 @@
+/**
+ * Frames in shadow roots the injected script can't open.
+ *
+ * The injected script finds frames in what insertions add and in the shadow
+ * roots it can read. This content script, in its own world, opens shadow roots
+ * with the extension's own lookup, watches the document for them and hands
+ * each frame it finds in one to the injected script, which patches it as it
+ * patches every other frame (`patchIframeWindow`).
+ *
+ * Nothing here is reachable from the page: the observers, the lookups and the
+ * listeners belong to this world. The handover is a `MessageEvent` under this
+ * document's private name (`shared/channel.ts`) whose `source` is the frame's
+ * window; the injected script's requests come back the same way, on
+ * `performance` (`content/injected/channel.ts`).
+ *
+ * Not installed in cross-origin frame contexts, where iframe patching isn't
+ * either (`shared/frame-context.ts`).
+ */
+import type { ChannelNames } from "@/shared/channel";
+import { isCrossOriginFrameContext } from "@/shared/frame-context";
+
+/** An element's shadow root, open or closed, or null. */
+export type RootLookup = (el: Element) => ShadowRoot | null;
+
+interface DomApi {
+  openOrClosedShadowRoot?: (el: Element) => ShadowRoot | null;
+}
+
+/**
+ * How to read an element's shadow root, open or closed: `chrome.dom`'s
+ * `openOrClosedShadowRoot`, else `browser.dom`'s, else Firefox's
+ * `Element.prototype.openOrClosedShadowRoot`, else `shadowRoot`.
+ * Chosen once; each call gives null on error.
+ */
+export function pickRootLookup(scope: object = globalThis): RootLookup {
+  const global = scope as Record<string, unknown>;
+  for (const name of ["chrome", "browser"]) {
+    let dom: DomApi | undefined;
+    try {
+      dom = (global[name] as { dom?: DomApi } | undefined)?.dom;
+    } catch {
+      dom = undefined;
+    }
+    const read = dom?.openOrClosedShadowRoot;
+    if (dom && typeof read === "function") {
+      const api = dom;
+      return (el) => {
+        try {
+          return api.openOrClosedShadowRoot?.(el) ?? null;
+        } catch {
+          return null;
+        }
+      };
+    }
+  }
+  const proto = (global.Element as { prototype?: object } | undefined)?.prototype;
+  if (proto && "openOrClosedShadowRoot" in proto) {
+    return (el) => {
+      try {
+        return (
+          (el as Element & { openOrClosedShadowRoot?: ShadowRoot | null }).openOrClosedShadowRoot ??
+          null
+        );
+      } catch {
+        return null;
+      }
+    };
+  }
+  return (el) => {
+    try {
+      return el.shadowRoot;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** The elements that can host a shadow root (DOM `attachShadow`), besides custom elements. */
+const HOST_NAMES = new Set([
+  "article",
+  "aside",
+  "blockquote",
+  "body",
+  "div",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "main",
+  "nav",
+  "p",
+  "section",
+  "span",
+]);
+
+/** Whether an element can host a shadow root: only these are looked up. */
+export function canHost(el: Element): boolean {
+  const name = el.localName;
+  return HOST_NAMES.has(name) || name.indexOf("-") > 0;
+}
+
+const OBSERVE: MutationObserverInit = { childList: true, subtree: true };
+
+function loading(doc: Document): boolean {
+  try {
+    return doc.readyState === "loading";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Watch this document, and every document the injected script names, for
+ * shadow roots, and hand the frames in them to the injected script.
+ *
+ * - Every added element that can host a root is looked up. A root found for
+ *   the first time is observed and scanned: its frames handed, its elements
+ *   looked up (roots nested in it). A root seen before, met again because its
+ *   host was added again, has its frames handed again (a frame that is moved
+ *   gets a new window), and so do the roots found inside it.
+ * - An added element with children has its subtree walked the same way (a
+ *   host in a parsed fragment).
+ * - When a document stops loading, its elements and those of the roots in it
+ *   are looked up once more.
+ * - A frame is handed once per window.
+ *
+ * Nothing here keeps a node or window alive that the page has let go: what is
+ * remembered is keyed weakly by what it is about.
+ *
+ * Nothing is installed in a cross-origin frame context. Returns a function
+ * that stops the watch.
+ */
+export function installShadowFrameWatch(
+  names: ChannelNames,
+  rootOf: RootLookup = pickRootLookup()
+): () => void {
+  if (isCrossOriginFrameContext(window)) return () => {};
+  const seenRoots = new WeakSet<ShadowRoot>();
+  /** Each host's root, once found: read to hand a root's inner roots again with it. */
+  const rootOfHost = new WeakMap<Element, ShadowRoot>();
+  /** The windows already handed. */
+  const handed = new WeakSet<Window>();
+  const observed = new WeakSet<Document>();
+  /** Documents looked through since they last started loading. */
+  const swept = new WeakSet<Document>();
+
+  const hand = (frame: Element): void => {
+    let win: Window | null = null;
+    try {
+      win = (frame as HTMLIFrameElement).contentWindow;
+    } catch {
+      win = null;
+    }
+    if (!win || handed.has(win)) return;
+    handed.add(win);
+    const source = win;
+    // After the observer callbacks of this notification, so after the
+    // injected script listens again following a `document.open`.
+    queueMicrotask(() => {
+      try {
+        window.dispatchEvent(new MessageEvent(names.frame, { source }));
+      } catch {
+        // The window is gone.
+      }
+    });
+  };
+
+  /** A root's frames, and those of the roots found in it, handed again. */
+  const handAgain = (root: ShadowRoot): void => {
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (el.localName === "iframe") {
+        hand(el);
+      } else {
+        const inner = rootOfHost.get(el);
+        if (inner) handAgain(inner);
+      }
+    }
+  };
+
+  const newRoot = (root: ShadowRoot): void => {
+    seenRoots.add(root);
+    try {
+      rootOfHost.set(root.host, root);
+    } catch {
+      // Not a root after all.
+    }
+    rootObserver.observe(root, OBSERVE);
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (el.localName === "iframe") hand(el);
+      else if (canHost(el)) lookup(el);
+    }
+  };
+
+  /** Look an element up; a root seen for the first time is observed and scanned. */
+  const lookup = (el: Element): ShadowRoot | null => {
+    const root = rootOf(el);
+    if (root && !seenRoots.has(root)) newRoot(root);
+    return root;
+  };
+
+  /** As `lookup`, for an element just added: a root seen before has its frames handed again. */
+  const lookupAdded = (el: Element): ShadowRoot | null => {
+    const root = rootOf(el);
+    if (root) {
+      if (seenRoots.has(root)) handAgain(root);
+      else newRoot(root);
+    }
+    return root;
+  };
+
+  const handle = (records: MutationRecord[], inRoot: boolean): void => {
+    const walked = new WeakSet<Element>();
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
+      const target = record.target;
+      if (target.nodeType === 9) watchLoading(target as Document);
+      const added = record.addedNodes;
+      for (let j = 0; j < added.length; j++) {
+        const node = added[j];
+        if (node.nodeType !== 1) continue;
+        const el = node as Element;
+        if (walked.has(el)) continue;
+        if (el.localName === "iframe") {
+          if (inRoot) hand(el);
+        } else if (canHost(el)) {
+          lookupAdded(el);
+        }
+        if (!el.firstElementChild) continue;
+        const all = el.getElementsByTagName("*");
+        for (let k = 0; k < all.length; k++) {
+          const inner = all[k];
+          if (walked.has(inner)) continue;
+          walked.add(inner);
+          if (inner.localName === "iframe") {
+            if (inRoot) hand(inner);
+          } else if (canHost(inner)) {
+            lookupAdded(inner);
+          }
+        }
+      }
+    }
+  };
+
+  const run = (records: MutationRecord[], inRoot: boolean): void => {
+    try {
+      handle(records, inRoot);
+    } catch {
+      // A node that went away mid-callback.
+    }
+  };
+  const documentObserver = new MutationObserver((records) => run(records, false));
+  const rootObserver = new MutationObserver((records) => run(records, true));
+
+  /** Every element that can host a root in `node`, and in the roots under it, looked up. */
+  const sweepIn = (node: Document | ShadowRoot): void => {
+    const all = node.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      if (!canHost(all[i])) continue;
+      const root = lookup(all[i]);
+      if (root) sweepIn(root);
+    }
+  };
+  const sweep = (doc: Document): void => {
+    if (swept.has(doc)) return;
+    swept.add(doc);
+    sweepIn(doc);
+  };
+
+  let stopped = false;
+  const onReadyStateChange = (event: Event): void => {
+    if (stopped) return;
+    const doc = event.target as Node | null;
+    if (!doc || doc.nodeType !== 9) return;
+    if (!loading(doc as Document)) sweep(doc as Document);
+  };
+
+  /**
+   * Listen for the document's end of loading, on its window in the capture
+   * phase (`readystatechange` passes the window first). Again after
+   * `document.open`, which erases listeners and starts it loading again: the
+   * observer reports that as a change to the document's own children.
+   */
+  const watchLoading = (doc: Document): void => {
+    let target: EventTarget = doc;
+    try {
+      target = doc.defaultView ?? doc;
+    } catch {
+      target = doc;
+    }
+    target.addEventListener("readystatechange", onReadyStateChange, true);
+    if (loading(doc)) swept.delete(doc);
+  };
+
+  const observe = (doc: Document): void => {
+    if (observed.has(doc)) return;
+    observed.add(doc);
+    documentObserver.observe(doc, OBSERVE);
+    watchLoading(doc);
+    const all = doc.getElementsByTagName("*");
+    for (let i = 0; i < all.length; i++) if (canHost(all[i])) lookup(all[i]);
+  };
+
+  observe(document);
+
+  // A document whose realm the injected script patched and that runs no
+  // content script of its own (a frame whose first address is `javascript:`).
+  const onRequest = (event: Event): void => {
+    let doc: Document | null = null;
+    try {
+      const source = (event as MessageEvent).source as Window | null;
+      doc = source ? source.document : null;
+    } catch {
+      doc = null;
+    }
+    if (doc) observe(doc);
+  };
+  const requests: EventTarget | undefined = window.performance;
+  if (typeof requests?.addEventListener === "function") {
+    requests.addEventListener(names.watch, onRequest, true);
+  }
+  return () => {
+    stopped = true;
+    documentObserver.disconnect();
+    rootObserver.disconnect();
+    requests?.removeEventListener?.(names.watch, onRequest, true);
+  };
+}

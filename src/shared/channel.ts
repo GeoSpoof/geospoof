@@ -44,6 +44,11 @@
  *
  * Safari does the same. It runs both scripts from the manifest, the content
  * script in its own world, so the comment reaches both there too.
+ *
+ * Two names carry no event on `window` from the page's side: `frame` is a
+ * `MessageEvent` the content script dispatches with a frame's window as its
+ * `source`, and `watch` is the injected script's request, dispatched on
+ * `performance` (`content/shadow-frames.ts`).
  */
 import { beforeFirstPageScript } from "./before-page-scripts";
 
@@ -51,7 +56,7 @@ import { beforeFirstPageScript } from "./before-page-scripts";
 declare var process: { env: Record<string, string | undefined> };
 /* eslint-enable no-var */
 
-/** Marks our comment: the build value and a space, then the three names. */
+/** Marks our comment: the build value and a space, then the five names. */
 export const CHANNEL_MARK = `${process.env.EVENT_NAME || "__x_evt"} `;
 
 export interface ChannelNames {
@@ -61,6 +66,10 @@ export interface ChannelNames {
   announce: string;
   /** Event carrying early seeds, seed files to injected script. */
   seed: string;
+  /** Event handing over a frame in a shadow root, content script to injected script. */
+  frame: string;
+  /** Event asking the content script to watch a document, injected script to content script. */
+  watch: string;
 }
 
 function randomName(): string {
@@ -70,6 +79,15 @@ function randomName(): string {
   return name;
 }
 
+function freshNames(): ChannelNames {
+  return {
+    settings: randomName(),
+    announce: randomName(),
+    seed: randomName(),
+    frame: randomName(),
+    watch: randomName(),
+  };
+}
 let agreed: ChannelNames | null = null;
 
 /**
@@ -85,23 +103,23 @@ export function channelNames(): ChannelNames {
 
 function agreeNames(): ChannelNames {
   const root = document.documentElement;
-  if (!root) return { settings: randomName(), announce: randomName(), seed: randomName() };
+  if (!root) return freshNames();
   for (let node = root.firstChild; node; node = node.nextSibling) {
     if (node.nodeType !== Node.COMMENT_NODE) continue;
     const data = (node as Comment).data;
     if (data.indexOf(CHANNEL_MARK) !== 0) continue;
     // Runs before any page script (see `channelNames`), so nothing here is the page's.
     // eslint-disable-next-line no-restricted-syntax
-    const [settings, announce, seed] = data.slice(CHANNEL_MARK.length).split(" ");
-    if (!settings || !announce || !seed) continue;
+    const [settings, announce, seed, frame, watch] = data.slice(CHANNEL_MARK.length).split(" ");
+    if (!settings || !announce || !seed || !frame || !watch) continue;
     // Both scripts have the names now, and nothing else reads the comment (the
     // seed files take theirs from the content script). Removed at once: in an
     // initial `about:blank` both scripts run synchronously inside the page
     // script that made the frame, which would see it when control returns.
     root.removeChild(node);
-    return { settings, announce, seed };
+    return { settings, announce, seed, frame, watch };
   }
-  const names = { settings: randomName(), announce: randomName(), seed: randomName() };
+  const names = freshNames();
   // Chromium and Safari run the injected script only at document_start. A content script
   // the background adds to an already-loaded tab has nothing to pair with, and
   // a comment would only show the page its names. That tab may still be
@@ -109,7 +127,7 @@ function agreeNames(): ChannelNames {
   // the comment would leave the two unpaired.
   if (!__FIREFOX__ && document.readyState !== "loading") return names;
   const comment = document.createComment(
-    `${CHANNEL_MARK}${names.settings} ${names.announce} ${names.seed}`
+    `${CHANNEL_MARK}${names.settings} ${names.announce} ${names.seed} ${names.frame} ${names.watch}`
   );
   root.appendChild(comment);
   // Removed before the page's first script, whether or not the other script

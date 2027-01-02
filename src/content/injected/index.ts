@@ -189,17 +189,8 @@ installTemporalOverrides();
 // DOM insertion wrapping must be skipped in that case — installing them
 // in a cross-origin context (e.g. Cloudflare Turnstile) causes those
 // third-party scripts to detect tampering and break.
-const isCrossOriginFrame = (() => {
-  if (window === window.top) return false; // top-level page
-  try {
-    // Will throw SecurityError if cross-origin
-    void window.top?.location.origin;
-    return false;
-  } catch {
-    return true;
-  }
-})();
-
+import { isCrossOriginFrameContext } from "@/shared/frame-context";
+const isCrossOriginFrame = isCrossOriginFrameContext(window);
 // A document the page wrote itself (`data:` or `srcdoc`, e.g. TZP's probe
 // frame) that is cross-origin only because it's opaque: sandboxed, or `data:`.
 // Its workers would keep the real zone, and it isn't a third-party widget,
@@ -215,8 +206,14 @@ import {
   installIframePatching,
   installPluginFramePatching,
   installWindowOpenPatching,
+  patchIframeWindow,
 } from "./iframe-patching";
 if (!isCrossOriginFrame) installIframePatching();
+// 12a. Frames in shadow roots this script can't open, handed over by the
+//      content script, which can (`content/shadow-frames.ts`). Not opened in
+//      cross-origin frame contexts either.
+import { openFrameChannel, requestQueuedSeeds } from "./channel";
+openFrameChannel((win) => patchIframeWindow(win));
 if (__SAFARI__ && !isCrossOriginFrame) installPluginFramePatching(window);
 if (__FIREFOX__ && !isCrossOriginFrame) installFrameLoadPatching(window);
 
@@ -270,7 +267,6 @@ installXsltOverrides();
 // 19. Early seeds that ran before the listener was installed, as on WebKit
 //     (`shared/seed/event.ts`). After every override, so they apply as the
 //     ones that arrive later do.
-import { requestQueuedSeeds } from "./channel";
 requestQueuedSeeds();
 
 import { createLogger } from "@/shared/utils/debug-logger";
