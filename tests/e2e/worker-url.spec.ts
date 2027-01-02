@@ -1071,12 +1071,10 @@ test("a URL whose conversion throws leaves the stack the native leaves", async (
       } catch (e) {
         out.sharedWorkerUnknownOption = lines(e);
       }
-      out.addModuleOption = await ctx.audioWorklet
-        .addModule(blob, throwing("credentials") as WorkletOptions)
-        .then(
-          () => "resolved",
-          (e: unknown) => lines(e)
-        );
+      out.addModuleOption = await ctx.audioWorklet.addModule(blob, throwing("credentials")).then(
+        () => "resolved",
+        (e: unknown) => lines(e)
+      );
       // Inside a worker, GeoSpoof's own frame shows in the stack (docs/API.md); the
       // String built-in's must not.
       const code = `const frame = (e) => /\\bat String \\(/.test(String(e.stack)) ? "String frame" : "no String frame";

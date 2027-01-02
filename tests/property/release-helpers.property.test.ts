@@ -6,7 +6,7 @@
  * for the pure helper functions used in the dual-channel release pipeline.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   extractBaseVersion,
   buildVersion,
@@ -43,8 +43,8 @@ const urlArb = fc.tuple(fc.constantFrom("https://", "http://"), fc.webUrl()).map
  * Validates: Requirements 3.3
  */
 describe("Feature: dual-channel-release, Property 1: Tag version extraction strips prefix and suffix", () => {
-  test("extractBaseVersion round-trips through regular tag construction", () => {
-    fc.assert(
+  test("extractBaseVersion round-trips through regular tag construction", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         const tag = `v${version}`;
         expect(extractBaseVersion(tag)).toBe(version);
@@ -53,8 +53,8 @@ describe("Feature: dual-channel-release, Property 1: Tag version extraction stri
     );
   });
 
-  test("extractBaseVersion round-trips through AMO tag construction", () => {
-    fc.assert(
+  test("extractBaseVersion round-trips through AMO tag construction", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         const tag = `v${version}-amo`;
         expect(extractBaseVersion(tag)).toBe(version);
@@ -63,8 +63,8 @@ describe("Feature: dual-channel-release, Property 1: Tag version extraction stri
     );
   });
 
-  test("extractBaseVersion handles both tag patterns identically", () => {
-    fc.assert(
+  test("extractBaseVersion handles both tag patterns identically", async () => {
+    await fc.assert(
       fc.property(semverArb, fc.boolean(), (version, isAmo) => {
         const tag = isAmo ? `v${version}-amo` : `v${version}`;
         expect(extractBaseVersion(tag)).toBe(version);
@@ -83,8 +83,8 @@ describe("Feature: dual-channel-release, Property 1: Tag version extraction stri
  * Validates: Requirements 4.1
  */
 describe("Feature: dual-channel-release, Property 2: Build version construction", () => {
-  test("buildVersion produces correct 4-segment format", () => {
-    fc.assert(
+  test("buildVersion produces correct 4-segment format", async () => {
+    await fc.assert(
       fc.property(semverArb, runNumberArb, (base, runNumber) => {
         const result = buildVersion(base, runNumber);
         expect(result).toBe(`${base}.${runNumber}`);
@@ -93,8 +93,8 @@ describe("Feature: dual-channel-release, Property 2: Build version construction"
     );
   });
 
-  test("buildVersion output is a valid AMO version (dot-separated integers)", () => {
-    fc.assert(
+  test("buildVersion output is a valid AMO version (dot-separated integers)", async () => {
+    await fc.assert(
       fc.property(semverArb, runNumberArb, (base, runNumber) => {
         const result = buildVersion(base, runNumber);
         expect(result).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
@@ -128,8 +128,8 @@ describe("Feature: dual-channel-release, Property 3: AMO version is newer than a
       bumped: `${major}.${minor + 1}.0`,
     }));
 
-  test("bumped version is always newer than build version of the original base", () => {
-    fc.assert(
+  test("bumped version is always newer than build version of the original base", async () => {
+    await fc.assert(
       fc.property(bumpableSemverArb, runNumberArb, ({ base, bumped }, runNumber) => {
         const build = buildVersion(base, runNumber);
         expect(isNewerVersion(bumped, build)).toBe(true);
@@ -138,8 +138,8 @@ describe("Feature: dual-channel-release, Property 3: AMO version is newer than a
     );
   });
 
-  test("build version is never newer than a bumped version", () => {
-    fc.assert(
+  test("build version is never newer than a bumped version", async () => {
+    await fc.assert(
       fc.property(bumpableSemverArb, runNumberArb, ({ base, bumped }, runNumber) => {
         const build = buildVersion(base, runNumber);
         expect(isNewerVersion(build, bumped)).toBe(false);
@@ -148,8 +148,8 @@ describe("Feature: dual-channel-release, Property 3: AMO version is newer than a
     );
   });
 
-  test("identical versions are not newer than each other", () => {
-    fc.assert(
+  test("identical versions are not newer than each other", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         expect(isNewerVersion(version, version)).toBe(false);
       }),
@@ -167,8 +167,8 @@ describe("Feature: dual-channel-release, Property 3: AMO version is newer than a
  * Validates: Requirements 4.4
  */
 describe("Feature: dual-channel-release, Property 4: Tag-to-package version mismatch detection", () => {
-  test("versionsMatch returns true for identical versions", () => {
-    fc.assert(
+  test("versionsMatch returns true for identical versions", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         expect(versionsMatch(version, version)).toBe(true);
       }),
@@ -176,8 +176,8 @@ describe("Feature: dual-channel-release, Property 4: Tag-to-package version mism
     );
   });
 
-  test("versionsMatch returns false for different versions", () => {
-    fc.assert(
+  test("versionsMatch returns false for different versions", async () => {
+    await fc.assert(
       fc.property(semverArb, semverArb, (tagVersion, packageVersion) => {
         fc.pre(tagVersion !== packageVersion);
         expect(versionsMatch(tagVersion, packageVersion)).toBe(false);
@@ -186,8 +186,8 @@ describe("Feature: dual-channel-release, Property 4: Tag-to-package version mism
     );
   });
 
-  test("versionsMatch is symmetric", () => {
-    fc.assert(
+  test("versionsMatch is symmetric", async () => {
+    await fc.assert(
       fc.property(semverArb, semverArb, (a, b) => {
         expect(versionsMatch(a, b)).toBe(versionsMatch(b, a));
       }),
@@ -206,8 +206,8 @@ describe("Feature: dual-channel-release, Property 4: Tag-to-package version mism
  * Validates: Requirements 5.1
  */
 describe("Feature: dual-channel-release, Property 5: Update manifest contains correct version and URL", () => {
-  test("manifest contains the provided version and URL under the gecko ID", () => {
-    fc.assert(
+  test("manifest contains the provided version and URL under the gecko ID", async () => {
+    await fc.assert(
       fc.property(semverArb, urlArb, (version, url) => {
         const manifest = generateUpdateManifest(version, url) as {
           addons: Record<string, { updates: Array<{ version: string; update_link: string }> }>;
@@ -223,8 +223,8 @@ describe("Feature: dual-channel-release, Property 5: Update manifest contains co
     );
   });
 
-  test("manifest has exactly one addon entry", () => {
-    fc.assert(
+  test("manifest has exactly one addon entry", async () => {
+    await fc.assert(
       fc.property(semverArb, urlArb, (version, url) => {
         const manifest = generateUpdateManifest(version, url) as {
           addons: Record<string, unknown>;
@@ -246,8 +246,8 @@ describe("Feature: dual-channel-release, Property 5: Update manifest contains co
  * Validates: Requirements 5.4
  */
 describe("Feature: dual-channel-release, Property 6: Signed XPI filename formatting", () => {
-  test("formatSignedXpiName produces correct filename", () => {
-    fc.assert(
+  test("formatSignedXpiName produces correct filename", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         const result = formatSignedXpiName(version);
         expect(result).toBe(`geospoof-firefox-v${version}-signed.xpi`);
@@ -256,8 +256,8 @@ describe("Feature: dual-channel-release, Property 6: Signed XPI filename formatt
     );
   });
 
-  test("formatSignedXpiName output starts with geospoof-firefox-v and ends with -signed.xpi", () => {
-    fc.assert(
+  test("formatSignedXpiName output starts with geospoof-firefox-v and ends with -signed.xpi", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         const result = formatSignedXpiName(version);
         expect(result.startsWith("geospoof-firefox-v")).toBe(true);
@@ -267,8 +267,8 @@ describe("Feature: dual-channel-release, Property 6: Signed XPI filename formatt
     );
   });
 
-  test("formatSignedXpiName embeds the version in the filename", () => {
-    fc.assert(
+  test("formatSignedXpiName embeds the version in the filename", async () => {
+    await fc.assert(
       fc.property(semverArb, (version) => {
         const result = formatSignedXpiName(version);
         expect(result).toContain(version);

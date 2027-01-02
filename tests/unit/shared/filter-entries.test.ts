@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   classifyFilterEntry,
   detectEntryKind,
@@ -107,7 +107,7 @@ describe("parseFilterEntry with a kind", () => {
     }
   });
 
-  it("is idempotent on random typed patterns (property)", () => {
+  it("is idempotent on random typed patterns (property)", async () => {
     const label = fc.stringMatching(/^[a-z0-9]{1,8}$/);
     const host = fc.array(label, { minLength: 2, maxLength: 4 }).map((l) => l.join("."));
     const input = fc.tuple(
@@ -117,7 +117,7 @@ describe("parseFilterEntry with a kind", () => {
       fc.constantFrom("", ":8080", ":*"),
       fc.constantFrom("", "/", "/a", "/a/*")
     );
-    fc.assert(
+    await fc.assert(
       fc.property(input, ([scheme, marker, h, port, path]) => {
         const raw =
           marker === "=" ? `=${scheme}${h}${port}${path}` : `${scheme}${marker}${h}${port}${path}`;

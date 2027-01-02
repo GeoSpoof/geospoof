@@ -30,7 +30,7 @@ Detects your current public IP and automatically sets your spoofed location to m
 
 ### WebRTC Protection
 
-Prevents websites from detecting your real IP address through WebRTC, even when using a VPN.
+Prevents websites from detecting your real IP address through WebRTC, even when using a VPN. While it's on, video and voice calls in websites won't connect, because the page's WebRTC connections gather no addresses; turn it off for a call. It doesn't hide your IP address from the website itself: a VPN does that. The ⓘ beside the switch says the same.
 
 ### Timezone Spoofing
 

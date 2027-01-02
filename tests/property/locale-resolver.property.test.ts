@@ -16,7 +16,7 @@
  * cannot regress silently.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { LocaleSpoofing } from "@/shared/types/settings";
 import {
   buildAcceptLanguage,
@@ -46,13 +46,13 @@ const KNOWN_ZONES = [
 ];
 
 describe("Property 1: cross-surface consistency", () => {
-  test("tag, navigator.languages, and Accept-Language always agree", () => {
+  test("tag, navigator.languages, and Accept-Language always agree", async () => {
     const settingArb: fc.Arbitrary<LocaleSpoofing> = fc.oneof(
       fc.constant<LocaleSpoofing>({ mode: "match" }),
       fc.constantFrom(...SUPPORTED_TAGS).map((locale) => ({ mode: "custom" as const, locale }))
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(settingArb, fc.constantFrom(...KNOWN_ZONES), (setting, zone) => {
         const resolved = resolveLocale(setting, zone);
         if (resolved === null) return; // fail-closed is covered by Property 3
@@ -107,14 +107,14 @@ describe("Property 1: cross-surface consistency", () => {
 });
 
 describe("Property 2: determinism", () => {
-  test("the same input always resolves to the same output", () => {
+  test("the same input always resolves to the same output", async () => {
     const settingArb: fc.Arbitrary<LocaleSpoofing> = fc.oneof(
       fc.constant<LocaleSpoofing>({ mode: "off" }),
       fc.constant<LocaleSpoofing>({ mode: "match" }),
       fc.constantFrom(...SUPPORTED_TAGS).map((locale) => ({ mode: "custom" as const, locale }))
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         settingArb,
         fc.oneof(fc.constantFrom(...KNOWN_ZONES), fc.constant(null)),
@@ -135,8 +135,8 @@ describe("Property 2: determinism", () => {
 });
 
 describe("Property 3: fail-closed resolution", () => {
-  test("off mode never resolves a locale", () => {
-    fc.assert(
+  test("off mode never resolves a locale", async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.constantFrom(...KNOWN_ZONES), fc.constant(null)), (zone) => {
         expect(resolveLocale({ mode: "off" }, zone)).toBeNull();
       }),
@@ -169,8 +169,8 @@ describe("Property 3: fail-closed resolution", () => {
     expect(resolveLocale({ mode: "custom", locale: tag }, null)).toBeNull();
   });
 
-  test("never throws for arbitrary input", () => {
-    fc.assert(
+  test("never throws for arbitrary input", async () => {
+    await fc.assert(
       fc.property(fc.anything(), fc.anything(), (setting, zone) => {
         expect(() => resolveLocale(setting as LocaleSpoofing, zone as string | null)).not.toThrow();
       }),
@@ -285,8 +285,8 @@ describe("Property 4: engine-shaped advertising (list length + q values)", () =>
     expect(buildAcceptLanguage([], "gecko")).toBe("");
   });
 
-  test("q values stay within (0,1) for any list length", () => {
-    fc.assert(
+  test("q values stay within (0,1) for any list length", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.constantFrom("fr", "de", "ja", "en"), { minLength: 1, maxLength: 12 }),
         fc.constantFrom("gecko" as const, "blink" as const),
@@ -304,8 +304,8 @@ describe("Property 4: engine-shaped advertising (list length + q values)", () =>
 });
 
 describe("Property 5: validation repairs every malformed localeSpoofing", () => {
-  test("any junk yields a valid shape and never throws", () => {
-    fc.assert(
+  test("any junk yields a valid shape and never throws", async () => {
+    await fc.assert(
       fc.property(fc.anything(), (junk) => {
         const ls = validateLocaleSpoofing(junk);
         if (ls.mode === "off" || ls.mode === "match") {
@@ -360,7 +360,7 @@ describe("Property 6: settings round-trip", () => {
       fc.constantFrom(...SUPPORTED_TAGS).map((locale) => ({ mode: "custom" as const, locale }))
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(validArb, (localeSpoofing) => {
         expect(validateSettings({ localeSpoofing }).localeSpoofing).toEqual(localeSpoofing);
       }),
@@ -375,7 +375,7 @@ describe("Property 6: settings round-trip", () => {
 
   test("junk in the localeSpoofing slot is repaired on reload", async () => {
     const { validateSettings } = await importBackground();
-    fc.assert(
+    await fc.assert(
       fc.property(fc.anything(), (junk) => {
         const ls = validateSettings({ localeSpoofing: junk as LocaleSpoofing }).localeSpoofing;
         expect(["off", "match", "custom"]).toContain(ls.mode);

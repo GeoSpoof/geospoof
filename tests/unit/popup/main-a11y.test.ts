@@ -121,6 +121,16 @@ describe("Main view markup", () => {
     expect(labels.map((l) => l.textContent?.trim()).join("")).toBe("Sync with VPN");
     expect(toggle.closest("label")?.getAttribute("for")).toBe("vpnSyncToggle");
   });
+  test("the WebRTC Protection ⓘ is outside the switch's labels and says whether it is open", () => {
+    const info = doc.getElementById("webrtcInfo")!;
+    expect(info.closest("label")).toBeNull();
+    expect(info.getAttribute("aria-expanded")).toBe("false");
+    expect(info.getAttribute("aria-controls")).toBe("webrtcTooltip");
+    expect(info.getAttribute("data-i18n-aria-label")).toBe("webrtc_infoAriaLabel");
+    const labels = [...doc.querySelectorAll(`label[for="webrtcToggle"]`)];
+    expect(labels.map((l) => l.textContent?.trim()).join("")).toBe("WebRTC Protection");
+    expect(doc.getElementById("webrtcTooltip")?.getAttribute("data-i18n")).toBe("webrtc_tooltip");
+  });
 });
 
 describe("<html lang> follows the popup's language (V8)", () => {

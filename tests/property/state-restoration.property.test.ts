@@ -10,7 +10,7 @@
  * protection state.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 
 const locationArb = fc.record({
@@ -74,7 +74,7 @@ const settingsArb: fc.Arbitrary<Settings> = fc.record({
 describe("Property 7: State restoration on re-awakening", () => {
   test("WebRTC protection is re-applied when settings have it enabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         settingsArb.filter((s) => s.webrtcProtection === true),
         async (settings: Settings) => {
           vi.clearAllMocks();
@@ -102,7 +102,7 @@ describe("Property 7: State restoration on re-awakening", () => {
 
   test("WebRTC protection is NOT applied when settings have it disabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         settingsArb.filter((s) => s.webrtcProtection === false),
         async (settings: Settings) => {
           vi.clearAllMocks();
@@ -128,7 +128,7 @@ describe("Property 7: State restoration on re-awakening", () => {
 
   test("badge is updated on initialization based on enabled state", async () => {
     await fc.assert(
-      fc.asyncProperty(settingsArb, async (settings: Settings) => {
+      fc.property(settingsArb, async (settings: Settings) => {
         vi.clearAllMocks();
         vi.resetModules();
 
@@ -149,7 +149,7 @@ describe("Property 7: State restoration on re-awakening", () => {
 
   test("settings are broadcast when enabled with a location", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         settingsArb.filter((s) => s.enabled && s.location !== null),
         async (settings: Settings) => {
           vi.clearAllMocks();

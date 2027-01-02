@@ -14,7 +14,7 @@
  */
 
 import { describe, test, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import type { Message, UpdateSettingsMessage } from "@/shared/types/messages";
@@ -306,7 +306,7 @@ describe("property", () => {
 
   test("stored revisions strictly increase, and a failing save leaves a stored revision on its object", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         clockValue,
         clockValue,
         fc.array(command, { maxLength: 20 }),

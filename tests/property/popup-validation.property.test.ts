@@ -3,7 +3,7 @@
  * Feature: geolocation-spoof-extension-mvp
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 /**
  * Property 14: Coordinate Validation
@@ -36,8 +36,8 @@ describe("Property 14: Coordinate Validation", () => {
     };
   }
 
-  test("should accept all valid coordinates", () => {
-    fc.assert(
+  test("should accept all valid coordinates", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
@@ -53,8 +53,8 @@ describe("Property 14: Coordinate Validation", () => {
     );
   });
 
-  test("should reject invalid latitude values", () => {
-    fc.assert(
+  test("should reject invalid latitude values", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.double({ min: -1000, max: -90.01, noNaN: true }),
@@ -72,8 +72,8 @@ describe("Property 14: Coordinate Validation", () => {
     );
   });
 
-  test("should reject invalid longitude values", () => {
-    fc.assert(
+  test("should reject invalid longitude values", async () => {
+    await fc.assert(
       fc.property(
         fc.double({ min: -90, max: 90, noNaN: true }),
         fc.oneof(
@@ -91,8 +91,8 @@ describe("Property 14: Coordinate Validation", () => {
     );
   });
 
-  test("should reject both invalid latitude and longitude", () => {
-    fc.assert(
+  test("should reject both invalid latitude and longitude", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.double({ min: -1000, max: -90.01, noNaN: true }),
