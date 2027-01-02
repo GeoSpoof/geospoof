@@ -103,6 +103,9 @@ import {
   urlHref,
   weakRefDeref,
   bareObject,
+  NativeMessageEvent,
+  eventStopImmediatePropagation,
+  objectHasOwnProperty,
 } from "@/shared/intrinsics";
 import {
   timezoneData,
@@ -464,6 +467,8 @@ function blobFor(url: string): Blob | null {
   const tracked = lookupTrackedBlob(url);
   if (tracked) return tracked;
   if (!stringStartsWith(url, "blob:")) return null;
+  const announced = mapGet(announcedBlobs, url);
+  if (announced) return announced;
   const read = readBlobUrl(url);
   // The served type is the blob's own, which a module worker's check needs.
   return read
@@ -518,6 +523,99 @@ function resolveRelaySource(href: string): RelaySource | null {
  * make is read, with a synchronous `XMLHttpRequest` (`__gsReadBlob`), which
  * the worker's own `connect-src` governs (Known Limitations #1).
  */
+/**
+ * Per-document key that marks a worker's announcement of a `blob:` URL it
+ * made (`__gsAnnounce` in WORKER_WRAPPER): generated before any page script,
+ * like the relay's key. Null if `crypto.getRandomValues` is missing, which
+ * turns announcements off.
+ */
+const ANNOUNCE_KEY: string | null = (() => {
+  try {
+    const c = globalThis.crypto;
+    if (!c || typeof c.getRandomValues !== "function") return null;
+    const bytes = new Uint8Array(16);
+    c.getRandomValues(bytes);
+    const HEX = "0123456789abcdef";
+    let key = "";
+    for (let i = 0; i < bytes.length; i++) {
+      key += HEX.charAt(bytes[i] >> 4) + HEX.charAt(bytes[i] & 15);
+    }
+    return key;
+  } catch {
+    return null;
+  }
+})();
+/**
+ * The `blob:` URLs the page's patched workers made and announced, with a copy
+ * of their Blob, kept until the worker revokes the URL. {@link blobFor} reads
+ * them before reading a URL with a request, which a page's `connect-src` can
+ * refuse.
+ */
+const announcedBlobs = new NativeMap<string, Blob>();
+/** `MessageEvent.prototype.data`'s getter, captured before any page script. */
+const messageDataGetter: (() => unknown) | undefined =
+  typeof NativeMessageEvent === "function"
+    ? // eslint-disable-next-line @typescript-eslint/unbound-method -- called with an explicit receiver
+      (ObjectGetOwnPropertyDescriptor(NativeMessageEvent.prototype, "data")?.get as
+        (() => unknown) | undefined)
+    : undefined;
+type AddListener = (...args: unknown[]) => void;
+/**
+ * The `addEventListener` a realm's workers inherit, found on its `Worker`
+ * prototype chain when the override is installed, before any page script.
+ */
+function workerAddListener(prototype: object): AddListener | null {
+  let proto: object | null = prototype;
+  while (proto && !objectHasOwnProperty(proto, "addEventListener")) {
+    proto = ObjectGetPrototypeOf(proto) as object | null;
+  }
+  const add = proto ? (proto as { addEventListener?: unknown }).addEventListener : undefined;
+  return typeof add === "function" ? (add as AddListener) : null;
+}
+/**
+ * Consume `worker`'s announcements before any page listener sees them: a
+ * capturing listener added with `add` before the page holds the worker, so
+ * it runs first.
+ */
+function listenForAnnouncements<T extends Worker>(worker: T, add: AddListener | null): T {
+  const getData = messageDataGetter;
+  if (ANNOUNCE_KEY === null || !getData || !add) return worker;
+  try {
+    const key = ANNOUNCE_KEY;
+    const onMessage = (event: Event): void => {
+      let data: unknown;
+      try {
+        data = nativeCall(getData, event);
+      } catch {
+        return;
+      }
+      if (data === null || typeof data !== "object" || !objectHasOwnProperty(data, key)) return;
+      eventStopImmediatePropagation(event);
+      const entry = (data as Record<string, unknown>)[key] as Record<number, unknown> | null;
+      if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+      try {
+        if (objectHasOwnProperty(entry, 1)) {
+          mapSet(
+            announcedBlobs,
+            entry[0],
+            new NativeBlob(
+              sequenceOf<BlobPart>([entry[1] as BlobPart]),
+              bareObject({ type: `${entry[2] as string}` })
+            )
+          );
+        } else {
+          mapDelete(announcedBlobs, entry[0]);
+        }
+      } catch {
+        /* a malformed entry is dropped */
+      }
+    };
+    nativeCall(add, worker, "message", onMessage, true);
+  } catch (err) {
+    logger.debug("[worker-patching] announcement listener not added:", err);
+  }
+  return worker;
+}
 const WORKER_WRAPPER = `
 // --- Held data: worker detection ---
 //
@@ -613,6 +711,64 @@ var __installWorkerGlobal = function(name, value) {
   __installWorkerGlobal("importScripts", spoofedImportScripts);
 })();
 
+// --- Announcing the blob: URLs this worker makes ---
+//
+// A blob: URL this worker makes and hands to its parent (the page, or a
+// worker) can't be read there when the parent's connect-src doesn't list
+// blob:, so its bytes are posted to the parent as the URL is made: a message
+// with an own property named by this document's key, [url, bytes, type], or
+// [url] when it's revoked. It goes on the same port as anything the worker's
+// code posts after, so it arrives first; GeoSpoof's capturing listener on the
+// parent's Worker consumes it before any page listener runs.
+var __gsAnnounceKey = ${JSONStringify(ANNOUNCE_KEY)};
+var __gsJsMimeEssences = ${JSONStringify(JS_MIME_ESSENCES)};
+var __gsToLowerCase = __uncurry(String.prototype.toLowerCase);
+var __gsCharCodeAt = __uncurry(String.prototype.charCodeAt);
+function __gsIsStrippable(code) {
+  return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
+}
+function __gsIsJavaScriptMimeType(type) {
+  var semi = __i_stringIndexOf(type, ";");
+  var end = semi === -1 ? type.length : semi;
+  var start = 0;
+  while (start < end && __gsIsStrippable(__gsCharCodeAt(type, start))) start++;
+  while (end > start && __gsIsStrippable(__gsCharCodeAt(type, end - 1))) end--;
+  var essence = __gsToLowerCase(__i_stringSubstring(type, start, end));
+  for (var i = 0; i < __gsJsMimeEssences.length; i++) {
+    if (__gsJsMimeEssences[i] === essence) return true;
+  }
+  return false;
+}
+var __gsAnnounce = (function() {
+  var post = typeof self.postMessage === "function" && typeof self.close === "function" &&
+    typeof FileReaderSync === "function" && typeof Blob === "function" ? self.postMessage : null;
+  if (!post || __gsAnnounceKey === null) return function() {};
+  var Reader = FileReaderSync;
+  var readBytes = Reader.prototype.readAsArrayBuffer;
+  var typeDescriptor = __i_objectGetOwnPropertyDescriptor(Blob.prototype, "type");
+  var sizeDescriptor = __i_objectGetOwnPropertyDescriptor(Blob.prototype, "size");
+  var typeOf = typeDescriptor && typeDescriptor.get;
+  var sizeOf = sizeDescriptor && sizeDescriptor.get;
+  if (!typeOf || !sizeOf) return function() {};
+  var MAX_BYTES = 16777216;
+  function send(entry) {
+    var message = __i_create(null);
+    message[__gsAnnounceKey] = entry;
+    __i_apply(post, self, [message]);
+  }
+  return function(url, blob, bytes, type) {
+    try {
+      if (blob === null) {
+        send(bytes === undefined ? [url] : [url, bytes, type]);
+        return;
+      }
+      type = __i_apply(typeOf, blob, []);
+      if (type !== "" && !__gsIsJavaScriptMimeType(type)) return;
+      if (__i_apply(sizeOf, blob, []) > MAX_BYTES) return;
+      send([url, __i_apply(readBytes, __i_construct(Reader, []), [blob]), type]);
+    } catch(e) { /* nothing is announced */ }
+  };
+})();
 // --- URL.createObjectURL tracking (inside the worker) ---
 //
 // Workers can call URL.createObjectURL(blob) the same way windows can.
@@ -635,11 +791,13 @@ var __nestedTrackedBlobs = new __i_globalMap();
         __i_mapSet(__nestedTrackedBlobs, url, WeakRefCtor
             ? new WeakRefCtor(obj)
             : { deref: (function(b){ return function(){ return b; }; })(obj) });
+        __gsAnnounce(url, obj);
       }
     } catch(e) { /* cross-realm instanceof edge cases */ }
     return url;
   };
   var spoofedRevoke = function revokeObjectURL(url) {
+    if (__i_mapGet(__nestedTrackedBlobs, url)) __gsAnnounce(url, null);
     __i_mapDelete(__nestedTrackedBlobs, url);
     return OrigRevoke(url);
   };
@@ -696,8 +854,43 @@ var __gsReadBlob = (function() {
   };
 })();
 
+// The blob: URLs this worker's own workers announced (see __gsAnnounce): the
+// bytes, kept until the child revokes the URL, and passed on to this
+// worker's parent as they arrive.
+var __gsAnnouncedBlobs = new __i_globalMap();
+var __gsListenForAnnouncements = (function() {
+  var target = typeof EventTarget === "function" ? EventTarget.prototype : null;
+  var add = target && target.addEventListener;
+  var stop = typeof Event === "function" ? Event.prototype.stopImmediatePropagation : null;
+  var dataDescriptor = typeof MessageEvent === "function"
+    ? __i_objectGetOwnPropertyDescriptor(MessageEvent.prototype, "data") : undefined;
+  var dataOf = dataDescriptor && dataDescriptor.get;
+  var hasOwn = Object.prototype.hasOwnProperty;
+  var BlobCtor = typeof Blob === "function" ? Blob : null;
+  if (!add || !stop || !dataOf || !BlobCtor || __gsAnnounceKey === null) return function() {};
+  function onMessage(event) {
+    var data;
+    try { data = __i_apply(dataOf, event, []); } catch(e) { return; }
+    if (data === null || typeof data !== "object" || !__i_apply(hasOwn, data, [__gsAnnounceKey])) return;
+    __i_apply(stop, event, []);
+    try {
+      var entry = data[__gsAnnounceKey];
+      if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+      if (__i_apply(hasOwn, entry, [1])) {
+        __i_mapSet(__gsAnnouncedBlobs, entry[0], new BlobCtor(__i_sequence([entry[1]]), __bare({ type: "" + entry[2] })));
+        __gsAnnounce(entry[0], null, entry[1], entry[2]);
+      } else {
+        __i_mapDelete(__gsAnnouncedBlobs, entry[0]);
+        __gsAnnounce(entry[0], null);
+      }
+    } catch(e) { /* a malformed entry is dropped */ }
+  }
+  return function(worker) {
+    try { __i_apply(add, worker, ["message", onMessage, true]); } catch(e) { /* not an EventTarget */ }
+  };
+})();
 function nestedBlobFor(url) {
-  return lookupNestedBlob(url) || __gsReadBlob(url);
+  return lookupNestedBlob(url) || __i_mapGet(__gsAnnouncedBlobs, url) || __gsReadBlob(url);
 }
 
 // --- Nested Worker interception (inline-only) ---
@@ -898,7 +1091,9 @@ function nestedBlobFor(url) {
     if (composedUrl === null) return construct(url);
     if (composedUrl === __gsUnloadableData) return construct(composedUrl);
     try {
-      return construct(composedUrl);
+      var nested = construct(composedUrl);
+      __gsListenForAnnouncements(nested);
+      return nested;
     } catch(e) {
       // A worker that enforces Trusted Types, or runs a default policy under
       // a report-only one, can refuse our string; its own TrustedScriptURL
@@ -1273,7 +1468,10 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   if (!RealWorker) return;
   installTerminateRelease(RealWorker.prototype);
   const objectPrototype = rootPrototypeOf(RealWorker.prototype);
-
+  const addListener = workerAddListener(RealWorker.prototype);
+  /** A worker started with the payload: keep its URL and take its announcements. */
+  const keepPatchedWorker = <T extends Worker>(worker: T, url: string): T =>
+    listenForAnnouncements(keepComposedUrl(worker, url), addListener);
   const SpoofedWorker = function Worker(
     this: unknown,
     scriptURL: string | URL,
@@ -1333,7 +1531,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         const patched = modulePayload
           ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, modulePayload + "\n")
           : null;
-        return constructInline(construct, patched, asIs, scriptURL, keepComposedUrl);
+        return constructInline(construct, patched, asIs, scriptURL, keepPatchedWorker);
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -1348,7 +1546,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         } catch (err) {
           logger.debug("[worker-relay] relay path failed, falling back:", err);
         }
-        if (relayed) return relayed;
+        if (relayed) return listenForAnnouncements(relayed, addListener);
       }
 
       // Inline classic workers: wrap. A blob: worker's replacement is also
@@ -1362,7 +1560,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         composeClassicInline(href, payload),
         asIs,
         scriptURL,
-        keepComposedUrl
+        keepPatchedWorker
       );
     } catch (err) {
       stripExtensionFramesFromStack(err);
