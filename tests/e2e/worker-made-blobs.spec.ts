@@ -203,7 +203,8 @@ window.addEventListener("load", function () {
       if (urls.length < 4) return;
       URL.revokeObjectURL(urls[0]);
       URL.revokeObjectURL(urls[3]);
-      m.postMessage("start " + urls[3]);
+      // A revoke reaches the worker's realm a moment later, also natively.
+      setTimeout(function () { m.postMessage("start " + urls[3]); }, 300);
       var s = new Worker(blobUrl(${JSON.stringify(REVOKER)}));
       var revokes = 0;
       s.onmessage = function () {
