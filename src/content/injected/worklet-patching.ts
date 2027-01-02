@@ -48,6 +48,7 @@ import {
   timezoneData,
 } from "./state";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
+import { JS_MIME_ESSENCES } from "@/shared/js-mime";
 import {
   JSONStringify,
   NativeBlob,
@@ -121,27 +122,8 @@ function schemeOf(url: string): "blob" | "data" | null {
 
 const MODULE_TYPE = "text/javascript";
 
-// The WHATWG MIME Sniffing standard's JavaScript MIME type essences, the only
-// types a browser runs as a module script. Also checked inside workers, by the
-// nested-worker wrapper (`worker-patching.ts`).
-export const JS_MIME_ESSENCES = [
-  "application/ecmascript",
-  "application/javascript",
-  "application/x-ecmascript",
-  "application/x-javascript",
-  "text/ecmascript",
-  "text/javascript",
-  "text/javascript1.0",
-  "text/javascript1.1",
-  "text/javascript1.2",
-  "text/javascript1.3",
-  "text/javascript1.4",
-  "text/javascript1.5",
-  "text/jscript",
-  "text/livescript",
-  "text/x-ecmascript",
-  "text/x-javascript",
-];
+// The JavaScript MIME type essences (src/shared/js-mime.ts).
+export { JS_MIME_ESSENCES };
 
 /** Tab, LF, FF, CR, space: what the MIME and data: URL parsers strip. */
 function isStrippable(code: number): boolean {

@@ -492,9 +492,16 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
       disconnect: () => void;
     }
     type Details = Parameters<typeof _classifyRequestForTest>[0] & { thirdParty?: boolean };
+    type Response = Details & {
+      statusCode?: number;
+      responseHeaders?: Array<{ name: string; value?: string }>;
+    };
     type Listener = (details: Details) => void;
-
-    const listeners: { request?: Listener; headers?: Listener } = {};
+    const listeners: {
+      headers?: Listener;
+      response?: (details: Response) => void;
+      error?: Listener;
+    } = {};
     let filters: FakeFilter[] = [];
     let n = 0;
     const tabs = browser.tabs as unknown as Record<string, unknown> & {
@@ -514,7 +521,29 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
       };
     }
 
-    /** Run one SharedWorker script request through both listeners and onstop. */
+    const JS = [{ name: "Content-Type", value: "text/javascript; charset=utf-8" }];
+    /**
+     * Run one script request through the listeners: its request headers, then
+     * each response in `responses`. Returns what the browser gets for the last
+     * one: the filter's output, or the body as it arrived when no filter was
+     * attached. `filtered` says whether one was.
+     */
+    function run(
+      details: Details,
+      responses: Array<Pick<Response, "statusCode" | "responseHeaders">> = [
+        { statusCode: 200, responseHeaders: JS },
+      ]
+    ): { out: string; filtered: boolean } {
+      const before = filters.length;
+      listeners.headers!(details);
+      for (const r of responses) listeners.response!({ ...details, ...r });
+      const filter = filters[before];
+      if (!filter) return { out: BODY, filtered: false };
+      filter.ondata!({ data: new TextEncoder().encode(BODY).buffer });
+      filter.onstop!();
+      return { out: filter.written.join(""), filtered: true };
+    }
+    /** Run one SharedWorker script request through the listeners and onstop. */
     function runSharedWorker(overrides: Partial<Details>): string {
       const details: Details = {
         requestId: `untied-${++n}`,
@@ -526,14 +555,7 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
         requestHeaders: [{ name: "Sec-Fetch-Dest", value: "sharedworker" }],
         ...overrides,
       };
-      const before = filters.length;
-      listeners.request!(details);
-      const filter = filters[before];
-      expect(filter, "a filter is attached").toBeDefined();
-      listeners.headers!(details);
-      filter.ondata!({ data: new TextEncoder().encode(BODY).buffer });
-      filter.onstop!();
-      return filter.written.join("");
+      return run(details).out;
     }
 
     async function install(open: Array<{ id: number; url: string }>): Promise<void> {
@@ -550,12 +572,16 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
           filters.push(f);
           return f;
         },
-        onBeforeRequest: {
-          addListener: (fn: Listener) => (listeners.request = fn),
-          removeListener: () => undefined,
-        },
         onBeforeSendHeaders: {
           addListener: (fn: Listener) => (listeners.headers = fn),
+          removeListener: () => undefined,
+        },
+        onHeadersReceived: {
+          addListener: (fn: (details: Response) => void) => (listeners.response = fn),
+          removeListener: () => undefined,
+        },
+        onErrorOccurred: {
+          addListener: (fn: Listener) => (listeners.error = fn),
           removeListener: () => undefined,
         },
       };
@@ -668,6 +694,69 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
       await install([{ id: 1, url: "https://example.org/" }]);
       updateWorkerFilterSettings({ ...SETTINGS, scopeMode: "denylist", denylist: ["chatgpt.com"] });
       expect(runSharedWorker(FRAME_WORKER)).toBe(BODY);
+    });
+    describe("only a response Firefox runs as a worker script gets a filter", () => {
+      const worker = (n: string, dest = "worker"): Details => ({
+        requestId: `typed-${n}`,
+        url: "https://chatgpt.com/w.js",
+        type: "script",
+        method: "GET",
+        tabId: 1,
+        frameId: 0,
+        requestHeaders: [{ name: "Sec-Fetch-Dest", value: dest }],
+      });
+      beforeEach(async () => {
+        await install([{ id: 1, url: "https://chatgpt.com/c/1" }]);
+      });
+      test("a JavaScript type is patched", () => {
+        expect(run(worker("js"))).toEqual({ out: DUBLIN_PAYLOAD + BODY, filtered: true });
+        for (const value of [
+          "application/javascript",
+          " TEXT/JavaScript ;x=1",
+          "text/ecmascript",
+        ]) {
+          const r = run(worker(`js-${value}`), [
+            { statusCode: 200, responseHeaders: [{ name: "content-type", value }] },
+          ]);
+          expect(r.filtered, value).toBe(true);
+        }
+      });
+      test("another type, or none, gets no filter", () => {
+        for (const value of ["text/html", "text/plain", "application/json", ""]) {
+          const r = run(worker(`other-${value}`), [
+            { statusCode: 200, responseHeaders: value ? [{ name: "Content-Type", value }] : [] },
+          ]);
+          expect(r, value).toEqual({ out: BODY, filtered: false });
+        }
+      });
+      test("an error status gets no filter", () => {
+        expect(run(worker("404"), [{ statusCode: 404, responseHeaders: JS }]).filtered).toBe(false);
+      });
+      test("a <script> gets no filter", () => {
+        expect(run(worker("script", "script")).filtered).toBe(false);
+      });
+      test("a redirect and a 304 keep the request for the response that follows", () => {
+        expect(
+          run(worker("redirect"), [
+            { statusCode: 302, responseHeaders: [] },
+            { statusCode: 200, responseHeaders: JS },
+          ])
+        ).toEqual({ out: DUBLIN_PAYLOAD + BODY, filtered: true });
+        expect(
+          run(worker("304"), [
+            { statusCode: 304, responseHeaders: [] },
+            { statusCode: 200, responseHeaders: JS },
+          ])
+        ).toEqual({ out: DUBLIN_PAYLOAD + BODY, filtered: true });
+      });
+      test("a request that fails before its response is forgotten", () => {
+        const details = worker("failed");
+        listeners.headers!(details);
+        listeners.error!(details);
+        const before = filters.length;
+        listeners.response!({ ...details, statusCode: 200, responseHeaders: JS });
+        expect(filters.length).toBe(before);
+      });
     });
   });
 });
