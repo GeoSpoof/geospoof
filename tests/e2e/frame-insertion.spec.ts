@@ -560,11 +560,20 @@ test("copying nodes costs about what it costs without the extension", async ({
   // in a page that has made no shadow root a copy would carry, timed against
   // the same copies in a cross-origin frame of that page, where GeoSpoof
   // installs no insertion wrappers (docs/API.md Known Limitations #4): the same
-  // browser, flags and load, so only the wrappers differ. Best of eleven
-  // rounds, alternating which goes first, within 1.5 times. Walking every
-  // copy's elements made them 1.7x (M4, 2026-12-31) and 1.8-1.9x before; the
-  // page measured 1.0x against both this frame and a browser without the
-  // extension. Timing against a separate browser read 1.5-1.6x on CI.
+  // browser, flags and load, so only the wrappers differ. 21 pairs of rounds,
+  // page and frame back to back, alternating which goes first; the median of
+  // the pairs' ratios stays within 1.5 times. Walking every copy's elements
+  // made them 1.7x (M4, 2026-12-31) and 1.8-1.9x before; the page measured
+  // 1.0x against both this frame and a browser without the extension. Timing
+  // against a separate browser read 1.5-1.6x on CI.
+  //
+  // Each side's best round, compared, failed twice on CI (2027-01-02) with no
+  // cost in the code: CI's rounds vary up to 3x, and the frame had one round
+  // 20-30% faster than any other while the page didn't (26.3 ms against 16.4,
+  // 30.4 against 19.0). Those runs' traces give 1.13 and 1.26 as the median
+  // pair ratio. Over 34 CI runs best against best read 0.64-1.60 (median 1.10),
+  // the frame the slower side in 12. With every copy walked the median pair
+  // ratio read 1.70-1.90 in 10 of 10 runs (M4).
   const run = `(() => {
     const src = document.createElement("div");
     src.innerHTML = "<ul>" + "<li><a href='#'>x</a><span>y</span></li>".repeat(20) + "</ul>";
@@ -583,17 +592,19 @@ test("copying nodes costs about what it costs without the extension", async ({
   const frame = page.frames().find((f) => f.url().startsWith(server.crossOrigin));
   if (!frame) throw new Error("no cross-origin frame");
   const where = [page.mainFrame(), frame];
-  const best = [Infinity, Infinity];
-  for (let i = 0; i < 11; i++) {
-    for (const k of i % 2 ? [1, 0] : [0, 1]) {
-      best[k] = Math.min(best[k], await where[k].evaluate<number>(run));
-    }
+  const ratios: number[] = [];
+  for (let i = 0; i < 21; i++) {
+    const ms = [0, 0];
+    for (const k of i % 2 ? [1, 0] : [0, 1]) ms[k] = await where[k].evaluate<number>(run);
+    ratios.push(ms[0] / ms[1]);
   }
+  ratios.sort((a, b) => a - b);
+  const median = ratios[10];
   test.info().annotations.push({
     type: "timing",
-    description: `${best[0].toFixed(1)} ms (${best[1].toFixed(1)} in the cross-origin frame)`,
+    description: `${median.toFixed(2)}x the cross-origin frame, median of 21 pairs (${ratios[0].toFixed(2)}-${ratios[20].toFixed(2)})`,
   });
-  expect(best[0]).toBeLessThan(1.5 * best[1]);
+  expect(median).toBeLessThan(1.5);
 });
 test("a javascript: frame in a detached closed shadow tree, attached after 70 others", async ({
   context,

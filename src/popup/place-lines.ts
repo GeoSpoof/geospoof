@@ -13,6 +13,7 @@
  */
 import type { Location, LocationName } from "@/shared/types/settings";
 import { t } from "./i18n";
+import { trackSettingsWrite } from "./settings";
 
 export interface PlaceLines {
   /** The first line, or null for a place with no name ("Custom Location"). */
@@ -99,12 +100,12 @@ export function wireShowAddressToggle(): void {
   toggle.addEventListener("change", () => {
     const enabled = toggle.checked;
     if (shown) renderPlace(shown.location, shown.name, enabled);
-    void browser.runtime
-      .sendMessage({ type: "SET_SHOW_ADDRESS", payload: { enabled } })
-      .catch((error: unknown) => {
-        console.error("Failed to save Show full address:", error);
-        toggle.checked = !enabled;
-        if (shown) renderPlace(shown.location, shown.name, !enabled);
-      });
+    void trackSettingsWrite(
+      browser.runtime.sendMessage({ type: "SET_SHOW_ADDRESS", payload: { enabled } })
+    ).catch((error: unknown) => {
+      console.error("Failed to save Show full address:", error);
+      toggle.checked = !enabled;
+      if (shown) renderPlace(shown.location, shown.name, !enabled);
+    });
   });
 }
