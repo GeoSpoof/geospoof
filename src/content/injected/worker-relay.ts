@@ -382,10 +382,14 @@ ${COMPOSE_DATA_SOURCE}
       m[ack] = 1;
       payload = "postMessage(" + JSON.stringify(m) + ");" + payload;
     }
+    // The page's strict code stays strict behind the payload.
+    if (payload) {
+      payload = __gsStrictPrologue(src.kind === "blob" ? src.blob : __gsDecodeData(src.url)) + payload;
+    }
     if (src.kind === "blob") {
       return URL.createObjectURL(
         payload
-          ? new Blob([payload + "\\n", src.blob], { type: "application/javascript" })
+          ? new Blob([payload + "\\n", __gsWithoutHashbang(src.blob)], { type: "application/javascript" })
           : src.blob
       );
     }
@@ -399,7 +403,7 @@ ${COMPOSE_DATA_SOURCE}
       var decoded = __gsDecodeData(src.url);
       if (decoded === null) return __gsUnloadableData;
       return URL.createObjectURL(
-        new Blob([payload + "\\n" + decoded], { type: "application/javascript" })
+        new Blob([payload + "\\n" + __gsWithoutHashbang(decoded)], { type: "application/javascript" })
       );
     }
     return src.url;

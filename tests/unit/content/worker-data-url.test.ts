@@ -19,6 +19,7 @@ import {
   decodeDataUrl,
   inlineHref,
   parseScriptUrl,
+  withoutHashbang,
 } from "@/content/injected/worker-data-url";
 
 type Compose = (url: string, payload: string) => string | null;
@@ -134,6 +135,27 @@ describe("__gsComposeData", () => {
     const pageText = await decode(page);
     expect(pageText).toBe('var a = "50%"; var b = "A%zz"; var c = "é日本"; postMessage(a)');
     expect(await decode(composed as string)).toBe(PAYLOAD + "\n" + pageText);
+  });
+
+  test("a leading hashbang is written as a comment behind the payload (percent, base64, byte order mark)", async () => {
+    const rest = '/usr/bin/env node\n"use strict"; postMessage(1)';
+    const bytes = "#!" + rest;
+    for (const page of [
+      "data:text/javascript," + encodeURIComponent(bytes),
+      "data:text/javascript,%23!" + encodeURIComponent(rest),
+      "data:text/javascript,%EF%BB%BF" + encodeURIComponent(bytes),
+      "data:text/javascript;base64," + btoa(bytes),
+      "data:text/javascript;base64," + btoa("\xEF\xBB\xBF" + bytes),
+    ]) {
+      expect(await decode(page)).toBe(bytes);
+      expect(await decode(compose(page, PAYLOAD) as string)).toBe(PAYLOAD + "\n//" + rest);
+    }
+    // Anywhere but the very start, "#!" is the page's own text.
+    const later = "data:text/javascript," + encodeURIComponent(" #!x");
+    expect(await decode(compose(later, PAYLOAD) as string)).toBe(PAYLOAD + "\n #!x");
+    expect(withoutHashbang("#!x\ny")).toBe("//x\ny");
+    expect(withoutHashbang(" #!x")).toBe(" #!x");
+    expect(withoutHashbang("#")).toBe("#");
   });
 
   test("base64 body: decodes to the same bytes, printable bytes kept literally", async () => {
