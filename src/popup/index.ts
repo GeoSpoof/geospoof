@@ -24,6 +24,7 @@ import { restoreFiltersDraft } from "./drafts";
 import { showPopupView, wireSettingsNav, renderSettingsBackLabel } from "./views";
 import { initSettingsRows } from "./settings-rows";
 import { wireInfoButtons } from "./settings-captions";
+import { wireWebrtcInfo } from "./webrtc-info";
 import { SUPPORTED_UI_LOCALES, resolveUiLocale } from "@/shared/i18n/locales";
 
 // --- Location setting ---
@@ -556,6 +557,9 @@ document.addEventListener("click", (e: Event) => {
   }
 });
 
+// WebRTC Protection ⓘ: its text for this build, and the same tap-to-toggle.
+// Runs at module evaluation, before DOMContentLoaded's applyI18n() fills it in.
+wireWebrtcInfo();
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
   document.body.classList.add("loaded");

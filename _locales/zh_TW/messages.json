@@ -325,6 +325,18 @@
     "message": "WebRTC 保護",
     "description": "Label for the toggle that enables WebRTC IP leak protection."
   },
+  "webrtc_infoAriaLabel": {
+    "message": "關於「WebRTC 保護」的更多資訊",
+    "description": "Accessible label on the ⓘ next to the WebRTC Protection switch."
+  },
+  "webrtc_tooltip": {
+    "message": "防止網站透過 WebRTC 取得你的 IP 位址。WebRTC 是網頁視訊通話和語音通話所用的瀏覽器功能。開啟期間，這類通話無法接通，需要通話時請關閉。它不會向你造訪的網站隱藏你的 IP 位址：這需要 VPN。",
+    "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
+  },
+  "webrtc_tooltipGeoSpoofBrowser": {
+    "message": "開啟 Firefox 內建的 WebRTC 設定。只有在瀏覽器透過代理伺服器連線時，它才會隱藏你的 IP 位址。VPN App 不算代理伺服器。沒有代理伺服器時，網站仍可透過 WebRTC 看到你的 IP 位址，以及你的裝置在區域網路中的位址，而關閉此開關時這個位址是隱藏的。若要隱藏 IP 位址，請使用 VPN：網站看到的將是 VPN 的位址。",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+  },
   "toggle_preserveGeoPrompt": {
     "message": "保留位置權限提示",
     "description": "Label for the toggle that makes GeoSpoof show the browser's native geolocation permission prompt (and only substitute the spoofed location after the user allows) instead of silently auto-granting it to every site."
