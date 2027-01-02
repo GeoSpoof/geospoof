@@ -382,6 +382,10 @@ ${COMPOSE_DATA_SOURCE}
       m[ack] = 1;
       payload = "postMessage(" + JSON.stringify(m) + ");" + payload;
     }
+    // The page's strict code stays strict behind the payload.
+    if (payload) {
+      payload = __gsStrictPrologue(src.kind === "blob" ? src.blob : __gsDecodeData(src.url)) + payload;
+    }
     if (src.kind === "blob") {
       return URL.createObjectURL(
         payload

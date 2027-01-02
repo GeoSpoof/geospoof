@@ -34,6 +34,7 @@ import {
   ObjectGetOwnPropertyDescriptor,
   StringFromCharCode,
   createProxy,
+  functionToString,
   nativeCall,
   stringCharCodeAt,
   stringIndexOf,
@@ -42,6 +43,7 @@ import {
   textDecoderDecode,
   urlHref,
 } from "@/shared/intrinsics";
+import { usesStrict } from "@/shared/use-strict";
 
 /**
  * Longest composed URL, measured after URL parsing, that the composer returns
@@ -280,6 +282,10 @@ export function decodeDataUrl(url: string): string | null {
  * - `__gsDataUrlFits(url)`: whether the parsed URL is at most
  *   {@link DATA_URL_LIMIT} characters long.
  * - `__gsUnloadableData`: {@link UNLOADABLE_DATA_URL}.
+ * - `__gsStrictPrologue(source)`: `"use strict";` and a newline when `source`
+ *   (the page's classic worker code, a string or a Blob) starts with a Use
+ *   Strict Directive ({@link usesStrict}), else "". A composed classic worker
+ *   starts with it, so the page's code keeps its mode behind the payload.
  *
  * Text is built in chunks joined once, so the cost stays linear in every
  * engine. No name here is one of the `WORKER_WRAPPER` placeholders, because it
@@ -288,6 +294,37 @@ export function decodeDataUrl(url: string): string | null {
 export const COMPOSE_DATA_SOURCE = `
 var __gsInlineHref, __gsResolveUrl, __gsDecodeData, __gsComposeData, __gsDataUrlFits;
 var __gsUnloadableData = "data:text/javascript;base64,=";
+var __gsStrictPrologue = (function () {
+  var usesStrict = (${functionToString(usesStrict)});
+  var apply = Reflect.apply, construct = Reflect.construct;
+  var charCodeAt = String.prototype.charCodeAt;
+  function code(s, i) { return apply(charCodeAt, s, [i]); }
+  var Reader = typeof FileReaderSync === "function" ? FileReaderSync : null;
+  var readText = Reader ? Reader.prototype.readAsText : null;
+  var BlobProto = typeof Blob === "function" ? Blob.prototype : null;
+  var slice = BlobProto ? BlobProto.slice : null;
+  var sizeDescriptor = BlobProto ? Object.getOwnPropertyDescriptor(BlobProto, "size") : undefined;
+  var sizeOf = sizeDescriptor ? sizeDescriptor.get : null;
+  var DIRECTIVE = '"use strict";\\n';
+  return function (source) {
+    try {
+      if (source === null || source === undefined) return "";
+      if (typeof source === "string") return usesStrict(source, code, true) ? DIRECTIVE : "";
+      if (!readText || !slice || !sizeOf) return "";
+      var size = apply(sizeOf, source, []);
+      // A prefix is usually enough; read more only when it isn't.
+      for (var length = 4096; ; length *= 16) {
+        var complete = length >= size;
+        var part = complete ? source : apply(slice, source, [0, length]);
+        var strict = usesStrict(apply(readText, construct(Reader, []), [part]), code, complete);
+        if (strict !== undefined) return strict ? DIRECTIVE : "";
+        if (complete) return "";
+      }
+    } catch (x) {
+      return "";
+    }
+  };
+})();
 (function () {
   var apply = Reflect.apply, construct = Reflect.construct;
   var defineProperty = Object.defineProperty, create = Object.create;
