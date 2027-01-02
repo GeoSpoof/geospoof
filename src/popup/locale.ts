@@ -38,6 +38,7 @@ import { canonicalizeTag, engineSupportsLocale } from "@/shared/locale/resolver"
 import { LOCALE_SUGGESTIONS, endonymForTag, labelForTag } from "./locale-suggestions";
 import { isCustomValueDirty, setRowLocked, syncValueRow } from "./settings-rows";
 import { setCaptionActive } from "./settings-captions";
+import { trackSettingsWrite } from "./settings";
 
 /** The dropdown options, matching the `value` attributes in popup.html. */
 export type LocaleOption = "off" | "match" | "custom";
@@ -223,7 +224,7 @@ async function sendLocaleSpoofing(setting: LocaleSpoofing): Promise<void> {
     payload: { localeSpoofing: setting },
   };
   try {
-    await browser.runtime.sendMessage(message);
+    await trackSettingsWrite(browser.runtime.sendMessage(message));
   } catch (error: unknown) {
     console.error("Failed to set reported language:", error);
   }

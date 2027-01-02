@@ -4,7 +4,12 @@
  */
 
 import type { GeocodeResponse } from "@/shared/types/messages";
-import { loadSettings, requestSettings, applyTheme, trackSettingsWrite } from "./settings";
+import {
+  loadSettings,
+  requestSettingsAfterWrites,
+  applyTheme,
+  trackSettingsWrite,
+} from "./settings";
 import { closeOnboarding } from "./onboarding";
 import { displaySearchResults } from "./search";
 import { announce } from "./announce";
@@ -338,7 +343,7 @@ async function deactivateVpnSyncMode(): Promise<void> {
   setInputModePressed("searchModeTab", "coordsModeTab");
 
   try {
-    await browser.runtime.sendMessage({ type: "DISABLE_VPN_SYNC" });
+    await trackSettingsWrite(browser.runtime.sendMessage({ type: "DISABLE_VPN_SYNC" }));
   } catch {
     // Best-effort
   }
@@ -391,10 +396,12 @@ document.getElementById("debugLoggingToggle")?.addEventListener("change", (e: Ev
 
   void (async () => {
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_DEBUG_LOGGING",
-        payload: { enabled },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_DEBUG_LOGGING",
+          payload: { enabled },
+        })
+      );
     } catch (error: unknown) {
       console.error("Failed to set debug logging:", error);
       target.checked = !enabled;
@@ -412,10 +419,12 @@ document.getElementById("verbosityLevel")?.addEventListener("change", (e: Event)
 
   void (async () => {
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_VERBOSITY_LEVEL",
-        payload: { level },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_VERBOSITY_LEVEL",
+          payload: { level },
+        })
+      );
     } catch (error: unknown) {
       console.error("Failed to set verbosity level:", error);
     }
@@ -431,10 +440,12 @@ document.getElementById("themeSelect")?.addEventListener("change", (e: Event) =>
 
   void (async () => {
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_THEME",
-        payload: { theme },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_THEME",
+          payload: { theme },
+        })
+      );
     } catch (error: unknown) {
       console.error("Failed to save theme:", error);
     }
@@ -450,10 +461,12 @@ document.getElementById("languageSelect")?.addEventListener("change", (e: Event)
   void (async () => {
     // Persist first so the reload below restores the just-picked value.
     try {
-      await browser.runtime.sendMessage({
-        type: "SET_UI_LANGUAGE",
-        payload: { language: value },
-      });
+      await trackSettingsWrite(
+        browser.runtime.sendMessage({
+          type: "SET_UI_LANGUAGE",
+          payload: { language: value },
+        })
+      );
     } catch (error: unknown) {
       console.error("Failed to save UI language:", error);
     }
@@ -685,7 +698,10 @@ document.addEventListener("DOMContentLoaded", () => {
  * extra work and no flash.
  */
 async function initPopupSettings(): Promise<void> {
-  const settings = await requestSettings();
+  // A snapshot, so loadSettings() reads again if a control was changed and
+  // written after this read (the user can click before the popup has loaded).
+  const snapshot = await requestSettingsAfterWrites();
+  const { settings } = snapshot;
 
   if (settings.uiLanguage) {
     await initI18n(resolveUiLocale(settings.uiLanguage, browserUiLanguage()));
@@ -695,7 +711,7 @@ async function initPopupSettings(): Promise<void> {
     localizeWebsiteLinks(resolveUiLocale(settings.uiLanguage, browserUiLanguage()));
   }
 
-  await loadSettings(settings);
+  await loadSettings(snapshot);
 
   // Bring back an unfinished Filters screen or editor kept for this site (S7).
   const proLocked = __SAFARI__ && settings.proFeaturesBlocked === true;

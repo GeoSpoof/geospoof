@@ -4,7 +4,7 @@
  */
 
 import type { SyncVpnSuccessResponse, SyncVpnErrorResponse } from "@/shared/types/messages";
-import { loadSettings } from "./settings";
+import { loadSettings, trackSettingsWrite } from "./settings";
 import { t } from "./i18n";
 
 /**
@@ -18,10 +18,14 @@ export async function handleVpnSync(forceRefresh: boolean): Promise<void> {
   try {
     console.log("[POPUP-VPN] Sending SYNC_VPN message, forceRefresh:", forceRefresh);
     const sendStart = Date.now();
-    const response = (await browser.runtime.sendMessage({
-      type: "SYNC_VPN",
-      payload: { forceRefresh },
-    })) as SyncVpnSuccessResponse | SyncVpnErrorResponse;
+    // Tracked: the sync stores vpnSyncEnabled only once it has the location,
+    // so a reload before that would turn the switch back off.
+    const response = (await trackSettingsWrite(
+      browser.runtime.sendMessage({
+        type: "SYNC_VPN",
+        payload: { forceRefresh },
+      })
+    )) as SyncVpnSuccessResponse | SyncVpnErrorResponse;
     console.log("[POPUP-VPN] Response received in", Date.now() - sendStart, "ms:", response);
 
     if ("error" in response) {
