@@ -76,6 +76,7 @@
 
 import {
   JSONStringify,
+  functionToString,
   NativeBlob,
   NativeMap,
   NativeObject,
@@ -141,9 +142,9 @@ import {
 } from "./worker-data-url";
 import { usesStrict } from "@/shared/use-strict";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
+import { isJavaScriptMimeType as isJavaScriptMimeTypeIn } from "@/shared/js-mime";
 import { announceFetch } from "./channel";
 import {
-  JS_MIME_ESSENCES,
   installWorkletPatchingOn,
   nativeRevokeObjectURL,
   patchedModuleWorkerUrl,
@@ -727,29 +728,16 @@ function nestedBlobFor(url) {
   var isScriptURL = trustedTypesFactory && trustedTypesFactory.isScriptURL;
   var nestedCore = __SPOOF_CORE__;
   var nestedWrapperTemplate = __NESTED_WRAPPER_TEMPLATE__;
-  var toLowerCase = __uncurry(String.prototype.toLowerCase);
   var charCodeAt = __uncurry(String.prototype.charCodeAt);
   var blobTypeGetter = typeof Blob === "function"
     ? __i_objectGetOwnPropertyDescriptor(Blob.prototype, "type")
     : undefined;
   var blobTypeOf = blobTypeGetter && blobTypeGetter.get ? __uncurry(blobTypeGetter.get) : function() { return null; };
-  // The essences a browser runs as a module script (JS_MIME_ESSENCES in
-  // worklet-patching.ts, where isJavaScriptMimeType is the twin of this).
-  var jsMimeEssences = ${JSONStringify(JS_MIME_ESSENCES)};
-  function isStrippable(code) {
-    return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
-  }
+  // Whether a type names JavaScript as the browser decides it for a script
+  // (src/shared/js-mime.ts, which the page's wrappers use too).
+  var isJavaScriptMimeTypeIn = (${functionToString(isJavaScriptMimeTypeIn)});
   function isJavaScriptMimeType(type) {
-    var semi = __i_stringIndexOf(type, ";");
-    var end = semi === -1 ? type.length : semi;
-    var start = 0;
-    while (start < end && isStrippable(charCodeAt(type, start))) start++;
-    while (end > start && isStrippable(charCodeAt(type, end - 1))) end--;
-    var essence = toLowerCase(__i_stringSubstring(type, start, end));
-    for (var i = 0; i < jsMimeEssences.length; i++) {
-      if (jsMimeEssences[i] === essence) return true;
-    }
-    return false;
+    return isJavaScriptMimeTypeIn(type, charCodeAt);
   }
 
   function buildNestedPayload(originalUrl) {

@@ -34,30 +34,28 @@
  *   - `Sec-Fetch-Dest: serviceworker` — `navigator.serviceWorker.register(url)`
  *   - `Sec-Fetch-Dest: script`        — plain `<script src="...">` tags
  *
- * Headers are available in `onBeforeSendHeaders`, which fires after
- * `onBeforeRequest` but before the request hits the network — and
- * well before any response body arrives. So the classification is
- * always available by the time `filter.ondata` starts firing.
+ * Headers are available in `onBeforeSendHeaders`, which fires before the
+ * request hits the network, so a request is classified before any response
+ * arrives.
  *
- * ## Two-stage filter flow
+ * ## Two-stage flow
  *
- *   1. `onBeforeRequest` — attach a `filterResponseData` filter to
- *      every script request, park state keyed by `requestId`, mark
- *      decision as "pending". This is required because Firefox's
- *      optimized script byte cache only honours filters attached in
- *      `onBeforeRequest`; attaching later silently no-ops for scripts.
+ *   1. `onBeforeSendHeaders` — read `Sec-Fetch-Dest` and record a worker
+ *      request (worker / sharedworker) the page's settings patch, keyed by
+ *      `requestId`, with the page it's for. Falls back to the URL allowlist
+ *      (populated by the content-script `ANNOUNCE_WORKER_FETCH` handshake)
+ *      when the header is absent — defensive belt-and-braces.
  *
- *   2. `onBeforeSendHeaders` — read `Sec-Fetch-Dest`, set the state's
- *      decision to either "patch" (worker / sharedworker /
- *      serviceworker) or "pass" (anything else, including regular
- *      `<script>` tags). Falls back to the URL allowlist (populated
- *      by the content-script `ANNOUNCE_WORKER_FETCH` handshake) when
- *      the header is absent — defensive belt-and-braces.
- *
- *   3. `filter.ondata` / `filter.onstop`
- *      - "patch": buffer all chunks, then emit payload + body + close
- *      - "pass":  write each chunk straight through, close at stop
- *      - "pending" (never arrived): default to pass-through
+ *   2. `onHeadersReceived` — for a recorded request whose response is one
+ *      Firefox runs as a worker script (a 2xx with a JavaScript MIME type),
+ *      attach the `filterResponseData` filter: buffer the body, then emit
+ *      payload + body + close at `onstop`. A redirect or a `304` keeps the
+ *      record for the response that follows (the cached `200` Firefox reports
+ *      after a `304`). Every other response gets no filter, so Firefox handles
+ *      it exactly as it would without the extension: it refuses a worker
+ *      script of another type with an `error` event, which a filter attached
+ *      earlier kept from ever arriving, and a `<script>` never gets a filter,
+ *      so its own checks (`X-Content-Type-Options: nosniff`) apply as usual.
  *
  * ## Why this replaced the announce-only approach
  *
@@ -77,9 +75,9 @@
  *
  * ## Scope of URLs we touch
  *
- * Every http(s) request with `type: "script"`. The filter attaches
- * to all of them but only prepends bytes for the ones tagged as
- * worker-like. Buffer memory is released on `close()` / `disconnect()`.
+ * Every http(s) request with `type: "script"` is classified; a filter is
+ * attached only to the worker script responses we patch. Buffer memory is
+ * released at `onstop`.
  *
  * ## Limitations
  *
@@ -111,8 +109,8 @@
  *   5. **Full-response buffering for patched scripts** — We hold the
  *      entire body in memory before writing it back out, because the
  *      payload has to come first. Worker scripts are usually small
- *      (< 1 MB) so the RSS hit is bounded. Pass-through scripts are
- *      streamed chunk-by-chunk with no buffering.
+ *      (< 1 MB) so the RSS hit is bounded. Every other script gets no
+ *      filter at all.
  */
 
 import type { Settings } from "@/shared/types/settings";
@@ -131,6 +129,7 @@ import { resolveSiteSettings } from "@/shared/utils/site-locations";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { currentSiteGroups } from "./site-groups-store";
+import { isJavaScriptMimeType } from "@/shared/js-mime";
 
 const logger = createLogger("BG");
 
@@ -164,14 +163,6 @@ interface HttpHeader {
 /** Shape of `browser.webRequest` that we touch. */
 interface WebRequestWithFilter {
   filterResponseData?: (requestId: string) => StreamFilter;
-  onBeforeRequest?: {
-    addListener: (
-      listener: (details: WebRequestDetails) => void | Promise<void>,
-      filter: { urls: string[]; types: string[] },
-      extraInfoSpec?: string[]
-    ) => void;
-    removeListener: (listener: (details: WebRequestDetails) => void | Promise<void>) => void;
-  };
   onBeforeSendHeaders?: {
     addListener: (
       listener: (details: WebRequestDetailsWithHeaders) => void,
@@ -179,6 +170,21 @@ interface WebRequestWithFilter {
       extraInfoSpec?: string[]
     ) => void;
     removeListener: (listener: (details: WebRequestDetailsWithHeaders) => void) => void;
+  };
+  onHeadersReceived?: {
+    addListener: (
+      listener: (details: WebResponseDetails) => void,
+      filter: { urls: string[]; types: string[] },
+      extraInfoSpec?: string[]
+    ) => void;
+    removeListener: (listener: (details: WebResponseDetails) => void) => void;
+  };
+  onErrorOccurred?: {
+    addListener: (
+      listener: (details: WebRequestDetails) => void,
+      filter: { urls: string[]; types: string[] }
+    ) => void;
+    removeListener: (listener: (details: WebRequestDetails) => void) => void;
   };
 }
 
@@ -220,28 +226,22 @@ interface WebRequestDetails {
 interface WebRequestDetailsWithHeaders extends WebRequestDetails {
   requestHeaders?: HttpHeader[];
 }
+interface WebResponseDetails extends WebRequestDetails {
+  statusCode?: number;
+  responseHeaders?: HttpHeader[];
+}
 
 // ── State ────────────────────────────────────────────────────────────
 
 /**
- * Decision state for a single in-flight script request.
- *
- *   - "pending": filter attached, header classification not yet known.
- *     Buffers any ondata chunks that arrive in this window (rare —
- *     onBeforeSendHeaders normally fires before response body).
- *   - "patch": `Sec-Fetch-Dest` identified as a worker variant (or the
- *     URL was on the announce allowlist). Accumulate body, emit
- *     payload + body + close at onstop.
- *   - "pass": Identified as a regular `<script>` tag. Write each
- *     chunk straight through on ondata, close at onstop.
+ * Classification of a script request: "patch" for a worker script the page's
+ * settings patch (`Sec-Fetch-Dest` names a worker variant, or the URL was on
+ * the announce allowlist), "pass" for anything else, including `<script>`.
  */
-type Decision = "pending" | "patch" | "pass";
-
+type Decision = "patch" | "pass";
+/** A worker request classified "patch", waiting for its response's headers. */
 interface PendingRequest {
-  filter: StreamFilter;
   url: string;
-  decision: Decision;
-  chunks: Uint8Array[];
   /**
    * The worker's top-level page (`resolveWorkerPageUrl`), recorded at
    * classification. `onstop` builds the payload against it so a worker on a
@@ -257,7 +257,7 @@ interface PendingRequest {
   untied?: { thirdParty: boolean | undefined };
 }
 
-/** Map from requestId to the active filter + decision state. */
+/** Worker requests to patch, by requestId, from classification until their response. */
 const pending = new Map<string, PendingRequest>();
 
 /**
@@ -276,8 +276,9 @@ export const tabPageUrlCache = new Map<number, string>();
  */
 let tabCacheSeeded = false;
 
-let beforeRequestListener: ((details: WebRequestDetails) => void) | null = null;
 let beforeSendHeadersListener: ((details: WebRequestDetailsWithHeaders) => void) | null = null;
+let headersReceivedListener: ((details: WebResponseDetails) => void) | null = null;
+let errorListener: ((details: WebRequestDetails) => void) | null = null;
 
 /**
  * Cached settings snapshot. Refreshed on every settings change and
@@ -785,34 +786,60 @@ function classifyRequest(details: WebRequestDetailsWithHeaders): Decision {
 // ── Listeners ────────────────────────────────────────────────────────
 
 /**
- * onBeforeRequest: attach a filter to every script request so it's
- * in place before Firefox's optimized script byte cache kicks in.
- * The decision to actually modify bytes is deferred to
- * onBeforeSendHeaders where Sec-Fetch-Dest is visible.
+ * onBeforeSendHeaders: classify the request via `Sec-Fetch-Dest` (or the
+ * allowlist fallback) and record a worker request to patch. Non-blocking —
+ * we only read headers. A redirect runs this again for the new URL, which
+ * replaces or drops the record.
  */
-function onBeforeWorkerRequest(details: WebRequestDetails): void {
-  // Short-circuits in order of cheapness.
-
-  // 1. Settings not yet loaded.
-  if (!cachedSettings) return;
-
-  // 2. Spoofing disabled — nothing to prepend, don't bother attaching.
-  if (!cachedSettings.enabled) return;
-
-  // 3. No timezone configured, neither main nor any site location's.
+function onBeforeWorkerSendHeaders(details: WebRequestDetailsWithHeaders): void {
+  pending.delete(details.requestId);
+  // Short-circuits in order of cheapness: settings not yet loaded, spoofing
+  // off, no timezone (neither main nor any site location's), not http(s).
+  // data:/blob: workers are the content-script wrapper's; webRequest doesn't
+  // see them.
+  if (!cachedSettings || !cachedSettings.enabled) return;
   if (!hasWorkerTimezoneSource(cachedSettings)) return;
-
-  // 4. Only http(s) scripts — data:/blob: are handled by the content-
-  //    script constructor wrapper, webRequest doesn't see them.
-  if (details.type !== "script") return;
-  if (!/^https?:\/\//.test(details.url)) return;
-
+  if (details.type !== "script" || !/^https?:\/\//.test(details.url)) return;
+  const decision = classifyRequest(details);
   if (cachedSettings.debugLogging) {
+    const dest = readSecFetchDest(details.requestHeaders) ?? "(absent)";
     logger.debug(
-      `[worker-filter] attach filter: url=${details.url} requestId=${details.requestId}`
+      `[worker-filter] classify: requestId=${details.requestId} sec-fetch-dest=${dest} decision=${decision} url=${details.url}`
     );
   }
-
+  if (decision !== "patch") return;
+  pending.set(details.requestId, {
+    url: details.url,
+    pageUrl: resolveWorkerPageUrl(details),
+    untied: isTopLevelReported(details) ? undefined : { thirdParty: details.thirdParty },
+  });
+}
+/** Every `Content-Type` value among `headers`, joined with ", " as Fetch combines them. */
+function contentTypeValue(headers: HttpHeader[] | undefined): string {
+  const values: string[] = [];
+  for (const h of headers ?? []) {
+    if (h.name.toLowerCase() === "content-type") values.push(h.value ?? "");
+  }
+  return values.join(", ");
+}
+/**
+ * onHeadersReceived: attach the filter to a recorded worker request whose
+ * response Firefox will run as a worker script, a 2xx with a JavaScript MIME
+ * type. A redirect or a `304` keeps the record for the response that follows.
+ * Anything else is left without a filter, for Firefox to handle as it would
+ * without the extension (a filter holding a response Firefox refuses keeps
+ * its `error` event from ever reaching the page).
+ */
+function onWorkerHeadersReceived(details: WebResponseDetails): void {
+  const state = pending.get(details.requestId);
+  if (!state) return;
+  const status = details.statusCode ?? 0;
+  if (status === 304 || (status >= 300 && status < 400)) return;
+  pending.delete(details.requestId);
+  if (status < 200 || status >= 300) return;
+  if (!isJavaScriptMimeType(contentTypeValue(details.responseHeaders), (v, i) => v.charCodeAt(i))) {
+    return;
+  }
   let filter: StreamFilter;
   try {
     const wr = browser.webRequest as unknown as WebRequestWithFilter;
@@ -825,26 +852,10 @@ function onBeforeWorkerRequest(details: WebRequestDetails): void {
     );
     return;
   }
-
-  const state: PendingRequest = {
-    filter,
-    url: details.url,
-    decision: "pending",
-    chunks: [],
-  };
-  pending.set(details.requestId, state);
-
+  const chunks: Uint8Array[] = [];
   filter.ondata = (event) => {
     try {
-      if (state.decision === "pass") {
-        // Pass-through path: stream chunks straight to the browser
-        // with zero buffering.
-        filter.write(event.data);
-        return;
-      }
-      // "patch" or "pending" — hold bytes until we're sure. onstop
-      // will flush in the correct order once the decision is final.
-      state.chunks.push(new Uint8Array(event.data));
+      chunks.push(new Uint8Array(event.data));
     } catch (err) {
       logger.warn(
         `[worker-filter] ondata threw for ${state.url}:`,
@@ -855,53 +866,39 @@ function onBeforeWorkerRequest(details: WebRequestDetails): void {
       } catch {
         /* cleanup never masks primary failure */
       }
-      pending.delete(details.requestId);
     }
   };
-
   filter.onstop = () => {
     try {
-      if (state.decision === "patch") {
-        // Build payload fresh so any concurrent timezone change
-        // (rare, but possible mid-flight) is reflected in the next
-        // completed worker script. The timezone and locale are resolved
-        // for the initiating page from the same snapshot, so a worker
-        // script gets the identical zone and Reported Language its page
-        // realm does (including a site location's).
-        // A worker whose top-level page Firefox didn't report keeps a site
-        // location only when the open tabs pin it down.
-        const payload = cachedSettings
-          ? workerPayloadFor(cachedSettings, state.pageUrl, {
-              withoutSiteLocation:
-                state.untied !== undefined &&
-                !untiedRequestKeepsSiteLocation(
-                  cachedSettings,
-                  state.pageUrl,
-                  state.untied.thirdParty
-                ),
-            })
-          : "";
-        if (payload) {
-          if (cachedSettings?.debugLogging) {
-            logger.info(`[worker-filter] patching worker script: ${state.url}`);
-          }
-          filter.write(new TextEncoder().encode(payload));
+      // Build payload fresh so any concurrent timezone change
+      // (rare, but possible mid-flight) is reflected in the next
+      // completed worker script. The timezone and locale are resolved
+      // for the initiating page from the same snapshot, so a worker
+      // script gets the identical zone and Reported Language its page
+      // realm does (including a site location's).
+      // A worker whose top-level page Firefox didn't report keeps a site
+      // location only when the open tabs pin it down.
+      const payload = cachedSettings
+        ? workerPayloadFor(cachedSettings, state.pageUrl, {
+            withoutSiteLocation:
+              state.untied !== undefined &&
+              !untiedRequestKeepsSiteLocation(
+                cachedSettings,
+                state.pageUrl,
+                state.untied.thirdParty
+              ),
+          })
+        : "";
+      if (payload) {
+        if (cachedSettings?.debugLogging) {
+          logger.info(`[worker-filter] patching worker script: ${state.url}`);
         }
-        for (const chunk of state.chunks) {
-          filter.write(chunk);
-        }
-        filter.close();
-      } else if (state.decision === "pass") {
-        // ondata already wrote chunks through; just close.
-        filter.close();
-      } else {
-        // Decision never arrived — treat as pass-through. Flush any
-        // buffered chunks so the browser sees the original response.
-        for (const chunk of state.chunks) {
-          filter.write(chunk);
-        }
-        filter.close();
+        filter.write(new TextEncoder().encode(payload));
       }
+      for (const chunk of chunks) {
+        filter.write(chunk);
+      }
+      filter.close();
     } catch (err) {
       logger.warn(
         `[worker-filter] onstop threw for ${state.url}:`,
@@ -914,11 +911,9 @@ function onBeforeWorkerRequest(details: WebRequestDetails): void {
       }
     } finally {
       // Release buffer memory as soon as the request is done.
-      state.chunks.length = 0;
-      pending.delete(details.requestId);
+      chunks.length = 0;
     }
   };
-
   filter.onerror = () => {
     // Browser-side failure (e.g. SRI hash mismatch, request aborted,
     // tab closed). The browser falls through to its default handling
@@ -926,51 +921,13 @@ function onBeforeWorkerRequest(details: WebRequestDetails): void {
     // un-flush, but the filter infrastructure stops waiting on us.
     const reason = filter.error || "(no reason reported)";
     logger.warn(`[worker-filter] filter error for ${state.url}: ${reason}`);
-    state.chunks.length = 0;
-    pending.delete(details.requestId);
+    chunks.length = 0;
   };
 }
-
-/**
- * onBeforeSendHeaders: classify the request via `Sec-Fetch-Dest` (or
- * the allowlist fallback) and record the decision so `ondata` /
- * `onstop` know what to do. Non-blocking — we only read headers.
- */
-function onBeforeWorkerSendHeaders(details: WebRequestDetailsWithHeaders): void {
-  const state = pending.get(details.requestId);
-  if (!state) return;
-
-  const decision = classifyRequest(details);
-  state.decision = decision;
-  state.pageUrl = resolveWorkerPageUrl(details);
-  state.untied = isTopLevelReported(details) ? undefined : { thirdParty: details.thirdParty };
-
-  if (cachedSettings?.debugLogging) {
-    const dest = readSecFetchDest(details.requestHeaders) ?? "(absent)";
-    logger.debug(
-      `[worker-filter] classify: requestId=${details.requestId} sec-fetch-dest=${dest} decision=${decision} url=${details.url}`
-    );
-  }
-
-  // If classification flipped to "pass" after data already started
-  // buffering (rare corner case when response body races the header
-  // event), flush the buffered chunks through so the browser doesn't
-  // see a truncated script.
-  if (decision === "pass" && state.chunks.length > 0) {
-    try {
-      for (const chunk of state.chunks) {
-        state.filter.write(chunk);
-      }
-    } catch (err) {
-      logger.warn(
-        `[worker-filter] pass-through flush threw for ${state.url}:`,
-        err instanceof Error ? err.message : String(err)
-      );
-    }
-    state.chunks.length = 0;
-  }
+/** onErrorOccurred: drop the record of a request that failed before its response. */
+function onWorkerRequestError(details: WebRequestDetails): void {
+  pending.delete(details.requestId);
 }
-
 // ── Tab lifecycle listeners ──────────────────────────────────────────
 
 /**
@@ -1022,57 +979,45 @@ function onTabRemoved(tabId: number): void {
  * `initialize()`.
  */
 export async function installWorkerRequestFilter(): Promise<void> {
-  if (beforeRequestListener) return;
-
+  if (beforeSendHeadersListener) return;
   if (!isWorkerFilterSupported()) {
     logger.debug("[worker-filter] filterResponseData not supported, skipping install");
     return;
   }
-
   // ── Synchronous: register the wake-critical listeners before any await ──
   try {
     const wr = browser.webRequest as unknown as WebRequestWithFilter;
-    if (!wr.onBeforeRequest || !wr.onBeforeSendHeaders) {
+    if (!wr.onBeforeSendHeaders || !wr.onHeadersReceived) {
       logger.debug("[worker-filter] required webRequest events not available");
       return;
     }
-
-    beforeRequestListener = onBeforeWorkerRequest;
-    wr.onBeforeRequest.addListener(
-      beforeRequestListener,
-      {
-        urls: ["http://*/*", "https://*/*"],
-        types: ["script"],
-      },
-      ["blocking"]
-    );
-
+    const filter = { urls: ["http://*/*", "https://*/*"], types: ["script"] };
     beforeSendHeadersListener = onBeforeWorkerSendHeaders;
-    wr.onBeforeSendHeaders.addListener(
-      beforeSendHeadersListener,
-      {
-        urls: ["http://*/*", "https://*/*"],
-        types: ["script"],
-      },
-      ["requestHeaders"]
-    );
-
+    wr.onBeforeSendHeaders.addListener(beforeSendHeadersListener, filter, ["requestHeaders"]);
+    headersReceivedListener = onWorkerHeadersReceived;
+    wr.onHeadersReceived.addListener(headersReceivedListener, filter, [
+      "blocking",
+      "responseHeaders",
+    ]);
+    if (wr.onErrorOccurred) {
+      errorListener = onWorkerRequestError;
+      wr.onErrorOccurred.addListener(errorListener, filter);
+    }
     browser.tabs.onUpdated.addListener(onTabUpdated);
     browser.tabs.onRemoved.addListener(onTabRemoved);
-
     logger.info(
-      "[worker-filter] installed webRequest listeners (onBeforeRequest + onBeforeSendHeaders)"
+      "[worker-filter] installed webRequest listeners (onBeforeSendHeaders + onHeadersReceived)"
     );
   } catch (err) {
-    beforeRequestListener = null;
     beforeSendHeadersListener = null;
+    headersReceivedListener = null;
+    errorListener = null;
     logger.warn(
       "[worker-filter] install failed:",
       err instanceof Error ? err.message : String(err)
     );
     return;
   }
-
   // ── Asynchronous priming (NOT on the wake path) ──
   //
   // Prime the settings cache. Until this lands the listeners short-circuit on
@@ -1121,11 +1066,14 @@ export async function installWorkerRequestFilter(): Promise<void> {
 export function uninstallWorkerRequestFilter(): void {
   try {
     const wr = browser.webRequest as unknown as WebRequestWithFilter;
-    if (beforeRequestListener) {
-      wr.onBeforeRequest?.removeListener(beforeRequestListener);
-    }
     if (beforeSendHeadersListener) {
       wr.onBeforeSendHeaders?.removeListener(beforeSendHeadersListener);
+    }
+    if (headersReceivedListener) {
+      wr.onHeadersReceived?.removeListener(headersReceivedListener);
+    }
+    if (errorListener) {
+      wr.onErrorOccurred?.removeListener(errorListener);
     }
   } catch (err) {
     logger.warn(
@@ -1141,6 +1089,8 @@ export function uninstallWorkerRequestFilter(): void {
   }
   tabPageUrlCache.clear();
   tabCacheSeeded = false;
-  beforeRequestListener = null;
   beforeSendHeadersListener = null;
+  headersReceivedListener = null;
+  errorListener = null;
+  pending.clear();
 }
