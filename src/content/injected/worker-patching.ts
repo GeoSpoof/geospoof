@@ -347,8 +347,8 @@ function constructComposed<T extends object>(
     instance = construct(direct ?? composed);
   } catch (err) {
     const trusted = direct === null ? privateScriptUrl(composed, pageUrl) : null;
-    // The default policy's answer for the page's string. The browser isn't
-    // asked again for a string the policy answered, except an empty one.
+    // The default policy's answer for the page's string, used as the browser
+    // uses it.
     let answer: unknown = null;
     if (trusted === null && direct === null) {
       try {
@@ -1484,9 +1484,9 @@ function nestedBlobFor(url) {
         var trusted = direct === null ? privateScriptUrl(composedUrl, url) : null;
         // The default policy's answer for the page's string, used as the
         // browser would use it: its error is thrown, a TrustedScriptURL for
-        // another URL starts as if the page's code had passed it, and only an
-        // empty one (a rule's null, undefined and "" alike) leaves the string
-        // to the browser again.
+        // another URL starts as if the page's code had passed it. A rule's
+        // null, undefined and "" all come back as "", which the browser treats
+        // differently, so the page's string goes to the browser.
         var accepted = trusted === null && direct === null ? defaultPolicyAnswer(url) : null;
         if (accepted !== null) {
           var answerUrl = reflectApply(ttToString, accepted, []);
