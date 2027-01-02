@@ -229,8 +229,13 @@ aws cloudfront list-distributions \
 
 - **Alarm + budget email** is kept out of the repo. Set it via env var (or a
   gitignored `cdk/.env`): `GEOSPOOF_ALARM_EMAIL_PROD` / `GEOSPOOF_ALARM_EMAIL_DEV`
-  (or the shared `GEOSPOOF_ALARM_EMAIL`). Without it, the alarm topic is created
-  with no subscriber and the budget is skipped. See `.env.example`.
+  (or the shared `GEOSPOOF_ALARM_EMAIL`). See `.env.example`. **`cdk synth`,
+  `diff` and `deploy` stop with an error naming the variable when it is missing**
+  for an environment they synthesize: both stacks would otherwise come out with
+  no alarm email subscription and no budget, and a deploy would delete the
+  deployed ones (a `cdk diff` from a fresh worktree showed exactly that,
+  2027-01-02). A new worktree has no `cdk/.env`: copy the main checkout's. The
+  stacks still accept no email, which is how the tests synthesize without it.
 - **Custom-domain certificates** are ACM certs in `us-east-1`, created and
   DNS-validated out of band (DNS lives at Namecheap, not Route 53) and imported
   by ARN in `lib/config/app.ts`. The CDN's are CloudFront certs. The APNs
