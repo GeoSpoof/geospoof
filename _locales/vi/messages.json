@@ -334,8 +334,8 @@
     "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
   },
   "webrtc_tooltipGeoSpoofBrowser": {
-    "message": "Bật cài đặt WebRTC tích hợp sẵn của Firefox, cài đặt này chỉ ẩn địa chỉ IP của bạn khi trình duyệt kết nối qua proxy. Ứng dụng VPN không được tính là proxy. Không có proxy, các trang web vẫn thấy địa chỉ IP của bạn qua WebRTC, cùng với địa chỉ thiết bị của bạn trong mạng cục bộ, địa chỉ này vẫn được ẩn khi tắt công tắc này. Để ẩn địa chỉ IP, hãy dùng VPN: khi đó các trang web sẽ thấy địa chỉ của VPN.",
-    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+    "message": "Khi bạn duyệt web qua proxy, WebRTC cũng chỉ đi qua proxy đó, nên các trang web không thể dùng nó để thấy địa chỉ IP thật của bạn. Không có proxy, WebRTC hoạt động như trong mọi Firefox và cho các trang web thấy địa chỉ IP của bạn. Ứng dụng VPN không được tính là proxy ở đây; khi dùng VPN, các trang web thấy địa chỉ của VPN.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch turns on only Firefox's media.peerconnection.ice.proxy_only_if_behind_proxy: a page loaded through a proxy gets WebRTC only through that proxy, so WebRTC can't show it the address the proxy hides. Without a proxy nothing changes, and WebRTC shows websites the IP address as stock Firefox does. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
     "message": "Giữ lời nhắc vị trí",

@@ -334,8 +334,8 @@
     "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
   },
   "webrtc_tooltipGeoSpoofBrowser": {
-    "message": "Ativa a configuração de WebRTC integrada do Firefox, que esconde seu endereço IP só quando o navegador se conecta por um proxy. Um app de VPN não conta como proxy. Sem proxy, os sites continuam vendo seu endereço IP pelo WebRTC, além do endereço do seu dispositivo na sua rede local, que fica oculto com esta chave desativada. Para esconder seu endereço IP, use uma VPN: os sites passam a ver o endereço da VPN.",
-    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+    "message": "Quando você navega por um proxy, o WebRTC também passa só por esse proxy, então os sites não conseguem usá-lo para ver seu endereço IP real. Sem proxy, o WebRTC funciona como em qualquer Firefox e mostra seu endereço IP aos sites. Um app de VPN não conta como proxy aqui; com uma VPN, os sites veem o endereço da VPN.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch turns on only Firefox's media.peerconnection.ice.proxy_only_if_behind_proxy: a page loaded through a proxy gets WebRTC only through that proxy, so WebRTC can't show it the address the proxy hides. Without a proxy nothing changes, and WebRTC shows websites the IP address as stock Firefox does. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
     "message": "Manter avisos de localização",

@@ -334,8 +334,8 @@
     "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
   },
   "webrtc_tooltipGeoSpoofBrowser": {
-    "message": "Turns on Firefox's built-in WebRTC setting, which hides your IP address only when the browser connects through a proxy. A VPN app doesn't count as one. Without a proxy, websites can still see your IP address through WebRTC, plus your device's address on your local network, which stays hidden with this switch off. To hide your IP address, use a VPN: websites then see the VPN's address.",
-    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+    "message": "When you browse through a proxy, WebRTC only goes through that proxy too, so websites can't use it to see your real IP address. Without a proxy, WebRTC works as in any Firefox and shows websites your IP address. A VPN app isn't a proxy here; with a VPN, websites see the VPN's address.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch turns on only Firefox's media.peerconnection.ice.proxy_only_if_behind_proxy: a page loaded through a proxy gets WebRTC only through that proxy, so WebRTC can't show it the address the proxy hides. Without a proxy nothing changes, and WebRTC shows websites the IP address as stock Firefox does. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
     "message": "Preserve location prompts",

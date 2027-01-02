@@ -334,8 +334,8 @@
     "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
   },
   "webrtc_tooltipGeoSpoofBrowser": {
-    "message": "Active le réglage WebRTC intégré à Firefox, qui ne cache votre adresse IP que si le navigateur se connecte via un proxy. Une application VPN ne compte pas comme un proxy. Sans proxy, les sites web voient toujours votre adresse IP via WebRTC, ainsi que l'adresse de votre appareil sur votre réseau local, qui reste cachée quand cet interrupteur est désactivé. Pour cacher votre adresse IP, utilisez un VPN : les sites web voient alors l'adresse du VPN.",
-    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+    "message": "Quand vous naviguez via un proxy, WebRTC passe lui aussi uniquement par ce proxy : les sites web ne peuvent donc pas s'en servir pour voir votre vraie adresse IP. Sans proxy, WebRTC fonctionne comme dans n'importe quel Firefox et montre votre adresse IP aux sites web. Une application VPN ne compte pas ici comme un proxy ; avec un VPN, les sites web voient l'adresse du VPN.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch turns on only Firefox's media.peerconnection.ice.proxy_only_if_behind_proxy: a page loaded through a proxy gets WebRTC only through that proxy, so WebRTC can't show it the address the proxy hides. Without a proxy nothing changes, and WebRTC shows websites the IP address as stock Firefox does. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
     "message": "Conserver les invites de localisation",
