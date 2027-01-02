@@ -106,6 +106,9 @@ import {
   NativeMessageEvent,
   eventStopImmediatePropagation,
   objectHasOwnProperty,
+  arrayFilter,
+  arrayPush,
+  blobTypeOf,
 } from "@/shared/intrinsics";
 import {
   timezoneData,
@@ -469,7 +472,7 @@ function blobFor(url: string): Blob | null {
   if (tracked) return tracked;
   if (!stringStartsWith(url, "blob:")) return null;
   const announced = mapGet(announcedBlobs, url);
-  if (announced) return announced;
+  if (announced) return announced.blob;
   const read = readBlobUrl(url);
   // The served type is the blob's own, which a module worker's check needs.
   return read
@@ -547,12 +550,45 @@ const ANNOUNCE_KEY: string | null = (() => {
   }
 })();
 /**
- * The `blob:` URLs the page's patched workers made and announced, with a copy
- * of their Blob, kept until the worker revokes the URL. {@link blobFor} reads
- * them before reading a URL with a request, which a page's `connect-src` can
- * refuse.
+ * The `blob:` URLs the page's patched workers made and announced, with their
+ * Blob (a structured clone, which shares the bytes) and the worker that
+ * announced them. {@link blobFor} reads them before reading a URL with a
+ * request, which a page's `connect-src` can refuse. An entry lives as long as
+ * the URL does natively: until it is revoked, or the worker that made it
+ * (or passed it on) closes itself or is terminated.
  */
-const announcedBlobs = new NativeMap<string, Blob>();
+interface Announced {
+  blob: Blob;
+  worker: Worker;
+}
+const announcedBlobs = new NativeMap<string, Announced>();
+/** The URLs each worker announced, some possibly revoked since. */
+const announcedBy = new NativeWeakMap<Worker, string[]>();
+/** Record `url`, made by `worker` (or one of its own workers). */
+function rememberAnnounced(worker: Worker, url: string, blob: Blob): void {
+  mapSet(announcedBlobs, url, bareObject<Announced>({ blob, worker }));
+  let urls = weakMapGet(announcedBy, worker);
+  if (!urls) {
+    urls = [];
+    weakMapSet(announcedBy, worker, urls);
+  } else if (urls.length >= 64) {
+    // Revoked URLs stay in the list until it grows, then are dropped from it.
+    urls = arrayFilter(urls, (u) => mapGet(announcedBlobs, u)?.worker === worker);
+    weakMapSet(announcedBy, worker, urls);
+  }
+  arrayPush(urls, url);
+}
+/** Forget `url` if `worker` announced it. */
+function forgetAnnounced(worker: Worker, url: string): void {
+  if (mapGet(announcedBlobs, url)?.worker === worker) mapDelete(announcedBlobs, url);
+}
+/** Forget every URL `worker` announced: it has ended, and its URLs with it. */
+function forgetWorkerAnnouncements(worker: Worker): void {
+  const urls = weakMapGet(announcedBy, worker);
+  if (!urls) return;
+  weakMapSet(announcedBy, worker, []);
+  for (let i = 0; i < urls.length; i++) forgetAnnounced(worker, urls[i]);
+}
 /** `MessageEvent.prototype.data`'s getter, captured before any page script. */
 const messageDataGetter: (() => unknown) | undefined =
   typeof NativeMessageEvent === "function"
@@ -592,21 +628,22 @@ function listenForAnnouncements<T extends Worker>(worker: T, add: AddListener | 
       }
       if (data === null || typeof data !== "object" || !objectHasOwnProperty(data, key)) return;
       eventStopImmediatePropagation(event);
-      const entry = (data as Record<string, unknown>)[key] as Record<number, unknown> | null;
-      if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+      const entry = (data as Record<string, unknown>)[key];
       try {
-        if (objectHasOwnProperty(entry, 1)) {
-          mapSet(
-            announcedBlobs,
-            entry[0],
-            new NativeBlob(
-              sequenceOf<BlobPart>([entry[1] as BlobPart]),
-              bareObject({ type: `${entry[2] as string}` })
-            )
-          );
-        } else {
-          mapDelete(announcedBlobs, entry[0]);
+        if (entry === 0) {
+          forgetWorkerAnnouncements(worker);
+          return;
         }
+        if (entry === null || typeof entry !== "object") return;
+        const url = (entry as Record<number, unknown>)[0];
+        if (typeof url !== "string") return;
+        if (!objectHasOwnProperty(entry, 1)) {
+          forgetAnnounced(worker, url);
+          return;
+        }
+        const blob = (entry as Record<number, unknown>)[1] as Blob;
+        blobTypeOf(blob); // throws unless it is a Blob
+        rememberAnnounced(worker, url, blob);
       } catch {
         /* a malformed entry is dropped */
       }
@@ -714,61 +751,38 @@ var __installWorkerGlobal = function(name, value) {
 
 // --- Announcing the blob: URLs this worker makes ---
 //
-// A blob: URL this worker makes and hands to its parent (the page, or a
-// worker) can't be read there when the parent's connect-src doesn't list
-// blob:, so its bytes are posted to the parent as the URL is made: a message
-// with an own property named by this document's key, [url, bytes, type], or
-// [url] when it's revoked. It goes on the same port as anything the worker's
-// code posts after, so it arrives first; GeoSpoof's capturing listener on the
-// parent's Worker consumes it before any page listener runs.
+// A blob: URL this worker makes is announced to its parent (the page, or a
+// worker) as it is made, with the Blob itself: a structured clone shares the
+// bytes, so nothing is read or copied. The parent then starts a worker from
+// that URL with the payload without reading it. An announcement is a message
+// with an own property named by this document's key: [url, blob] when a URL
+// is made, [url] when it is revoked, and 0 when this worker closes itself,
+// so the parent forgets the URLs with the worker that made them. GeoSpoof's
+// capturing listener on the parent's Worker consumes it before any page
+// listener runs.
 var __gsAnnounceKey = ${JSONStringify(ANNOUNCE_KEY)};
-var __gsJsMimeEssences = ${JSONStringify(JS_MIME_ESSENCES)};
-var __gsToLowerCase = __uncurry(String.prototype.toLowerCase);
-var __gsCharCodeAt = __uncurry(String.prototype.charCodeAt);
-function __gsIsStrippable(code) {
-  return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
-}
-function __gsIsJavaScriptMimeType(type) {
-  var semi = __i_stringIndexOf(type, ";");
-  var end = semi === -1 ? type.length : semi;
-  var start = 0;
-  while (start < end && __gsIsStrippable(__gsCharCodeAt(type, start))) start++;
-  while (end > start && __gsIsStrippable(__gsCharCodeAt(type, end - 1))) end--;
-  var essence = __gsToLowerCase(__i_stringSubstring(type, start, end));
-  for (var i = 0; i < __gsJsMimeEssences.length; i++) {
-    if (__gsJsMimeEssences[i] === essence) return true;
-  }
-  return false;
-}
 var __gsAnnounce = (function() {
-  var post = typeof self.postMessage === "function" && typeof self.close === "function" &&
-    typeof FileReaderSync === "function" && typeof Blob === "function" ? self.postMessage : null;
+  var post = typeof self.postMessage === "function" && typeof self.close === "function"
+    ? self.postMessage : null;
   if (!post || __gsAnnounceKey === null) return function() {};
-  var Reader = FileReaderSync;
-  var readBytes = Reader.prototype.readAsArrayBuffer;
-  var typeDescriptor = __i_objectGetOwnPropertyDescriptor(Blob.prototype, "type");
-  var sizeDescriptor = __i_objectGetOwnPropertyDescriptor(Blob.prototype, "size");
-  var typeOf = typeDescriptor && typeDescriptor.get;
-  var sizeOf = sizeDescriptor && sizeDescriptor.get;
-  if (!typeOf || !sizeOf) return function() {};
-  var MAX_BYTES = 16777216;
-  function send(entry) {
-    var message = __i_create(null);
-    message[__gsAnnounceKey] = entry;
-    __i_apply(post, self, [message]);
-  }
-  return function(url, blob, bytes, type) {
+  return function(entry) {
     try {
-      if (blob === null) {
-        send(bytes === undefined ? [url] : [url, bytes, type]);
-        return;
-      }
-      type = __i_apply(typeOf, blob, []);
-      if (type !== "" && !__gsIsJavaScriptMimeType(type)) return;
-      if (__i_apply(sizeOf, blob, []) > MAX_BYTES) return;
-      send([url, __i_apply(readBytes, __i_construct(Reader, []), [blob]), type]);
+      var message = __i_create(null);
+      message[__gsAnnounceKey] = entry;
+      __i_apply(post, self, [message]);
     } catch(e) { /* nothing is announced */ }
   };
+})();
+(function() {
+  var origClose = self.close;
+  if (typeof origClose !== "function" || typeof self.postMessage !== "function" ||
+      __gsAnnounceKey === null) return;
+  var spoofedClose = function close() {
+    if (this === self || this === undefined || this === null) __gsAnnounce(0);
+    return __i_apply(origClose, this, arguments);
+  };
+  if (typeof __register === "function") __register(spoofedClose, "close");
+  __installWorkerGlobal("close", spoofedClose);
 })();
 // --- URL.createObjectURL tracking (inside the worker) ---
 //
@@ -792,13 +806,13 @@ var __nestedTrackedBlobs = new __i_globalMap();
         __i_mapSet(__nestedTrackedBlobs, url, WeakRefCtor
             ? new WeakRefCtor(obj)
             : { deref: (function(b){ return function(){ return b; }; })(obj) });
-        __gsAnnounce(url, obj);
+        __gsAnnounce([url, obj]);
       }
     } catch(e) { /* cross-realm instanceof edge cases */ }
     return url;
   };
   var spoofedRevoke = function revokeObjectURL(url) {
-    if (__i_mapGet(__nestedTrackedBlobs, url)) __gsAnnounce(url, null);
+    if (__i_mapGet(__nestedTrackedBlobs, url)) __gsAnnounce([url]);
     __i_mapDelete(__nestedTrackedBlobs, url);
     return OrigRevoke(url);
   };
@@ -855,10 +869,27 @@ var __gsReadBlob = (function() {
   };
 })();
 
-// The blob: URLs this worker's own workers announced (see __gsAnnounce): the
-// bytes, kept until the child revokes the URL, and passed on to this
-// worker's parent as they arrive.
+// The blob: URLs this worker's own workers announced (see __gsAnnounce), each
+// with its Blob and the worker that announced it, passed on to this worker's
+// parent as they arrive. An entry is forgotten, here and in the parent, when
+// the URL is revoked or that worker closes itself or is terminated.
 var __gsAnnouncedBlobs = new __i_globalMap();
+var __gsAnnouncedBy = typeof __i_globalWeakMap === "function" ? new __i_globalWeakMap() : null;
+function __gsForgetAnnounced(worker, url) {
+  var entry = __i_mapGet(__gsAnnouncedBlobs, url);
+  if (entry && entry[1] === worker) {
+    __i_mapDelete(__gsAnnouncedBlobs, url);
+    __gsAnnounce([url]);
+  }
+}
+function __gsForgetWorker(worker) {
+  if (!__gsAnnouncedBy) return;
+  var urls;
+  try { urls = __i_weakMapGet(__gsAnnouncedBy, worker); } catch(e) { return; }
+  if (!urls) return;
+  __i_weakMapSet(__gsAnnouncedBy, worker, []);
+  for (var i = 0; i < urls.length; i++) __gsForgetAnnounced(worker, urls[i]);
+}
 var __gsListenForAnnouncements = (function() {
   var target = typeof EventTarget === "function" ? EventTarget.prototype : null;
   var add = target && target.addEventListener;
@@ -866,32 +897,73 @@ var __gsListenForAnnouncements = (function() {
   var dataDescriptor = typeof MessageEvent === "function"
     ? __i_objectGetOwnPropertyDescriptor(MessageEvent.prototype, "data") : undefined;
   var dataOf = dataDescriptor && dataDescriptor.get;
-  var hasOwn = Object.prototype.hasOwnProperty;
-  var BlobCtor = typeof Blob === "function" ? Blob : null;
-  if (!add || !stop || !dataOf || !BlobCtor || __gsAnnounceKey === null) return function() {};
-  function onMessage(event) {
-    var data;
-    try { data = __i_apply(dataOf, event, []); } catch(e) { return; }
-    if (data === null || typeof data !== "object" || !__i_apply(hasOwn, data, [__gsAnnounceKey])) return;
-    __i_apply(stop, event, []);
-    try {
-      var entry = data[__gsAnnounceKey];
-      if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
-      if (__i_apply(hasOwn, entry, [1])) {
-        __i_mapSet(__gsAnnouncedBlobs, entry[0], new BlobCtor(__i_sequence([entry[1]]), __bare({ type: "" + entry[2] })));
-        __gsAnnounce(entry[0], null, entry[1], entry[2]);
-      } else {
-        __i_mapDelete(__gsAnnouncedBlobs, entry[0]);
-        __gsAnnounce(entry[0], null);
+  var typeDescriptor = typeof Blob === "function"
+    ? __i_objectGetOwnPropertyDescriptor(Blob.prototype, "type") : undefined;
+  var typeOf = typeDescriptor && typeDescriptor.get;
+  if (!add || !stop || !dataOf || !typeOf || !__gsAnnouncedBy || __gsAnnounceKey === null) {
+    return function() {};
+  }
+  function remember(worker, url, blob) {
+    __i_mapSet(__gsAnnouncedBlobs, url, [blob, worker]);
+    var urls = __i_weakMapGet(__gsAnnouncedBy, worker);
+    if (!urls) {
+      urls = [];
+      __i_weakMapSet(__gsAnnouncedBy, worker, urls);
+    } else if (urls.length >= 64) {
+      // Revoked URLs stay in the list until it grows, then are dropped from it.
+      var live = [];
+      for (var i = 0; i < urls.length; i++) {
+        var entry = __i_mapGet(__gsAnnouncedBlobs, urls[i]);
+        if (entry && entry[1] === worker) __i_push(live, urls[i]);
       }
-    } catch(e) { /* a malformed entry is dropped */ }
+      urls = live;
+      __i_weakMapSet(__gsAnnouncedBy, worker, urls);
+    }
+    __i_push(urls, url);
+    __gsAnnounce([url, blob]);
   }
   return function(worker) {
+    function onMessage(event) {
+      var data;
+      try { data = __i_apply(dataOf, event, []); } catch(e) { return; }
+      if (data === null || typeof data !== "object" || !__i_hasOwn(data, __gsAnnounceKey)) return;
+      __i_apply(stop, event, []);
+      try {
+        var entry = data[__gsAnnounceKey];
+        if (entry === 0) { __gsForgetWorker(worker); return; }
+        if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+        if (!__i_hasOwn(entry, 1)) { __gsForgetAnnounced(worker, entry[0]); return; }
+        __i_apply(typeOf, entry[1], []); // throws unless it is a Blob
+        remember(worker, entry[0], entry[1]);
+      } catch(e) { /* a malformed entry is dropped */ }
+    }
     try { __i_apply(add, worker, ["message", onMessage, true]); } catch(e) { /* not an EventTarget */ }
   };
 })();
+// A worker this worker terminates takes the URLs it announced with it.
+(function() {
+  var proto = typeof self.Worker === "function" ? self.Worker.prototype : null;
+  var descriptor = proto ? __i_objectGetOwnPropertyDescriptor(proto, "terminate") : undefined;
+  var origTerminate = descriptor && descriptor.value;
+  if (typeof origTerminate !== "function" || !__gsAnnouncedBy) return;
+  var spoofedTerminate = function terminate() {
+    var result = __i_apply(origTerminate, this, arguments);
+    __gsForgetWorker(this);
+    return result;
+  };
+  if (typeof __register === "function") __register(spoofedTerminate, "terminate");
+  try {
+    __define(proto, "terminate", {
+      value: spoofedTerminate,
+      writable: descriptor.writable !== false,
+      configurable: descriptor.configurable !== false,
+      enumerable: !!descriptor.enumerable
+    });
+  } catch(e) { /* left native */ }
+})();
 function nestedBlobFor(url) {
-  return lookupNestedBlob(url) || __i_mapGet(__gsAnnouncedBlobs, url) || __gsReadBlob(url);
+  var announced = __i_mapGet(__gsAnnouncedBlobs, url);
+  return lookupNestedBlob(url) || (announced ? announced[0] : null) || __gsReadBlob(url);
 }
 
 // --- Nested Worker interception (inline-only) ---
@@ -1255,6 +1327,7 @@ function installTerminateRelease(prototype: Worker): void {
   if (typeof nativeTerminate !== "function") return;
   installOverride(prototype, "terminate", function (this: Worker, ...args: unknown[]): void {
     nativeApply(nativeTerminate, this, args as []);
+    forgetWorkerAnnouncements(this);
     const url = weakMapGet(composedUrls, this);
     if (url !== undefined) nativeRevokeObjectURL(url);
     if (__FIREFOX__) relayTerminated(this);
