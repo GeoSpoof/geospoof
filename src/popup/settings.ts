@@ -44,7 +44,8 @@ export async function requestSettings(): Promise<Settings> {
  * settings while one was in flight would render them from before that write
  * and flip its toggle back, where it stayed: clicking WebRTC Protection right
  * after Location Protection, whose handler reloads the settings, left the
- * WebRTC toggle off while the stored setting was on.
+ * WebRTC toggle off while the stored setting was on. Every toggle that
+ * loadSettings() renders must send its write through trackSettingsWrite().
  */
 const pendingWrites = new Set<Promise<unknown>>();
 let writesStarted = 0;
