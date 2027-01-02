@@ -109,6 +109,7 @@ import {
   arrayFilter,
   arrayPush,
   blobTypeOf,
+  stringIndexOf,
 } from "@/shared/intrinsics";
 import {
   timezoneData,
@@ -410,9 +411,18 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
     return url;
   };
 
-  const spoofedRevokeObjectURL = function revokeObjectURL(url: string): void {
-    forgetRevoked(url, null);
-    callNative<void>(OriginalRevokeObjectURL, undefined, arguments);
+  const spoofedRevokeObjectURL = function revokeObjectURL(url: unknown): void {
+    if (arguments.length === 0 || typeof url === "symbol") {
+      callNative<void>(OriginalRevokeObjectURL, undefined, arguments);
+      return;
+    }
+    // Converted once, here, as the native converts it (a symbol is left for
+    // the native to refuse), and the native is given that string, so both see
+    // one URL whatever the argument's toString does.
+    const text = `${url as string}`;
+    callNative<void>(OriginalRevokeObjectURL, undefined, [text]);
+    const key = revokedKey(text);
+    if (key !== null) forgetRevoked(key, null);
   };
 
   // Wrap in method-shorthand (via stripConstruct) before disguising so the
@@ -549,6 +559,40 @@ const ANNOUNCE_KEY: string | null = (() => {
     return null;
   }
 })();
+/** This document's origin, read before any page script. */
+const REALM_ORIGIN: string | null = (() => {
+  try {
+    const origin = (globalThis as { origin?: unknown }).origin;
+    return typeof origin === "string" ? origin : null;
+  } catch {
+    return null;
+  }
+})();
+/**
+ * Whether `url` is a `blob:` URL of this document's origin (`blob:`, the
+ * origin, `/`, an id), the only kind this document can use or revoke. Every
+ * opaque origin is written `null`, so for an opaque document this alone
+ * doesn't tell its own URLs from another's ({@link listenForAnnouncements}).
+ */
+function isOwnOriginBlobUrl(url: string): boolean {
+  if (REALM_ORIGIN === null) return false;
+  const prefix = "blob:" + REALM_ORIGIN + "/";
+  return stringStartsWith(url, prefix) && stringIndexOf(url, "/", prefix.length) === -1;
+}
+/**
+ * The record key a revoke of `text` ends, as the browser matches it: Firefox
+ * revokes only the URL's exact string; Chromium and WebKit parse it first (so
+ * a leading space or an upper-case scheme still revokes it), and a fragment
+ * or query names no URL they made. Null when it doesn't parse.
+ */
+function revokedKey(text: string): string | null {
+  if (__FIREFOX__) return text;
+  try {
+    return urlHref(new NativeURL(text));
+  } catch {
+    return null;
+  }
+}
 /**
  * The `blob:` URLs the page's patched workers made and announced, with their
  * Blob (a structured clone, which shares the bytes) and the worker that
@@ -592,11 +636,11 @@ const workerPostMessage = ((): ((this: Worker, message: unknown) => void) | unde
  * The worker that announced it (unless the revoke came from it) is told, so
  * it and its own workers forget it too.
  */
-function forgetRevoked(url: unknown, from: Worker | null): void {
-  mapDelete(trackedBlobs, url as string);
-  const announced = mapGet(announcedBlobs, url as string);
+function forgetRevoked(url: string, from: Worker | null): void {
+  mapDelete(trackedBlobs, url);
+  const announced = mapGet(announcedBlobs, url);
   if (!announced) return;
-  mapDelete(announcedBlobs, url as string);
+  mapDelete(announcedBlobs, url);
   if (announced.worker === from || ANNOUNCE_KEY === null || !workerPostMessage) return;
   try {
     const message = bareObject<Record<string, unknown>>({});
@@ -643,9 +687,20 @@ function workerAddListener(prototype: object): AddListener | null {
 /**
  * Consume `worker`'s announcements before any page listener sees them: a
  * capturing listener added with `add` before the page holds the worker, so
- * it runs first.
+ * it runs first. Only a URL of this document's own origin is recorded or
+ * revoked. `sameOrigin` says the worker runs with this document's origin (it
+ * was started from a `blob:` URL this document made), which an opaque
+ * document needs before it records a URL, since every opaque origin is
+ * written `null`. `startedFromBlob` says the page started it from a `blob:`
+ * URL, the only kind of worker that would share this document's origin
+ * without GeoSpoof; only such a worker's revokes are acted on.
  */
-function listenForAnnouncements<T extends Worker>(worker: T, add: AddListener | null): T {
+function listenForAnnouncements<T extends Worker>(
+  worker: T,
+  add: AddListener | null,
+  sameOrigin: boolean,
+  startedFromBlob: boolean
+): T {
   const getData = messageDataGetter;
   if (ANNOUNCE_KEY === null || !getData || !add) return worker;
   try {
@@ -667,15 +722,17 @@ function listenForAnnouncements<T extends Worker>(worker: T, add: AddListener | 
         }
         if (entry === null || typeof entry !== "object") return;
         const url = (entry as Record<number, unknown>)[0];
-        if (typeof url !== "string") return;
+        if (typeof url !== "string" || !isOwnOriginBlobUrl(url)) return;
         if (!objectHasOwnProperty(entry, 1)) {
-          // Revoked in that worker (or one of its own): the URL has ended
-          // for every realm, whoever made it. Revoking it here too keeps
-          // that true whatever the message says.
+          if (!startedFromBlob) return;
+          // Revoked in that worker (or one of its own), which shares this
+          // document's origin: the URL has ended for every realm of it.
+          // Revoking it here too keeps that true whatever the message says.
           nativeRevokeObjectURL(url);
           forgetRevoked(url, worker);
           return;
         }
+        if (REALM_ORIGIN === "null" && !sameOrigin) return;
         const blob = (entry as Record<number, unknown>)[1] as Blob;
         blobTypeOf(blob); // throws unless it is a Blob
         rememberAnnounced(worker, url, blob);
@@ -796,6 +853,30 @@ var __installWorkerGlobal = function(name, value) {
 // capturing listener on the parent's Worker consumes it before any page
 // listener runs.
 var __gsAnnounceKey = ${JSONStringify(ANNOUNCE_KEY)};
+// Only a blob: URL of this worker's own origin (blob:, the origin, /, an id)
+// is announced, recorded or revoked on a message, because only such a URL
+// can be used or revoked here natively (isOwnOriginBlobUrl in
+// worker-patching.ts). Every opaque origin is written "null", so an opaque
+// worker takes its workers' announcements only from one that shares its
+// origin (__gsListenForAnnouncements).
+var __gsSelfOrigin = null;
+try { if (typeof self.origin === "string") __gsSelfOrigin = self.origin; } catch(e) { /* none */ }
+function __gsOwnOriginUrl(url) {
+  if (__gsSelfOrigin === null || typeof url !== "string") return false;
+  var prefix = "blob:" + __gsSelfOrigin + "/";
+  return __i_stringSubstring(url, 0, prefix.length) === prefix &&
+    __i_stringIndexOf(url, "/", prefix.length) === -1;
+}
+// The record key a revoke of text ends, as the browser matches it (revokedKey
+// in worker-patching.ts): the exact string in Firefox, the parsed URL in
+// Chromium and WebKit; null when it doesn't parse.
+function __gsRevokedKey(text) {
+  if (${__FIREFOX__ ? "true" : "false"}) return text;
+  return __gsResolveUrl(text, undefined);
+}
+// The native revokeObjectURL, captured before the wrapper below replaces it.
+var __gsRevoke = typeof URL === "function" && typeof URL.revokeObjectURL === "function"
+  ? URL.revokeObjectURL : null;
 var __gsAnnounce = (function() {
   var post = typeof self.postMessage === "function" && typeof self.close === "function"
     ? self.postMessage : null;
@@ -847,12 +928,18 @@ var __nestedTrackedBlobs = new __i_globalMap();
     return url;
   };
   var spoofedRevoke = function revokeObjectURL(url) {
-    var result = OrigRevoke(url);
-    // Any realm's URL may be revoked here, the page's or another worker's:
-    // every record of it ends, here, above and in the worker that made it.
-    if (typeof url === "string") {
-      __gsForgetUrl(url, null);
-      __gsAnnounce([url]);
+    if (arguments.length === 0 || typeof url === "symbol") return __i_apply(OrigRevoke, null, arguments);
+    // Converted once, here, as the native converts it, and the native is
+    // given that string, so both see one URL whatever its toString does.
+    var text = \`\${url}\`;
+    var result = OrigRevoke(text);
+    // A URL of this worker's origin may be revoked here, whichever realm of
+    // it made it: every record of it ends, here, above and in the worker
+    // that made it.
+    var key = __gsRevokedKey(text);
+    if (key !== null) {
+      __gsForgetUrl(key, null);
+      if (__gsOwnOriginUrl(key)) __gsAnnounce([key]);
     }
     return result;
   };
@@ -916,8 +1003,6 @@ var __gsReadBlob = (function() {
 // itself or is terminated.
 var __gsAnnouncedBlobs = new __i_globalMap();
 var __gsAnnouncedBy = typeof __i_globalWeakMap === "function" ? new __i_globalWeakMap() : null;
-var __gsRevoke = typeof URL === "function" && typeof URL.revokeObjectURL === "function"
-  ? URL.revokeObjectURL : null;
 var __gsTell = (function() {
   var post = typeof self.Worker === "function" ? self.Worker.prototype.postMessage : null;
   if (typeof post !== "function" || __gsAnnounceKey === null) return function() {};
@@ -989,7 +1074,12 @@ var __gsListenForAnnouncements = (function() {
     __i_push(urls, url);
     __gsAnnounce([url, blob]);
   }
-  return function(worker) {
+  // sameOrigin: the worker was started from a blob: URL this worker made, so
+  // it has this worker's origin; a data: one has an opaque origin of its own.
+  // startedFromBlob: the page's code started it from a blob: URL, the only
+  // kind that would share this worker's origin without GeoSpoof; only such a
+  // worker's revokes are acted on.
+  return function(worker, sameOrigin, startedFromBlob) {
     function onMessage(event) {
       var data;
       try { data = __i_apply(dataOf, event, []); } catch(e) { return; }
@@ -998,14 +1088,17 @@ var __gsListenForAnnouncements = (function() {
       try {
         var entry = data[__gsAnnounceKey];
         if (entry === 0) { __gsForgetWorker(worker); return; }
-        if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+        if (entry === null || typeof entry !== "object" || !__gsOwnOriginUrl(entry[0])) return;
         if (!__i_hasOwn(entry, 1)) {
-          // Revoked in that worker or one of its own: ended for every realm.
+          if (!startedFromBlob) return;
+          // Revoked in that worker or one of its own, which shares this
+          // worker's origin: ended for every realm of it.
           __gsRevoked(entry[0]);
           __gsForgetUrl(entry[0], worker);
           __gsAnnounce([entry[0]]);
           return;
         }
+        if (__gsSelfOrigin === "null" && !sameOrigin) return;
         __i_apply(typeOf, entry[1], []); // throws unless it is a Blob
         remember(worker, entry[0], entry[1]);
       } catch(e) { /* a malformed entry is dropped */ }
@@ -1031,7 +1124,7 @@ var __gsListenForAnnouncements = (function() {
     __i_apply(stop, event, []);
     try {
       var entry = data[__gsAnnounceKey];
-      if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+      if (entry === null || typeof entry !== "object" || !__gsOwnOriginUrl(entry[0])) return;
       __gsRevoked(entry[0]);
       __gsForgetUrl(entry[0], null);
     } catch(e) { /* a malformed entry is dropped */ }
@@ -1263,7 +1356,8 @@ function nestedBlobFor(url) {
     if (composedUrl === __gsUnloadableData) return construct(composedUrl);
     try {
       var nested = construct(composedUrl);
-      __gsListenForAnnouncements(nested);
+      __gsListenForAnnouncements(nested, __i_stringSubstring(composedUrl, 0, 5) === "blob:",
+        __i_stringSubstring(href, 0, 5) === "blob:");
       return nested;
     } catch(e) {
       // A worker that enforces Trusted Types, or runs a default policy under
@@ -1642,9 +1736,20 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   installTerminateRelease(RealWorker.prototype);
   const objectPrototype = rootPrototypeOf(RealWorker.prototype);
   const addListener = workerAddListener(RealWorker.prototype);
-  /** A worker started with the payload: keep its URL and take its announcements. */
-  const keepPatchedWorker = <T extends Worker>(worker: T, url: string): T =>
-    listenForAnnouncements(keepComposedUrl(worker, url), addListener);
+  /**
+   * A worker started with the payload from the page's `href`: keep its URL
+   * and take its announcements. One started from a composed `blob:` URL has
+   * this document's origin; a `data:` one has an opaque origin of its own.
+   */
+  const keepPatchedWorker =
+    (href: string) =>
+    <T extends Worker>(worker: T, url: string): T =>
+      listenForAnnouncements(
+        keepComposedUrl(worker, url),
+        addListener,
+        stringStartsWith(url, "blob:"),
+        stringStartsWith(href, "blob:")
+      );
   const SpoofedWorker = function Worker(
     this: unknown,
     scriptURL: string | URL,
@@ -1704,7 +1809,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         const patched = modulePayload
           ? patchedModuleWorkerUrl(href, blobFor, decodeDataUrl, modulePayload + "\n")
           : null;
-        return constructInline(construct, patched, asIs, scriptURL, keepPatchedWorker);
+        return constructInline(construct, patched, asIs, scriptURL, keepPatchedWorker(href));
       }
 
       // Inline classic workers created before settings are known: hold them
@@ -1719,7 +1824,12 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         } catch (err) {
           logger.debug("[worker-relay] relay path failed, falling back:", err);
         }
-        if (relayed) return listenForAnnouncements(relayed, addListener);
+        // The relay's worker runs the page's code from a `blob:` URL the
+        // relay makes for a `blob:` source, with this document's origin.
+        if (relayed) {
+          const fromBlob = stringStartsWith(href, "blob:");
+          return listenForAnnouncements(relayed, addListener, fromBlob, fromBlob);
+        }
       }
 
       // Inline classic workers: wrap. A blob: worker's replacement is also
@@ -1733,7 +1843,7 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
         composeClassicInline(href, payload),
         asIs,
         scriptURL,
-        keepPatchedWorker
+        keepPatchedWorker(href)
       );
     } catch (err) {
       stripExtensionFramesFromStack(err);

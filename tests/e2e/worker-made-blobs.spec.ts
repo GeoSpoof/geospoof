@@ -271,3 +271,117 @@ for (const [name, csp] of [
     });
   });
 }
+/**
+ * A blob: URL is usable and revocable only in a realm of its own origin, and
+ * a data: worker's origin is opaque. With GeoSpoof as without it: the page's
+ * revoke of such a worker's URL leaves the worker able to start a worker from
+ * it; such a worker's revoke of a page URL leaves the URL live for the page;
+ * the page can't start a worker from such a worker's URL. A revoke is matched
+ * as the browser converts and parses its argument: a URL object, an object
+ * whose string is the URL, or the URL with a leading space.
+ */
+const OPAQUE_MAKER = `var u = URL.createObjectURL(new Blob(["postMessage(${ZONE})"], { type: "text/javascript" }));
+onmessage = function (e) {
+  if (e.data !== "go") return;
+  try {
+    var w = new Worker(u);
+    w.onmessage = function (ev) { postMessage({ started: ev.data }); };
+    w.onerror = function () { postMessage({ started: "error" }); };
+  } catch (x) { postMessage({ started: "threw " + x.name }); }
+};
+postMessage({ url: u });`;
+const OPAQUE_REVOKER = `onmessage = function (e) { URL.revokeObjectURL(e.data); postMessage("revoked"); };`;
+const OBJECT_REVOKER = `onmessage = function (e) { URL.revokeObjectURL({ toString: function () { return e.data; } }); postMessage("revoked"); };`;
+const originsPage = `<!doctype html><html><head><title>blob: URL origins</title><script>
+function blobUrl(src) { return URL.createObjectURL(new Blob([src], { type: "text/javascript" })); }
+function dataUrl(src) { return "data:text/javascript," + encodeURIComponent(src); }
+function start(url, done) {
+  try {
+    var w = new Worker(url);
+    w.onmessage = function (ev) { done(ev.data); };
+    w.onerror = function () { done("error"); };
+  } catch (x) { done("threw " + x.name); }
+}
+function fetched(url, done) {
+  fetch(url).then(function (r) { return r.text(); }).then(function () { return "ok"; }, function () { return "fail"; }).then(done);
+}
+function revokedInOpaque(key, options) {
+  var u = blobUrl("postMessage(${ZONE})");
+  var w = new Worker(dataUrl(${JSON.stringify(OPAQUE_REVOKER)}), options);
+  w.onmessage = function () {
+    setTimeout(function () {
+      fetched(u, function (f) {
+        start(u, function (v) { __r[key] = options ? { fetch: f, worker: v } : { worker: v }; });
+      });
+    }, 300);
+  };
+  w.postMessage(u);
+}
+window.__r = {};
+window.addEventListener("load", function () {
+  setTimeout(function () {
+    var m = new Worker(dataUrl(${JSON.stringify(OPAQUE_MAKER)}), { type: "module" });
+    m.onmessage = function (ev) {
+      if (ev.data.url) { URL.revokeObjectURL(ev.data.url); setTimeout(function () { m.postMessage("go"); }, 300); }
+      else __r.opaqueMakerAfterPageRevoke = ev.data.started;
+    };
+    var h = new Worker(dataUrl("postMessage(URL.createObjectURL(new Blob([" + JSON.stringify("postMessage(${ZONE})") + "], { type: 'text/javascript' })))"), { type: "module" });
+    h.onmessage = function (ev) { start(ev.data, function (v) { __r.opaqueUrlInPage = v; }); };
+    revokedInOpaque("classicRevokesPageUrl");
+    revokedInOpaque("moduleRevokesPageUrl", { type: "module" });
+    var byUrl = blobUrl("postMessage(${ZONE})");
+    URL.revokeObjectURL(new URL(byUrl));
+    var bySpace = blobUrl("postMessage(${ZONE})");
+    URL.revokeObjectURL("  " + bySpace);
+    var inWorker = blobUrl("postMessage(${ZONE})");
+    var r = new Worker(blobUrl(${JSON.stringify(OBJECT_REVOKER)}));
+    r.onmessage = function () {
+      setTimeout(function () {
+        start(byUrl, function (v) { __r.revokedWithUrlObject = v; });
+        start(bySpace, function (v) { __r.revokedWithLeadingSpace = v; });
+        start(inWorker, function (v) { __r.revokedInWorkerWithObject = v; });
+      }, 300);
+    };
+    r.postMessage(inWorker);
+  }, 300);
+});
+</script></head><body></body></html>`;
+test("blob: URLs of another origin are neither recorded nor revoked, and revokes match as the browser's do", async ({
+  context,
+  extension,
+  reference,
+  server,
+}) => {
+  await extension.setUpSpoof();
+  const url = `${server.origin}/blob-url-origins`;
+  const read = async (ctx: typeof context): Promise<unknown> => {
+    await ctx.route(url, (route) => route.fulfill({ contentType: "text/html", body: originsPage }));
+    const page = await ctx.newPage();
+    await page.goto(url);
+    await expect
+      .poll(
+        () => page.evaluate(() => Object.keys((window as unknown as { __r: object }).__r).length),
+        { timeout: 10_000 }
+      )
+      .toBe(7);
+    return page.evaluate(() => (window as unknown as { __r: object }).__r);
+  };
+  const revoked = {
+    revokedWithUrlObject: "error",
+    revokedWithLeadingSpace: "error",
+    revokedInWorkerWithObject: "error",
+    opaqueUrlInPage: "threw SecurityError",
+  };
+  expect(await read(reference)).toEqual({
+    ...revoked,
+    opaqueMakerAfterPageRevoke: REAL_TZ,
+    classicRevokesPageUrl: { worker: REAL_TZ },
+    moduleRevokesPageUrl: { fetch: "ok", worker: REAL_TZ },
+  });
+  expect(await read(context)).toEqual({
+    ...revoked,
+    opaqueMakerAfterPageRevoke: TOKYO,
+    classicRevokesPageUrl: { worker: TOKYO },
+    moduleRevokesPageUrl: { fetch: "ok", worker: TOKYO },
+  });
+});
