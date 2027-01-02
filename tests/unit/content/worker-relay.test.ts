@@ -131,6 +131,8 @@ function makeRelay(source = RELAY_SOURCE) {
 
   const context = vm.createContext({
     self,
+    crypto: globalThis.crypto,
+    Uint8Array,
     Worker: FakeWorker,
     ErrorEvent: FakeErrorEvent,
     setTimeout: fakeSetTimeout,
@@ -383,6 +385,69 @@ describe("relay worker: control protocol", () => {
   });
 });
 
+describe("relay worker: Firefox's start queue", () => {
+  const report = { [KEY]: "s" };
+  const waitGo = (relay: Relay, payload: string): void =>
+    relay.deliver({ [KEY]: 1, payload, debug: false, wait: true });
+  const slot = (relay: Relay): void => relay.deliver({ [KEY]: 2 });
+  test("a go that says wait starts nothing until the slot, and clears the self-timeout", async () => {
+    const relay = makeRelay();
+    initBlob(relay);
+    waitGo(relay, PAYLOAD);
+    relay.fire(3500);
+    expect(relay.children).toHaveLength(0);
+    slot(relay);
+    expect(relay.children).toHaveLength(1);
+    const text = await blobText(relay.children[0].url);
+    expect(text.endsWith(PAYLOAD + "\n" + SOURCE)).toBe(true);
+    // The child posts its start token first; it's consumed and reported once.
+    const m = /^postMessage\((\{"([0-9a-f]{32})":1\})\);/.exec(text);
+    expect(m).not.toBeNull();
+    expect(m![2]).not.toBe(KEY);
+    relay.children[0].emit("message", { data: JSON.parse(m![1]) as unknown, ports: [] });
+    expect(relay.selfPosts.map((p) => p.data)).toEqual([report]);
+    relay.children[0].emit("message", { data: "page", ports: [] });
+    expect(relay.selfPosts.map((p) => p.data)).toEqual([report, "page"]);
+    slot(relay);
+    expect(relay.children).toHaveLength(1);
+  });
+  test("without a payload the child is the page's source alone, reported at its first message", async () => {
+    const relay = makeRelay();
+    initBlob(relay);
+    waitGo(relay, "");
+    slot(relay);
+    expect(await blobText(relay.children[0].url)).toBe(SOURCE);
+    relay.children[0].emit("message", { data: "first", ports: [] });
+    relay.children[0].emit("message", { data: "second", ports: [] });
+    expect(relay.selfPosts.map((p) => p.data)).toEqual([report, "first", "second"]);
+  });
+  test("a child that fails is reported", () => {
+    const relay = makeRelay();
+    initBlob(relay);
+    waitGo(relay, PAYLOAD);
+    slot(relay);
+    relay.children[0].emit("error", {});
+    expect(relay.selfPosts.map((p) => p.data)).toEqual([report]);
+  });
+  test("a child that can't be constructed is reported", () => {
+    const relay = makeRelay();
+    initBlob(relay);
+    waitGo(relay, PAYLOAD);
+    relay.workerBehavior.throwsRemaining = 1;
+    slot(relay);
+    expect(relay.selfPosts.map((p) => p.data)).toEqual([report]);
+  });
+  test("a slot before the go, and a go without wait, report nothing", () => {
+    const relay = makeRelay();
+    initBlob(relay);
+    slot(relay);
+    expect(relay.children).toHaveLength(0);
+    relay.go(PAYLOAD);
+    expect(relay.children).toHaveLength(1);
+    relay.children[0].emit("message", { data: "x", ports: [] });
+    expect(relay.selfPosts.map((p) => p.data)).toEqual(["x"]);
+  });
+});
 describe("relay worker: forwarding", () => {
   function started(): { relay: Relay; child: Relay["children"][number] } {
     const relay = makeRelay();

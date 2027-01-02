@@ -125,6 +125,7 @@ import {
   createRelayedWorker,
   installWorkerRelay,
   relayApplies,
+  relayTerminated,
   type RelaySource,
 } from "./worker-relay";
 import {
@@ -1061,6 +1062,7 @@ function installTerminateRelease(prototype: Worker): void {
     nativeApply(nativeTerminate, this, args as []);
     const url = weakMapGet(composedUrls, this);
     if (url !== undefined) nativeRevokeObjectURL(url);
+    if (__FIREFOX__) relayTerminated(this);
   });
 }
 

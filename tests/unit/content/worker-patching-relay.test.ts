@@ -41,7 +41,7 @@ const stubState: {
 
 const workerInstances: StubWorker[] = [];
 
-class StubWorker {
+class StubWorker extends EventTarget {
   url: string;
   options: unknown;
   posts: unknown[][] = [];
@@ -60,6 +60,7 @@ class StubWorker {
         `Failed to construct 'Worker': The provided value '${JSON.stringify(options.type)}' is not a valid enum value of type WorkerType.`
       );
     }
+    super();
     this.url = String(url);
     this.options = options;
     workerInstances.push(this);
@@ -294,6 +295,8 @@ function goOf(w: StubWorker): { payload: string; debug: boolean } & Record<strin
 }
 
 const PAYLOAD_START = '(function(){\n"use strict";\n';
+/** Posts a held worker has after the flush: init and go, and on Firefox its start slot. */
+const FLUSH_POSTS = __FIREFOX__ ? 3 : 2;
 
 /** A direct construction: the stub got the page's URL and no message. */
 function expectDirectUnpatched(w: StubWorker, url: string): void {
@@ -373,7 +376,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
       await dispatchSettings(loaded.state);
       expect(coreCalls).toBe(1);
       for (const w of [w1, w2]) {
-        expect(w.posts).toHaveLength(2);
+        expect(w.posts).toHaveLength(FLUSH_POSTS);
         expect(w.posts[1]).toHaveLength(1);
         const go = goOf(w);
         const key = initOf(w).k;
@@ -436,7 +439,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     vi.advanceTimersByTime(2999);
     expect(w.posts).toHaveLength(1);
     vi.advanceTimersByTime(1);
-    expect(w.posts).toHaveLength(2);
+    expect(w.posts).toHaveLength(FLUSH_POSTS);
     expect(goOf(w).payload).toBe("");
     const url = trackedBlobUrl();
     const later = new (PageWorker())(url);
@@ -592,7 +595,7 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     expect(next.url).toBe(loaded.relayBlobUrl);
     await dispatchSettings(loaded.state);
     expect(relay.posts).toHaveLength(1);
-    expect(next.posts).toHaveLength(2);
+    expect(next.posts).toHaveLength(FLUSH_POSTS);
   });
 
   test("11. an unexpected throw escaping createRelayedWorker is caught by the gate", async () => {
@@ -614,27 +617,101 @@ describe("Worker wrapper: early inline workers are relayed", () => {
     }
   });
 
-  test("17. Firefox holds a document's first 8 early workers; the 9th takes today's path", async () => {
+  /** The relay's start report for `w`, as a message event on it. */
+  function reportStart(
+    w: StubWorker,
+    key: string,
+    extra: Record<string, unknown> = {}
+  ): MessageEvent {
+    const event = new MessageEvent("message", { data: { [key]: "s", ...extra } });
+    w.dispatchEvent(event);
+    return event;
+  }
+  const isSlot = (post: unknown[], key: string): boolean =>
+    (post[0] as Record<string, unknown>)[key] === 2;
+  test("17. Firefox holds every early worker and starts at most 8 at once, in order", async () => {
     expect(__FIREFOX__).toBe(true);
     const loaded = await load();
     expect(loaded.relay.FIREFOX_HELD_WORKER_CAP).toBe(8);
     const held: StubWorker[] = [];
-    for (let i = 0; i < 4; i++) held.push(new (PageWorker())(trackedBlobUrl()));
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 15; i++) held.push(new (PageWorker())(trackedBlobUrl()));
+    for (let i = 0; i < 15; i++) {
       held.push(new (PageWorker())(`data:application/javascript,postMessage(${i})`));
     }
+    for (const w of held) expect(w.url).not.toBe("");
     for (const w of held) expect(w.posts).toHaveLength(1);
-    const blobUrl = trackedBlobUrl();
-    const ninth = new (PageWorker())(blobUrl);
-    expectDirectUnpatched(ninth, blobUrl);
-    const dataUrl = "data:application/javascript,postMessage(9)";
-    expectDirectUnpatched(new (PageWorker())(dataUrl), dataUrl);
-
     await dispatchSettings(loaded.state);
-    for (const w of held) expect(goOf(w).payload).toContain('"Asia/Tokyo"');
-    expect(ninth.posts).toEqual([]);
+    const key = initOf(held[0]).k;
+    for (const w of held) {
+      expect(goOf(w).payload).toContain('"Asia/Tokyo"');
+      expect(goOf(w).wait).toBe(true);
+    }
+    const granted = () => held.map((w) => w.posts.some((p) => isSlot(p, key)));
+    expect(granted()).toEqual(held.map((_, i) => i < 8));
+    // Each report frees a slot for the next worker, in creation order.
+    reportStart(held[3], key);
+    expect(granted()).toEqual(held.map((_, i) => i < 9));
+    reportStart(held[0], key);
+    reportStart(held[8], key);
+    expect(granted()).toEqual(held.map((_, i) => i < 11));
+    // A second report from the same relay frees nothing more.
+    reportStart(held[3], key);
+    expect(granted()).toEqual(held.map((_, i) => i < 11));
+    for (let i = 0; i < held.length; i++) reportStart(held[i], key);
+    expect(granted()).toEqual(held.map(() => true));
+    for (const w of held) expect(w.posts.filter((p) => isSlot(p, key))).toHaveLength(1);
   });
-
+  test("17. a start report reaches no page listener; the page's own messages do", async () => {
+    const loaded = await load();
+    const w = new (PageWorker())(trackedBlobUrl());
+    const seen: unknown[] = [];
+    w.addEventListener("message", (e) => seen.push((e as MessageEvent).data), true);
+    w.addEventListener("message", (e) => seen.push((e as MessageEvent).data));
+    await dispatchSettings(loaded.state);
+    const key = initOf(w).k;
+    reportStart(w, key);
+    w.dispatchEvent(new MessageEvent("message", { data: { page: 1 } }));
+    // After the report, a message that happens to carry the key is the page's.
+    w.dispatchEvent(new MessageEvent("message", { data: { [key]: "s" } }));
+    expect(seen).toEqual([{ page: 1 }, { page: 1 }, { [key]: "s" }, { [key]: "s" }]);
+  });
+  test("17. a slot is freed when its relay is terminated or stays silent", async () => {
+    vi.useFakeTimers();
+    try {
+      const loaded = await load();
+      const held: StubWorker[] = [];
+      for (let i = 0; i < 10; i++) held.push(new (PageWorker())(trackedBlobUrl()));
+      await dispatchSettings(loaded.state);
+      const key = initOf(held[0]).k;
+      const granted = () => held.filter((w) => w.posts.some((p) => isSlot(p, key))).length;
+      expect(granted()).toBe(8);
+      held[1].terminate();
+      expect(granted()).toBe(9);
+      vi.advanceTimersByTime(1999);
+      expect(granted()).toBe(9);
+      vi.advanceTimersByTime(1);
+      expect(granted()).toBe(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  test("17. without a payload, a silent relay's slot is freed sooner", async () => {
+    vi.useFakeTimers();
+    try {
+      const loaded = await load();
+      const held: StubWorker[] = [];
+      for (let i = 0; i < 9; i++) held.push(new (PageWorker())(trackedBlobUrl()));
+      await dispatchSettings(loaded.state, { enabled: false });
+      const key = initOf(held[0]).k;
+      expect(goOf(held[0]).payload).toBe("");
+      const granted = () => held.filter((w) => w.posts.some((p) => isSlot(p, key))).length;
+      expect(granted()).toBe(8);
+      vi.advanceTimersByTime(100);
+      expect(granted()).toBe(9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test("17. other engines hold every early worker", async () => {
     vi.stubGlobal("__FIREFOX__", false);
     try {
@@ -669,7 +746,7 @@ describe("Worker wrapper: subclasses and misuse (#311)", () => {
     await dispatchSettings(loaded.state);
     // The init and the go went through the native postMessage, so the page's
     // override saw neither of them, nor the relay key they carry.
-    expect(w.posts).toHaveLength(2);
+    expect(w.posts).toHaveLength(FLUSH_POSTS);
     expect(seen).toEqual([]);
   });
 
@@ -841,8 +918,8 @@ describe("Worker wrapper: what the page can observe", () => {
     // Held and flushed through the captured natives, minted before the patches.
     expect(blobWorker.url).toBe(loaded.relayBlobUrl);
     expect(dataWorker.url).toBe(loaded.relay.DATA_RELAY_URL);
-    expect(blobWorker.posts).toHaveLength(2);
-    expect(dataWorker.posts).toHaveLength(2);
+    expect(blobWorker.posts).toHaveLength(FLUSH_POSTS);
+    expect(dataWorker.posts).toHaveLength(FLUSH_POSTS);
     const key = initOf(blobWorker).k;
     const payload = goOf(blobWorker).payload;
     expect(payload.length).toBeGreaterThan(0);
