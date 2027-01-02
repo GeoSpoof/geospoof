@@ -130,6 +130,7 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { currentSiteGroups } from "./site-groups-store";
 import { isJavaScriptMimeType } from "@/shared/js-mime";
+import { usesStrict } from "@/shared/use-strict";
 
 const logger = createLogger("BG");
 
@@ -433,6 +434,60 @@ export function workerPayloadFor(
       // sees can't change under the worker.
       buildStandaloneWorkerPayload(identifier, locale, backgroundFractionalOffset(), false)
     : "";
+}
+
+/**
+ * A worker script's body with `payload` in front, as the chunks to write. The
+ * page's code keeps what only the very start of a script can hold: a Use
+ * Strict Directive (`src/shared/use-strict.ts`) puts one ahead of the
+ * payload, and a leading hashbang's `#!` is written as `//`, the same
+ * comment. A worker script is decoded as UTF-8, a byte order mark dropped,
+ * whatever its headers say. Exported for tests.
+ */
+export function patchedWorkerBody(payload: string, chunks: readonly Uint8Array[]): Uint8Array[] {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  const head = (length: number): Uint8Array => {
+    const out = new Uint8Array(Math.min(length, total));
+    let at = 0;
+    for (const chunk of chunks) {
+      if (at >= out.length) break;
+      const part = chunk.subarray(0, out.length - at);
+      out.set(part, at);
+      at += part.length;
+    }
+    return out;
+  };
+  const lead = head(5);
+  const bom = lead[0] === 0xef && lead[1] === 0xbb && lead[2] === 0xbf ? 3 : 0;
+  const skip = lead[bom] === 0x23 && lead[bom + 1] === 0x21 ? bom + 2 : 0;
+  let strict = false;
+  for (let length = 4096; ; length *= 16) {
+    const complete = length >= total;
+    const decided = usesStrict(
+      new TextDecoder().decode(head(length)),
+      (text, i) => text.charCodeAt(i),
+      complete
+    );
+    if (decided !== undefined || complete) {
+      strict = decided === true;
+      break;
+    }
+  }
+  const out: Uint8Array[] = [
+    new TextEncoder().encode((strict ? '"use strict";\n' : "") + payload + (skip ? "//" : "")),
+  ];
+  let dropped = 0;
+  for (const chunk of chunks) {
+    if (dropped >= skip) {
+      out.push(chunk);
+      continue;
+    }
+    const cut = Math.min(skip - dropped, chunk.length);
+    dropped += cut;
+    if (cut < chunk.length) out.push(chunk.subarray(cut));
+  }
+  return out;
 }
 
 /**
@@ -889,13 +944,10 @@ function onWorkerHeadersReceived(details: WebResponseDetails): void {
               ),
           })
         : "";
-      if (payload) {
-        if (cachedSettings?.debugLogging) {
-          logger.info(`[worker-filter] patching worker script: ${state.url}`);
-        }
-        filter.write(new TextEncoder().encode(payload));
+      if (payload && cachedSettings?.debugLogging) {
+        logger.info(`[worker-filter] patching worker script: ${state.url}`);
       }
-      for (const chunk of chunks) {
+      for (const chunk of payload ? patchedWorkerBody(payload, chunks) : chunks) {
         filter.write(chunk);
       }
       filter.close();

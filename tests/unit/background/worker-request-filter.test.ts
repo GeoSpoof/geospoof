@@ -19,6 +19,7 @@ import {
   hasWorkerTimezoneSource,
   resolveWorkerPageUrl,
   workerPayloadFor,
+  patchedWorkerBody,
 } from "@/background/worker-request-filter";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import {
@@ -789,5 +790,53 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
         expect(filters.length).toBe(before);
       });
     });
+  });
+});
+
+describe("patchedWorkerBody: the payload ahead of a worker script", () => {
+  const P = "/*payload*/\n";
+  const bytes = (...parts: (string | number[])[]): Uint8Array[] =>
+    parts.map((p) => (typeof p === "string" ? new TextEncoder().encode(p) : new Uint8Array(p)));
+  const text = (chunks: Uint8Array[]): string => {
+    const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of chunks) {
+      all.set(c, at);
+      at += c.length;
+    }
+    return new TextDecoder().decode(all);
+  };
+  test.each([
+    ["sloppy code", ["postMessage(1)"], P + "postMessage(1)"],
+    ["strict code", ['"use strict";\nx()'], '"use strict";\n' + P + '"use strict";\nx()'],
+    [
+      "a directive split across chunks",
+      ["'use st", "rict'; x()"],
+      '"use strict";\n' + P + "'use strict'; x()",
+    ],
+    [
+      "a byte order mark, then strict code",
+      [[0xef, 0xbb, 0xbf], "'use strict'"],
+      '"use strict";\n' + P + "\uFEFF'use strict'",
+    ],
+    ["a hashbang", ["#!/usr/bin/env node\nx()"], P + "///usr/bin/env node\nx()"],
+    [
+      "a hashbang split across chunks",
+      ["#", "!x\n'use strict'"],
+      '"use strict";\n' + P + "//x\n'use strict'",
+    ],
+    [
+      "a byte order mark, then a hashbang",
+      [[0xef, 0xbb], [0xbf, 0x23, 0x21], "x\ny"],
+      P + "//x\ny",
+    ],
+    ["a later #!", [" #!x"], P + " #!x"],
+    [
+      "a directive past the first 4 KiB",
+      [" ".repeat(5000) + "'use strict'"],
+      '"use strict";\n' + P + " ".repeat(5000) + "'use strict'",
+    ],
+  ])("%s", (_name, parts, expected) => {
+    expect(text(patchedWorkerBody(P, bytes(...(parts as (string | number[])[]))))).toBe(expected);
   });
 });
