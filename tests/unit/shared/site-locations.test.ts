@@ -139,14 +139,17 @@ describe("matchSiteLocation precedence", () => {
   }
 
   it("the most specific pattern wins, step by step", () => {
-    const remaining = [...ORDER, "example.com:443"];
-    for (const expected of ORDER) {
+    // An https URL is on port 443, written or not, so `example.com:443` matches
+    // it and ranks just above the bare host; `example.com:80` never does.
+    const steps = [...ORDER];
+    steps.splice(steps.indexOf("example.com"), 0, "example.com:443");
+    const remaining = [...steps, "example.com:80"];
+    for (const expected of steps) {
       const m = matchSiteLocation(URL_WWW, entriesFor(remaining));
       expect(m?.pattern).toBe(expected);
       remaining.splice(remaining.indexOf(expected), 1);
     }
-    // Only the port pattern is left, and the URL has no explicit port.
-    expect(remaining).toEqual(["example.com:443"]);
+    expect(remaining).toEqual(["example.com:80"]);
     expect(matchSiteLocation(URL_WWW, entriesFor(remaining))).toBeNull();
   });
 

@@ -13,7 +13,7 @@
  * The worker payload has twins, `__zoned` and `__snapshotLocales` in
  * `src/shared/worker-payload.ts`. Keep them in step.
  */
-
+import { receiverTimeValue } from "./date-receiver";
 import {
   ArrayIsArray,
   IntlGetCanonicalLocales,
@@ -23,7 +23,6 @@ import {
   ObjectCreate,
   ObjectDefineProperty,
   arrayPush,
-  dateGetTime,
   intlLocaleBaseName,
 } from "@/shared/intrinsics";
 
@@ -213,11 +212,8 @@ function toLength(value: unknown): number {
  * untouched and none of the page's getters runs.
  */
 export function dateReadsNoArguments(receiver: unknown): boolean {
-  let time: number;
-  try {
-    time = dateGetTime(receiver);
-  } catch {
-    return true;
-  }
-  return time !== time;
+  // Only the captured getTime's TypeError means "not a Date"; anything else
+  // (the stack, for one) propagates.
+  const time = receiverTimeValue(receiver);
+  return time === undefined || time !== time;
 }

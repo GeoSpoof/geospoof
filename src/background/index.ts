@@ -50,6 +50,7 @@ import {
   updateWorkerFilterSettings,
   isWorkerFilterSupported,
 } from "./worker-request-filter";
+import { installXsltRequestFilter } from "./xslt-request-filter";
 
 const logger = createLogger("BG");
 
@@ -285,6 +286,7 @@ async function initialize(): Promise<void> {
   // itself is unconditional on Firefox.
   updateWorkerFilterSettings(settings);
   await installWorkerRequestFilter();
+  installXsltRequestFilter();
   logger.debug(`[init] worker-request-filter support: ${isWorkerFilterSupported() ? "yes" : "no"}`);
 
   // Prime the Accept-Language snapshot and (on Chromium/Safari) install the DNR
@@ -400,6 +402,9 @@ installDebuggerWatchers();
 // the initialize() call is a harmless no-op after this. Fire-and-forget — the
 // listeners register synchronously inside before any await.
 void installWorkerRequestFilter();
+// Stylesheets the browser fetches itself (xslt-request-filter.ts), for the
+// same reason.
+installXsltRequestFilter();
 
 // Same reasoning as the worker filter above: register the blocking
 // Accept-Language listener at top level so it survives an idle respawn of the

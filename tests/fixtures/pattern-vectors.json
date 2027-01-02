@@ -50,6 +50,7 @@
     { "input": "example.com/", "expected": "example.com" },
     { "input": "example.com:*", "expected": "example.com" },
     { "input": "example.com:0080", "expected": "example.com:80" },
+    { "input": "HTTPS://example.com:443", "expected": "https://example.com:443" },
     { "input": "example.com:0", "expected": "example.com:0" },
     { "input": "example.com:65535", "expected": "example.com:65535" },
     { "input": "EXAMPLE.com:8080", "expected": "example.com:8080" },

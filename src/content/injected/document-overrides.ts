@@ -42,6 +42,8 @@ import {
   NumberIsFinite,
   NumberParseInt,
   ObjectGetOwnPropertyDescriptor,
+  ObjectGetPrototypeOf,
+  TypeErrorPrototype,
   arrayFind,
   bareObject,
   dateGetTime,
@@ -67,6 +69,23 @@ const logger = createLogger("INJ");
 const NativeDocument: typeof Document | undefined =
   typeof Document !== "undefined" ? Document : undefined;
 const originalDateNow = Date.now;
+/**
+ * This closure's native `lastModified` getter, captured at load. Every
+ * install, the top realm's and each patched frame's, parses the string this
+ * getter returns for the document being read, so a frame's override never
+ * reads or calls the frame's own getter (which may be another GeoSpoof
+ * layer's, settled or not, or the page's). Called on another realm's
+ * document it returns what that realm's own native getter returns.
+ */
+const closureLastModifiedGet: ((this: Document) => string) | undefined = NativeDocument
+  ? // eslint-disable-next-line @typescript-eslint/unbound-method -- called with nativeCall on a document
+    (ObjectGetOwnPropertyDescriptor(NativeDocument.prototype, "lastModified")?.get as
+      ((this: Document) => string) | undefined)
+  : undefined;
+/** {@link closureLastModifiedGet}: what a frame's install parses with. */
+export function closureLastModifiedGetter(): ((this: Document) => string) | undefined {
+  return closureLastModifiedGet;
+}
 
 /**
  * One blank document for the realm, created on first use. Chrome stamps a
@@ -245,10 +264,23 @@ function formatInSpoofedZone(epoch: number, timezoneId: string): string {
  * realm's `Document.prototype`. Exported so `iframe-patching.ts` can
  * call it for each patched iframe realm; the top-level `installDocumentOverrides`
  * calls it with the main window's Document prototype.
+ *
+ * `nativeGet` is the getter whose string is parsed. The top-level install
+ * omits it and uses the getter on `documentProto`, which at `document_start`
+ * is the native one. A frame's install passes `closureLastModifiedGet`: the
+ * frame's current getter is then never asked for a document's string, so the
+ * override is installed over whatever is there. That getter is called only
+ * for a receiver that isn't a Document, so the brand-check error is that
+ * realm's own.
  */
-export function installLastModifiedOverride(documentProto: object): void {
+export function installLastModifiedOverride(
+  documentProto: object,
+  nativeGet?: (this: Document) => string
+): void {
   const desc = ObjectGetOwnPropertyDescriptor(documentProto, "lastModified");
-  if (!desc?.get) {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with nativeCall
+  const getter = nativeGet ?? (desc?.get as ((this: Document) => string) | undefined);
+  if (!desc || !getter) {
     logger.debug("[lastModified-install] getter not found on Document.prototype, skipping", {
       isTopLevel: documentProto === (typeof Document !== "undefined" ? Document.prototype : null),
     });
@@ -265,15 +297,36 @@ export function installLastModifiedOverride(documentProto: object): void {
     );
     return;
   }
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: re-bound via .call(this) inside the wrapper
-  const originalGet = desc.get;
+  const originalGet = getter;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with nativeCall
+  const realmGet = desc.get as ((this: unknown) => string) | undefined;
+  const brandGet = realmGet !== originalGet ? realmGet : undefined;
+  const readNative = (self: Document): string => {
+    try {
+      return nativeCall(originalGet, self);
+    } catch (err) {
+      // A TypeError here is the brand check: let the realm's getter throw its
+      // own. Anything it returns instead is dropped; the first error stands.
+      if (
+        brandGet &&
+        err !== null &&
+        typeof err === "object" &&
+        ObjectGetPrototypeOf(err) === TypeErrorPrototype
+      ) {
+        nativeCall(brandGet, self);
+      }
+      throw err;
+    }
+  };
 
-  // The getter body. A foreign `this` makes `originalGet.call(this)` throw a
-  // native brand-check TypeError; `installScrubbedAccessor` wraps this (no
+  // The getter body. Nothing after the native read is caught: every step is
+  // total for the native's string and a zone this engine has, so a failure
+  // left is the engine's and propagates. A foreign `this` makes the read throw
+  // a native brand-check TypeError; `installScrubbedAccessor` wraps this (no
   // prototype / [[Construct]], and strips our injected frames from any thrown
   // error), so we don't repeat that plumbing here.
   function spoofedLastModified(this: Document): string {
-    const native = nativeCall(originalGet, this) as string;
+    const native = readNative(this);
     // Where the engine owns Date/Intl (Engine-level Spoofing), `timezoneData`
     // is null but this getter still has to follow the page's zone.
     const zone = spoofingEnabled ? (timezoneData ?? engineTimezoneData) : null;
@@ -288,14 +341,14 @@ export function installLastModifiedOverride(documentProto: object): void {
       });
       return native;
     }
-    try {
+    {
       let osNow: string | null = null;
       let nowMs = 0;
       if (__CHROMIUM__) {
         // The blank document first, then the epoch, so the rounding in
         // osOffsetMinutesEast absorbs the gap.
         const blank = getBlankDocument();
-        osNow = blank ? (nativeCall(originalGet, blank) as string) : null;
+        osNow = blank ? nativeCall(originalGet, blank) : null;
         nowMs = originalDateNow();
       }
       const engineOffsetEastAt = (ms: number): number =>
@@ -327,9 +380,6 @@ export function installLastModifiedOverride(documentProto: object): void {
         zone: zone?.identifier ?? "engine",
       });
       return spoofed;
-    } catch (err) {
-      logger.warn("[lastModified-get] override failed, returning native value:", err);
-      return native;
     }
   }
 

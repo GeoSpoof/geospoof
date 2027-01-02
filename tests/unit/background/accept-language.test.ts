@@ -15,6 +15,7 @@ import type { Settings } from "@/shared/types/settings";
 import { MAX_SITE_LOCATIONS } from "@/shared/types/settings";
 import {
   ACCEPT_LANGUAGE_RULE_IDS,
+  DNR_RESOURCE_TYPES,
   _resetAcceptLanguageStateForTest,
   installAcceptLanguageRewriter,
   uninstallAcceptLanguageRewriter,
@@ -417,11 +418,75 @@ describe("DNR refresh (Chromium, Safari)", () => {
     });
   });
 
+  const typesOf = (call: number): string[][] =>
+    (
+      dnr().updateSessionRules.mock.calls[call][0] as {
+        addRules: { condition: { resourceTypes: string[] } }[];
+      }
+    ).addRules.map((rule) => rule.condition.resourceTypes);
+  const LOCALE = { localeSpoofing: { mode: "custom" as const, locale: "de-DE" } };
+
+  test("the rule covers every request type a page can cause", async () => {
+    await refreshDnrRule(makeSettings(LOCALE));
+    const [types] = typesOf(0);
+    for (const type of [
+      "main_frame",
+      "sub_frame",
+      "xmlhttprequest",
+      "script",
+      "stylesheet",
+      "image",
+      "font",
+      "media",
+      "websocket",
+      "other",
+      "ping",
+      "csp_report",
+      "object",
+      "webtransport",
+      "webbundle",
+    ]) {
+      expect(types).toContain(type);
+    }
+    expect(DNR_RESOURCE_TYPES).toEqual(types);
+  });
+
+  test("an engine that refuses the added types keeps the rule it took before", async () => {
+    dnr().updateSessionRules.mockRejectedValueOnce(new Error("invalid resourceTypes"));
+    await refreshDnrRule(makeSettings(LOCALE));
+    expect(dnr().updateSessionRules).toHaveBeenCalledTimes(2);
+    const [fallback] = typesOf(1);
+    expect(fallback).toEqual([
+      "main_frame",
+      "sub_frame",
+      "xmlhttprequest",
+      "script",
+      "stylesheet",
+      "image",
+      "font",
+      "media",
+      "websocket",
+      "other",
+    ]);
+    // Applied: the same plan isn't sent again, and a new plan uses the list that worked.
+    await refreshDnrRule(makeSettings(LOCALE));
+    expect(dnr().updateSessionRules).toHaveBeenCalledTimes(2);
+    await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "custom", locale: "fr-FR" } }));
+    expect(dnr().updateSessionRules).toHaveBeenCalledTimes(3);
+    expect(typesOf(2)[0]).toEqual(fallback);
+  });
+
   test("a failed update is retried by the next refresh", async () => {
-    dnr().updateSessionRules.mockRejectedValueOnce(new Error("quota"));
-    await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
+    // Both the full list and the fallback fail: nothing was applied.
+    dnr()
+      .updateSessionRules.mockRejectedValueOnce(new Error("quota"))
+      .mockRejectedValueOnce(new Error("quota"));
     await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
     expect(dnr().updateSessionRules).toHaveBeenCalledTimes(2);
+    await refreshDnrRule(makeSettings({ localeSpoofing: { mode: "match" } }));
+    expect(dnr().updateSessionRules).toHaveBeenCalledTimes(3);
+    // The retry asks for the full list again: a failure that isn't a refused type changes nothing.
+    expect(typesOf(2)[0]).toEqual(typesOf(0)[0]);
   });
 });
 
@@ -466,6 +531,29 @@ describe("a request that wakes a suspended Firefox background", () => {
 
   test("a page's fetch waits for its tab's URL too", async () => {
     expect(await sent(listener(request("xmlhttprequest", 7)))).toMatch(/^fr-FR/);
+  });
+});
+
+describe("Firefox listener", () => {
+  afterEach(() => {
+    uninstallAcceptLanguageRewriter();
+    delete (browser as unknown as { webRequest?: unknown }).webRequest;
+    _resetAcceptLanguageStateForTest();
+  });
+
+  test("hears WebSocket handshakes as well as http(s) requests", () => {
+    _resetAcceptLanguageStateForTest();
+    let filter: { urls: string[] } | undefined;
+    (browser as unknown as { webRequest?: unknown }).webRequest = {
+      onBeforeSendHeaders: {
+        addListener: (_fn: unknown, f: { urls: string[] }) => (filter = f),
+        removeListener: () => undefined,
+      },
+    };
+    installAcceptLanguageRewriter(() => Promise.resolve(makeSettings()));
+    expect(filter?.urls).toEqual(
+      expect.arrayContaining(["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"])
+    );
   });
 });
 

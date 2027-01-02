@@ -52,10 +52,19 @@
 import {
   NativeNumber,
   NativeWeakSet,
+  bareObject,
+  errorEventError,
+  errorEventFilename,
+  errorEventMessage,
+  eventBubbles,
+  eventCancelable,
+  eventComposed,
   eventPreventDefault,
   eventStopImmediatePropagation,
   eventTargetAddEventListener,
   eventTargetDispatchEvent,
+  ownStackOf,
+  promiseRejectionReason,
   regExpExec,
   stringIncludes,
   stringSplit,
@@ -128,40 +137,51 @@ export function installErrorReportSanitizerOn(win: Window & typeof globalThis): 
   eventTargetAddEventListener(
     win,
     "error",
-    ((ev: ErrorEvent) => {
+    (ev: Event) => {
       // Our own re-emitted event — let it through to the page's handlers.
       if (weakSetHas(syntheticErrorEvents, ev)) return;
 
       // Only touch errors whose reported location is ours. Native/page errors
-      // pass through completely untouched.
-      if (typeof ev.filename !== "string" || !stringIncludes(ev.filename, selfUrl)) return;
+      // pass through completely untouched. Every field is read with the
+      // native's own getter, captured before the page ran: the page can
+      // replace `ErrorEvent.prototype`'s, and a plain `Event` (a resource's
+      // failed load) has no `filename` at all, so a property read would reach
+      // Object.prototype. The getter throws for anything but an ErrorEvent.
+      let filename: unknown;
+      try {
+        filename = errorEventFilename(ev);
+      } catch {
+        return;
+      }
+      if (typeof filename !== "string" || !stringIncludes(filename, selfUrl)) return;
 
-      const err = ev.error as unknown;
+      const err = errorEventError(ev);
       // Defence: scrub the error's own stack too (the throw-site scrubs already
       // cover most paths, but an uncaught error from one of our own async
       // callbacks might not have passed through one).
       if (err) stripExtensionFramesFromStack(err);
 
-      const loc =
-        err && typeof (err as { stack?: unknown }).stack === "string"
-          ? firstForeignFrame((err as { stack: string }).stack, selfUrl)
-          : EMPTY_LOCATION;
+      const stack = err !== null && typeof err === "object" ? ownStackOf(err) : undefined;
+      const loc = typeof stack === "string" ? firstForeignFrame(stack, selfUrl) : EMPTY_LOCATION;
 
       // Suppress the id-bearing original, re-emit a sanitized twin.
       eventStopImmediatePropagation(ev);
       eventPreventDefault(ev);
 
       try {
-        const clone = new ErrorEventCtor("error", {
-          message: ev.message,
-          filename: loc.filename,
-          lineno: loc.lineno,
-          colno: loc.colno,
-          error: err,
-          bubbles: ev.bubbles,
-          cancelable: ev.cancelable,
-          composed: ev.composed,
-        }) as ErrorEvent;
+        const clone = new ErrorEventCtor(
+          "error",
+          bareObject({
+            message: errorEventMessage(ev),
+            filename: loc.filename,
+            lineno: loc.lineno,
+            colno: loc.colno,
+            error: err,
+            bubbles: eventBubbles(ev),
+            cancelable: eventCancelable(ev),
+            composed: eventComposed(ev),
+          })
+        ) as ErrorEvent;
         // Track out-of-band (WeakSet) — never as a property on the event, which
         // the page could read to identify the extension.
         weakSetAdd(syntheticErrorEvents, clone);
@@ -170,25 +190,34 @@ export function installErrorReportSanitizerOn(win: Window & typeof globalThis): 
         // If we somehow can't build/dispatch the clone, we've already suppressed
         // the leaky original — better to drop the event than to re-expose the id.
       }
-    }) as EventListener,
+    },
     true // capture: run before the page's target/bubble listeners and onerror
   );
 
   // Promise rejections: no filename channel — only `reason.stack` can carry our
   // frames. Scrub it in place (capture phase, before the page's handler reads
   // it). No re-emit needed.
+  // `reason` through the native's getter and `stack` only as an own field, as
+  // for errors above.
+  const reasonOf = promiseRejectionReason;
+  if (!reasonOf) return;
   eventTargetAddEventListener(
     win,
     "unhandledrejection",
-    ((ev: PromiseRejectionEvent) => {
-      const reason: unknown = ev.reason;
+    (ev: Event) => {
+      let reason: unknown;
+      try {
+        reason = reasonOf(ev);
+      } catch {
+        return;
+      }
       if (reason !== null && typeof reason === "object") {
-        const stack = (reason as { stack?: unknown }).stack;
+        const stack = ownStackOf(reason);
         if (typeof stack === "string" && stringIncludes(stack, selfUrl)) {
           stripExtensionFramesFromStack(reason);
         }
       }
-    }) as EventListener,
+    },
     true
   );
 }

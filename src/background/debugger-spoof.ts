@@ -53,6 +53,7 @@
  */
 
 import type { Tabs } from "webextension-polyfill";
+import { zoneThisEngineHas } from "./engine-zone";
 import type { Settings } from "@/shared/types/settings";
 import { computeEffectiveSiteLocations } from "@/shared/utils/scope";
 import { resolveSiteSettings } from "@/shared/utils/site-locations";
@@ -145,7 +146,7 @@ export function buildOverridesForTab(
   if (!isSpoofableTabUrl(url)) return null;
   const r = resolveSiteSettings(settings, url, isRestrictedUrl, currentSiteGroups());
   if (!r.enabled || !r.settings.timezone) return null;
-  return { timezoneId: r.settings.timezone.identifier };
+  return { timezoneId: zoneThisEngineHas(r.settings.timezone).identifier };
 }
 
 /**

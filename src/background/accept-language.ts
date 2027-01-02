@@ -475,20 +475,33 @@ export async function refreshDnrRule(settings: Settings): Promise<void> {
   try {
     // Only the per-tab variant needs to know which tabs are open.
     const tabs = settings.enabled && usesPerTabRules(settings) ? await browser.tabs.query({}) : [];
-    const addRules = planAcceptLanguageRules(settings, tabs).map((rule) => ({
-      id: rule.id,
-      priority: rule.priority,
-      action: {
-        type: "modifyHeaders",
-        requestHeaders: [{ header: "Accept-Language", operation: "set", value: rule.value }],
-      },
-      condition: { ...rule.condition, resourceTypes: RESOURCE_TYPES },
-    }));
+    const plan = planAcceptLanguageRules(settings, tabs);
+    const rulesFor = (resourceTypes: readonly string[]): unknown[] =>
+      plan.map((rule) => ({
+        id: rule.id,
+        priority: rule.priority,
+        action: {
+          type: "modifyHeaders",
+          requestHeaders: [{ header: "Accept-Language", operation: "set", value: rule.value }],
+        },
+        condition: { ...rule.condition, resourceTypes },
+      }));
 
-    const serialized = JSON.stringify(addRules);
+    let addRules = rulesFor(resourceTypes);
+    let serialized = JSON.stringify(addRules);
     if (serialized === appliedDnrRules) return;
     appliedDnrRules = null;
-    await dnr.updateSessionRules({ removeRuleIds: [...ACCEPT_LANGUAGE_RULE_IDS], addRules });
+    try {
+      await dnr.updateSessionRules({ removeRuleIds: [...ACCEPT_LANGUAGE_RULE_IDS], addRules });
+    } catch (error) {
+      if (resourceTypes === BASE_RESOURCE_TYPES || addRules.length === 0) throw error;
+      // An engine that refuses one of the added types keeps the rule it took
+      // before they were added, from now on.
+      addRules = rulesFor(BASE_RESOURCE_TYPES);
+      serialized = JSON.stringify(addRules);
+      await dnr.updateSessionRules({ removeRuleIds: [...ACCEPT_LANGUAGE_RULE_IDS], addRules });
+      resourceTypes = BASE_RESOURCE_TYPES;
+    }
     appliedDnrRules = serialized;
   } catch (error) {
     // Never let header alignment break settings flow. The JS overrides still
@@ -522,14 +535,21 @@ function queueDnrRefresh(settings: Settings): void {
 }
 
 /**
- * Resource types the rule applies to.
+ * Resource types the rule applies to: every request a page can cause.
  *
  * `main_frame` and `sub_frame` are what actually drive server-side language
  * negotiation; the subresource types are included so a page's own fetches stay
  * consistent with its document rather than advertising two different languages
  * from the same tab.
+ *
+ * `BASE_RESOURCE_TYPES` is what every supported engine accepts. Safari keeps
+ * exactly that list: WebKit accepts a rule naming a type it doesn't know and
+ * then applies it to almost nothing, so a type is added there only once Safari
+ * 18 is known to take it. Chromium adds the rest of its types: beacons and
+ * `<a ping>` (`ping`), `<object>` and `<embed>` (`object`), CSP reports,
+ * WebTransport and Web Bundles.
  */
-const RESOURCE_TYPES = [
+const BASE_RESOURCE_TYPES: readonly string[] = [
   "main_frame",
   "sub_frame",
   "xmlhttprequest",
@@ -541,6 +561,15 @@ const RESOURCE_TYPES = [
   "websocket",
   "other",
 ];
+export const DNR_RESOURCE_TYPES: readonly string[] = __SAFARI__
+  ? BASE_RESOURCE_TYPES
+  : [...BASE_RESOURCE_TYPES, "ping", "csp_report", "object", "webtransport", "webbundle"];
+
+/**
+ * The types the next refresh asks for. Drops to `BASE_RESOURCE_TYPES` once an
+ * engine refuses the full list (see `refreshDnrRule`).
+ */
+let resourceTypes: readonly string[] = DNR_RESOURCE_TYPES;
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
@@ -606,7 +635,8 @@ export function installAcceptLanguageRewriter(load: () => Promise<Settings>): vo
     beforeSendHeadersListener = onBeforeSendHeaders;
     wr.onBeforeSendHeaders.addListener(
       beforeSendHeadersListener,
-      { urls: ["http://*/*", "https://*/*"] },
+      // ws: and wss: as well, so WebSocket handshakes carry the header too.
+      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
       ["blocking", "requestHeaders"]
     );
     logger.info("[accept-language] installed blocking onBeforeSendHeaders listener");
@@ -640,4 +670,5 @@ export function _resetAcceptLanguageStateForTest(): void {
   dnrPendingSettings = null;
   dnrChain = Promise.resolve();
   beforeSendHeadersListener = null;
+  resourceTypes = DNR_RESOURCE_TYPES;
 }

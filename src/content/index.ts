@@ -13,13 +13,20 @@ import type { SpoofedLocalePayload } from "@/shared/locale/resolver";
 import { createLogger, setDebugEnabled, setVerbosityLevel } from "@/shared/utils/debug-logger";
 import { now } from "@/shared/utils/safe-time";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
-import { isParentPatchedFrame } from "./frame-guard";
 import { channelNames, type ChannelNames } from "@/shared/channel";
+import { installShadowFrameWatch } from "./shadow-frames";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { SEED_NAME_KEY, SEED_QUEUE_KEY, seedReadyEvent } from "@/shared/seed/event";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass } from "@/shared/accuracy/device-class";
 import { DEFAULT_ACCURACY_SETTING } from "@/shared/types/settings";
+import {
+  heldByPrerenderAdoption,
+  parentDelivery,
+  publishApplied,
+  seedMessagesFor,
+  type AppliedDelivery,
+} from "./frame-adoption";
 
 const logger = createLogger("CS");
 
@@ -82,20 +89,11 @@ let engineTimezone = false;
 let engineTimezoneSettled = true;
 
 /**
- * Same-origin `about:blank` and `about:srcdoc` frames the parent's iframe
- * patching covers: the injected script installs nothing there
- * (`frame-guard.ts`), so this script stays idle too instead of asking the
- * background for settings no one will apply. The browser only runs content
- * scripts in these frames since `match_origin_as_fallback`.
- */
-const idleFrame = !__SAFARI__ && isParentPatchedFrame();
-
-/**
  * This document's settings and announce event names, agreed with the injected
- * script at document_start (`shared/channel.ts`). Not taken in an idle frame,
- * which must leave the DOM alone.
+ * script at document_start (`shared/channel.ts`). Every frame takes them: the
+ * injected script installs in every document this script runs in.
  */
-const names: ChannelNames | null = idleFrame ? null : channelNames();
+const names: ChannelNames | null = channelNames();
 
 // Listen for worker-fetch announcements from the injected (page-world)
 // script and forward them to the background. The injected script can't
@@ -128,6 +126,10 @@ if (names) {
   window.addEventListener(
     seedReadyEvent(seedName),
     () => {
+      // A payload adopted from the parent before the injected script
+      // listened (WebKit runs this script first) is handed over now, before
+      // any page script.
+      if (adoptedAtStart) dispatchSettingsEvent();
       const queued = isolated[SEED_QUEUE_KEY];
       if (!Array.isArray(queued)) return;
       for (const detail of queued) {
@@ -137,6 +139,10 @@ if (names) {
     { once: true }
   );
 }
+// Frames in shadow roots the injected script can't open, found here and handed
+// to it (`shadow-frames.ts`), whatever the settings: the frames are patched
+// with the settings the injected script has.
+if (names) installShadowFrameWatch(names);
 
 /** Data dispatched to the injected script via CustomEvent. */
 interface SettingsEventDetail {
@@ -273,7 +279,7 @@ function updateInjectedScript(): void {
 // as a content script with world: "MAIN" and run_at: "document_start", so it
 // runs synchronously before any page scripts — no XHR injection needed.
 // Firefox 128+ supports world: "MAIN"; our minimum is Firefox 140.
-if (!idleFrame) logger.info("Injected script loaded via manifest world:MAIN");
+logger.info("Injected script loaded via manifest world:MAIN");
 
 // NOTE: we deliberately do NOT call updateInjectedScript() here at
 // module load. At this point our module-scope settings variables are
@@ -312,6 +318,14 @@ interface ReceivedSettings {
 
 /** Highest settings revision this page has applied. Isolated world only; never dispatched. */
 let appliedRevision: number | undefined;
+/** Whether this document started with its parent's payload (`frame-adoption.ts`). */
+let adoptedAtStart = false;
+/**
+ * The revision of a payload adopted while Chrome prerendered the page, or
+ * null: replies and pushes not newer are dropped until `prerenderingchange`
+ * (`heldByPrerenderAdoption`).
+ */
+let prerenderHold: number | null = null;
 
 /** Whether to apply a delivery stamped `revision`. Records it when it applies. */
 function acceptDelivery(revision: unknown, what: string): boolean {
@@ -326,6 +340,8 @@ function acceptDelivery(revision: unknown, what: string): boolean {
 
 /** Copy a received payload into module scope. The caller dispatches it. */
 function applySettings(settings: ReceivedSettings, logLabel: string): void {
+  // The newest applied payload, where this frame's subframes adopt it.
+  publishApplied(window, settings, settings.revision);
   spoofingEnabled = settings.enabled;
   spoofedLocation = settings.location;
   timezoneOverride = settings.timezone;
@@ -352,26 +368,28 @@ function applySettings(settings: ReceivedSettings, logLabel: string): void {
 }
 
 // Listen for settings updates from background script
-if (!idleFrame)
-  browser.runtime.onMessage.addListener(
-    (message: { type: string; payload?: UpdateSettingsPayload; revision?: unknown }) => {
-      logger.debug("Received message from background:", {
-        type: message.type,
-        payload: message.payload,
-      });
+browser.runtime.onMessage.addListener(
+  (message: { type: string; payload?: UpdateSettingsPayload; revision?: unknown }) => {
+    logger.debug("Received message from background:", {
+      type: message.type,
+      payload: message.payload,
+    });
 
-      if (message.type === "UPDATE_SETTINGS" && message.payload) {
-        if (!acceptDelivery(message.revision, "an UPDATE_SETTINGS push")) return;
-        applySettings(message.payload, "Settings updated:");
-        updateInjectedScript();
-      } else if (message.type === "PING") {
-        // Respond to ping to confirm content script is injected. The URL is for
-        // tabs the background can't read it for (see `tabPageUrl`); this is the
-        // isolated world, so the page can't change or see it.
-        return Promise.resolve({ pong: true, url: window.location.href });
-      }
+    if (message.type === "UPDATE_SETTINGS" && message.payload) {
+      if (heldByPrerenderAdoption(prerenderHold, message.revision)) return;
+      if (!acceptDelivery(message.revision, "an UPDATE_SETTINGS push")) return;
+      applySettings({ ...message.payload, revision: message.revision }, "Settings updated:");
+      updateInjectedScript();
+    } else if (message.type === "PING") {
+      // Respond to ping to confirm content script is injected. The URL is for
+      // tabs the background can't read it for (see `tabPageUrl`); this is the
+      // isolated world, so the page can't change or see it.
+      // The origin too, for a top-level `about:` window, which the
+      // background judges by the page that made it (`pageUrlForScope`).
+      return Promise.resolve({ pong: true, url: window.location.href, origin: self.origin });
     }
-  );
+  }
+);
 
 /**
  * Whether this document is its tab's top frame. Sent with GET_SETTINGS so the
@@ -386,6 +404,24 @@ function isTopFrame(): boolean {
   }
 }
 
+/**
+ * The top window's origin when the top window is an `about:` document (a
+ * pop-up from `window.open()`, or one sent to `about:blank`), which the
+ * background can't judge by its URL: such a window is judged by the page
+ * that made it, whose origin it inherits. Undefined otherwise, or when the
+ * top window is cross-origin. Read in the isolated world, so the page sees
+ * nothing.
+ */
+function aboutTopOrigin(): string | undefined {
+  try {
+    const top = window.top;
+    if (!top || top.location.protocol !== "about:") return undefined;
+    const origin = top.origin;
+    return typeof origin === "string" && origin !== "null" ? origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /**
  * Why settings are being requested: first load, a bfcache restore, prerender
  * activation, or (Safari) the page being returned to.
@@ -423,6 +459,8 @@ function requestSettings(reason: SettingsRequestReason): void {
     `Sending GET_SETTINGS to background (reason=${reason}, page-start=${sentAt.toFixed(1)}ms)`
   );
   const payload: GetSettingsPayload = { topFrame: isTopFrame() };
+  const origin = aboutTopOrigin();
+  if (origin !== undefined) payload.topOrigin = origin;
   browser.runtime
     .sendMessage({ type: "GET_SETTINGS", payload })
     .then((settings: ReceivedSettings) => {
@@ -432,6 +470,10 @@ function requestSettings(reason: SettingsRequestReason): void {
       );
       if (seq !== settingsRequestSeq) {
         logger.debug(`Dropped a GET_SETTINGS reply superseded by a newer request (${reason})`);
+        return;
+      }
+      if (heldByPrerenderAdoption(prerenderHold, settings.revision)) {
+        logger.debug(`Kept the payload adopted while prerendering over a reply (${reason})`);
         return;
       }
       if (!acceptDelivery(settings.revision, `a GET_SETTINGS reply (${reason})`)) return;
@@ -455,12 +497,11 @@ function requestSettings(reason: SettingsRequestReason): void {
 // retries ran on the first dispatch), and unchanged settings re-apply
 // identical state. Registered with addEventListener in the isolated world:
 // never `window.onpageshow`, which the page could read.
-if (!idleFrame)
-  window.addEventListener("pageshow", (event: Event) => {
-    if ((event as PageTransitionEvent).persisted === true) {
-      requestSettings("pageshow");
-    }
-  });
+window.addEventListener("pageshow", (event: Event) => {
+  if ((event as PageTransitionEvent).persisted === true) {
+    requestSettings("pageshow");
+  }
+});
 
 // Safari: the user changes settings in the GeoSpoof app, and coming back to
 // Safari loads nothing and switches no tab, so the background isn't told. The
@@ -485,18 +526,53 @@ if (__SAFARI__ && isTopFrame()) {
 // are judged by the page being left (Known Limitation 14). Ask again when it's
 // shown. `document.prerendering` is Chrome-only and undefined elsewhere, so
 // nothing is registered there.
-if (!idleFrame && (document as Document & { prerendering?: boolean }).prerendering === true) {
+if ((document as Document & { prerendering?: boolean }).prerendering === true) {
   document.addEventListener(
     "prerenderingchange",
     () => {
+      prerenderHold = null;
       requestSettings("prerenderingchange");
     },
     { once: true }
   );
 }
 
-// Request initial settings on load
-if (!idleFrame) {
-  logger.info("Content script loaded, requesting initial settings");
-  requestSettings("load");
+// A subframe starts with the payload its same-origin parent applied, before
+// any of its page's scripts (`frame-adoption.ts`); its own request follows,
+// whatever adoption found.
+if (!isTopFrame()) {
+  try {
+    const adopted: AppliedDelivery<ReceivedSettings> | null = parentDelivery(window);
+    if (adopted && acceptDelivery(adopted.revision, "the parent's payload")) {
+      applySettings(
+        { ...adopted.settings, revision: adopted.revision },
+        "Adopted the parent's settings:"
+      );
+      adoptedAtStart = true;
+      if ((document as Document & { prerendering?: boolean }).prerendering === true) {
+        prerenderHold = readRevision(adopted.revision) ?? -1;
+      }
+      // The zone, language and WebRTC flag go over the seed channel too, which
+      // applies before any page code: also inside the insertion that made this
+      // frame. Queued for an injected script that isn't listening yet (WebKit).
+      if (names) {
+        const isolated = globalThis as Record<string, unknown>;
+        const queue = Array.isArray(isolated[SEED_QUEUE_KEY])
+          ? (isolated[SEED_QUEUE_KEY] as unknown[])
+          : [];
+        isolated[SEED_QUEUE_KEY] = queue;
+        for (const message of seedMessagesFor(adopted.settings)) {
+          queue.push(message);
+          window.dispatchEvent(new CustomEvent(names.seed, { detail: message }));
+        }
+      }
+      updateInjectedScript();
+    }
+  } catch (error: unknown) {
+    logger.debug("Adopting the parent's payload failed; waiting for this frame's own", error);
+  }
 }
+
+// Request initial settings on load
+logger.info("Content script loaded, requesting initial settings");
+requestSettings("load");

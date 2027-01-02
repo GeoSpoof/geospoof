@@ -94,6 +94,30 @@ describe("topLevelUrlForSender", () => {
 
 // A prerendering document whose top-level page the sender can't name gets
 // Filters and the main location from tab.url, but no per-site location.
+describe("topLevelUrlForSender: a top-level about: window", () => {
+  const POPUP = { frameId: 0, url: "about:blank", tab: { url: "about:blank" } };
+  test("is judged by the origin its content script sends", () => {
+    expect(topLevelUrlForSender(POPUP, true, "https://a.test")).toBe(A);
+    // A subframe inside it: the tab's about: URL, and the top's origin.
+    expect(
+      topLevelUrlForSender(
+        { frameId: 4, url: "about:srcdoc", tab: { url: "about:blank" } },
+        false,
+        "https://a.test"
+      )
+    ).toBe(A);
+  });
+  test("stays about: without an origin, or with one that isn't a site's", () => {
+    expect(topLevelUrlForSender(POPUP, true)).toBe("about:blank");
+    expect(topLevelUrlForSender(POPUP, true, "null")).toBe("about:blank");
+  });
+  test("an origin sent with an http(s) top-level URL changes nothing", () => {
+    expect(
+      topLevelUrlForSender({ frameId: 0, url: B, tab: { url: B } }, true, "https://a.test")
+    ).toBe(B);
+  });
+});
+
 describe("isUndeterminedPrerenderedFrame", () => {
   test.each<[label: string, sender: PageSender, claimsTopFrame: boolean, undetermined: boolean]>([
     [

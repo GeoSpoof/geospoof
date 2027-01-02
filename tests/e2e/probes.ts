@@ -542,6 +542,36 @@ export function constructorProbe(): Record<string, Record<string, string>> {
       }),
       withoutNew: attempt(() => (C as unknown as (...a: unknown[]) => unknown)(...args())),
       noArguments: attempt(() => new C()),
+      // Called without `new` on an object that inherits from the prototype:
+      // ECMA-402's legacy chaining for DateTimeFormat and NumberFormat.
+      legacyCall: (() => {
+        try {
+          const proto = C.prototype as Record<string, unknown>;
+          const o = Object.create(proto) as object;
+          const r = (C as unknown as (...a: unknown[]) => unknown).call(o, ...args());
+          const use = (key: string, ...a: unknown[]): string => {
+            const fn = proto[key];
+            if (typeof fn !== "function") return "-";
+            try {
+              (fn as (...x: unknown[]) => unknown).call(r, ...a);
+              return "ok";
+            } catch (e) {
+              return (e as Error).name;
+            }
+          };
+          const facts = [
+            r === o,
+            Object.getOwnPropertySymbols(o).length,
+            Reflect.ownKeys(o).length,
+            use("resolvedOptions"),
+            use("formatToParts", 0),
+          ].join(" ");
+          dispose(r);
+          return facts;
+        } catch (e) {
+          return `threw ${(e as Error).name}: ${(e as Error).message}`;
+        }
+      })(),
     };
   }
   return out;
