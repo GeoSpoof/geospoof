@@ -325,6 +325,18 @@
     "message": "Защита WebRTC",
     "description": "Label for the toggle that enables WebRTC IP leak protection."
   },
+  "webrtc_infoAriaLabel": {
+    "message": "Подробнее о защите WebRTC",
+    "description": "Accessible label on the ⓘ next to the WebRTC Protection switch."
+  },
+  "webrtc_tooltip": {
+    "message": "Не даёт сайтам узнать ваш IP-адрес через WebRTC — функцию браузера, на которой работают видео- и голосовые звонки в интернете. Пока защита включена, такие звонки не соединяются, поэтому выключайте её, когда нужно позвонить. От самих сайтов, которые вы посещаете, она IP-адрес не скрывает: для этого нужен VPN.",
+    "description": "Shown when the ⓘ next to WebRTC Protection is opened, in the Firefox, Chrome and Safari extension. With the switch on, websites' WebRTC connections gather no addresses, so no IP address reaches them and calls in websites can't connect (src/content/injected/webrtc.ts). Keep it that plain, and never claim the switch hides the IP address from the website itself."
+  },
+  "webrtc_tooltipGeoSpoofBrowser": {
+    "message": "Включает встроенную настройку WebRTC в Firefox. Она скрывает ваш IP-адрес, только когда браузер подключается через прокси. Приложение VPN прокси не считается. Без прокси сайты по-прежнему видят ваш IP-адрес через WebRTC, а также адрес вашего устройства в локальной сети, который при выключенном переключателе скрыт. Чтобы скрыть IP-адрес, используйте VPN: тогда сайты видят адрес VPN.",
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+  },
   "toggle_preserveGeoPrompt": {
     "message": "Сохранять запросы геолокации",
     "description": "Label for the toggle that makes GeoSpoof show the browser's native geolocation permission prompt (and only substitute the spoofed location after the user allows) instead of silently auto-granting it to every site."

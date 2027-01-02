@@ -175,15 +175,39 @@
           </label>
         </div>
 
-        <!-- WebRTC Protection -->
+        <!-- WebRTC Protection. The ⓘ sits outside the <label>s, as Sync with
+             VPN's does, so the switch is named "WebRTC Protection" alone.
+             webrtc-info.ts picks the text for the build (GeoSpoof Browser's
+             built-in add-on does less, so it says less). -->
         <div class="webrtc-section">
-          <label class="toggle-label">
-            <span data-i18n="toggle_webrtcProtection">WebRTC Protection</span>
-            <div class="toggle-wrapper">
+          <div class="toggle-label">
+            <span class="label-with-info">
+              <label for="webrtcToggle" data-i18n="toggle_webrtcProtection"
+                >WebRTC Protection</label
+              >
+              <button
+                type="button"
+                class="info-icon"
+                id="webrtcInfo"
+                aria-label="More info about WebRTC Protection"
+                data-i18n-aria-label="webrtc_infoAriaLabel"
+                aria-expanded="false"
+                aria-controls="webrtcTooltip"
+              >
+                ⓘ
+              </button>
+            </span>
+            <label class="toggle-wrapper" for="webrtcToggle">
               <input type="checkbox" role="switch" id="webrtcToggle" />
               <span class="toggle-slider"></span>
-            </div>
-          </label>
+            </label>
+          </div>
+          <div class="info-tooltip" id="webrtcTooltip" role="tooltip" data-i18n="webrtc_tooltip">
+            Stops websites from finding your IP address through WebRTC, the browser feature behind
+            video and voice calls on the web. While it's on, those calls won't connect, so turn it
+            off when you need one. It doesn't hide your IP address from the sites you visit: a VPN
+            does that.
+          </div>
         </div>
 
         <!-- Divider between protection toggles and location controls -->
