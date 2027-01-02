@@ -76,7 +76,6 @@
 
 import {
   JSONStringify,
-  stringCharCodeAt,
   NativeBlob,
   NativeMap,
   NativeObject,
@@ -98,6 +97,7 @@ import {
   mapSet,
   nativeBind,
   nativeCreateObjectURL,
+  stringCharCodeAt,
   stringReplace,
   stringStartsWith,
   nativeCall,
@@ -138,8 +138,8 @@ import {
   parseScriptUrl,
   type ParsedScriptUrl,
 } from "./worker-data-url";
-import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { usesStrict } from "@/shared/use-strict";
+import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { announceFetch } from "./channel";
 import {
   JS_MIME_ESSENCES,
