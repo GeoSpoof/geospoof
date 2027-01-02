@@ -318,14 +318,19 @@ function revokedInOpaque(key, options) {
   };
   w.postMessage(u);
 }
+function makerAfterPageRevoke(key, url, options) {
+  var m = new Worker(url, options);
+  m.onmessage = function (ev) {
+    if (ev.data.url) { URL.revokeObjectURL(ev.data.url); setTimeout(function () { m.postMessage("go"); }, 300); }
+    else __r[key] = ev.data.started;
+  };
+}
 window.__r = {};
 window.addEventListener("load", function () {
   setTimeout(function () {
-    var m = new Worker(dataUrl(${JSON.stringify(OPAQUE_MAKER)}), { type: "module" });
-    m.onmessage = function (ev) {
-      if (ev.data.url) { URL.revokeObjectURL(ev.data.url); setTimeout(function () { m.postMessage("go"); }, 300); }
-      else __r.opaqueMakerAfterPageRevoke = ev.data.started;
-    };
+    makerAfterPageRevoke("opaqueMakerAfterPageRevoke", dataUrl(${JSON.stringify(OPAQUE_MAKER)}), { type: "module" });
+    makerAfterPageRevoke("classicMakerAfterPageRevoke", dataUrl(${JSON.stringify(OPAQUE_MAKER)}));
+    makerAfterPageRevoke("longMakerAfterPageRevoke", dataUrl("/*" + "x".repeat(1900000) + "*/" + ${JSON.stringify(OPAQUE_MAKER)}));
     var h = new Worker(dataUrl("postMessage(URL.createObjectURL(new Blob([" + JSON.stringify("postMessage(${ZONE})") + "], { type: 'text/javascript' })))"), { type: "module" });
     h.onmessage = function (ev) { start(ev.data, function (v) { __r.opaqueUrlInPage = v; }); };
     revokedInOpaque("classicRevokesPageUrl");
@@ -364,7 +369,7 @@ test("blob: URLs of another origin are neither recorded nor revoked, and revokes
         () => page.evaluate(() => Object.keys((window as unknown as { __r: object }).__r).length),
         { timeout: 10_000 }
       )
-      .toBe(7);
+      .toBe(9);
     return page.evaluate(() => (window as unknown as { __r: object }).__r);
   };
   const revoked = {
@@ -376,13 +381,81 @@ test("blob: URLs of another origin are neither recorded nor revoked, and revokes
   expect(await read(reference)).toEqual({
     ...revoked,
     opaqueMakerAfterPageRevoke: REAL_TZ,
+    classicMakerAfterPageRevoke: REAL_TZ,
+    longMakerAfterPageRevoke: REAL_TZ,
     classicRevokesPageUrl: { worker: REAL_TZ },
     moduleRevokesPageUrl: { fetch: "ok", worker: REAL_TZ },
   });
   expect(await read(context)).toEqual({
     ...revoked,
     opaqueMakerAfterPageRevoke: TOKYO,
+    classicMakerAfterPageRevoke: TOKYO,
+    longMakerAfterPageRevoke: TOKYO,
     classicRevokesPageUrl: { worker: TOKYO },
     moduleRevokesPageUrl: { fetch: "ok", worker: TOKYO },
+  });
+});
+/**
+ * A sandboxed document (an opaque origin) with a strict `connect-src`:
+ * workers the page starts from `blob:` URLs its workers made read the spoofed
+ * zone, or are refused as natively.
+ */
+const SANDBOX_MAKER = `var u = URL.createObjectURL(new Blob(["postMessage(${ZONE})"], { type: "text/javascript" }));
+postMessage(u);`;
+const sandboxPage = `<!doctype html><html><head><title>sandboxed</title><script>
+window.__r = {};
+function maker(key, url) {
+  var m = new Worker(url);
+  m.onerror = function () { __r[key] = "maker error"; };
+  m.onmessage = function (ev) {
+    try {
+      var w = new Worker(ev.data);
+      w.onmessage = function (e) { __r[key] = e.data; };
+      w.onerror = function () { __r[key] = "error"; };
+    } catch (x) { __r[key] = "threw " + x.name; }
+  };
+}
+var src = ${JSON.stringify(SANDBOX_MAKER)};
+function blobMaker(key) { maker(key, URL.createObjectURL(new Blob([src], { type: "text/javascript" }))); }
+blobMaker("earlyBlob");
+maker("earlyLongData", "data:text/javascript," + encodeURIComponent("/*" + "x".repeat(1900000) + "*/" + src));
+window.addEventListener("load", function () { setTimeout(function () { blobMaker("lateBlob"); }, 300); });
+</script></head><body></body></html>`;
+test.describe("early protection off", () => {
+  test.beforeEach(async ({ extension }) => {
+    await extension.setUpSpoof();
+    const popup = await extension.openPopup();
+    await popup.evaluate(() =>
+      browser.runtime.sendMessage({ type: "SET_EARLY_PROTECTION", payload: { enabled: false } })
+    );
+    await popup.close();
+  });
+  test("in a sandboxed document, workers from blob: URLs its workers made read the spoofed zone or are refused", async ({
+    context,
+    reference,
+    server,
+  }) => {
+    const url = `${server.origin}/sandboxed-makers`;
+    const read = async (ctx: typeof context): Promise<unknown> => {
+      await ctx.route(url, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          headers: { "content-security-policy": "sandbox allow-scripts; connect-src 'none'" },
+          body: sandboxPage,
+        })
+      );
+      const page = await ctx.newPage();
+      await page.goto(url);
+      await expect
+        .poll(
+          () => page.evaluate(() => Object.keys((window as unknown as { __r: object }).__r).length),
+          { timeout: 15_000 }
+        )
+        .toBe(3);
+      return page.evaluate(() => (window as unknown as { __r: object }).__r);
+    };
+    const refused = { earlyLongData: "threw SecurityError" };
+    expect(await read(reference)).toEqual({ ...refused, earlyBlob: REAL_TZ, lateBlob: REAL_TZ });
+    expect(await read(context)).toEqual({ ...refused, earlyBlob: TOKYO, lateBlob: TOKYO });
   });
 });

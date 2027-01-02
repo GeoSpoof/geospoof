@@ -618,13 +618,15 @@ function revokedKey(text: string): string | null {
 interface Announced {
   blob: Blob;
   worker: Worker;
+  /** Whether `worker` is told when the URL is revoked here. */
+  tell: boolean;
 }
 const announcedBlobs = new NativeMap<string, Announced>();
 /** The URLs each worker announced, some possibly revoked since. */
 const announcedBy = new NativeWeakMap<Worker, string[]>();
 /** Record `url`, made by `worker` (or one of its own workers). */
-function rememberAnnounced(worker: Worker, url: string, blob: Blob): void {
-  mapSet(announcedBlobs, url, bareObject<Announced>({ blob, worker }));
+function rememberAnnounced(worker: Worker, url: string, blob: Blob, tell: boolean): void {
+  mapSet(announcedBlobs, url, bareObject<Announced>({ blob, worker, tell }));
   let urls = weakMapGet(announcedBy, worker);
   if (!urls) {
     urls = [];
@@ -647,15 +649,18 @@ const workerPostMessage = ((): ((this: Worker, message: unknown) => void) | unde
 /**
  * Forget every record of `url`: it was revoked, here or in a worker. Any
  * same-origin realm can revoke a `blob:` URL, not only the one that made it.
- * The worker that announced it (unless the revoke came from it) is told, so
- * it and its own workers forget it too.
+ * The worker that announced it is told, unless the revoke came from it or it
+ * wasn't started from a `blob:` URL by the page's code, so it and its own
+ * workers forget it too.
  */
 function forgetRevoked(url: string, from: Worker | null): void {
   mapDelete(trackedBlobs, url);
   const announced = mapGet(announcedBlobs, url);
   if (!announced) return;
   mapDelete(announcedBlobs, url);
-  if (announced.worker === from || ANNOUNCE_KEY === null || !workerPostMessage) return;
+  if (!announced.tell || announced.worker === from || ANNOUNCE_KEY === null || !workerPostMessage) {
+    return;
+  }
   try {
     const message = bareObject<Record<string, unknown>>({});
     message[ANNOUNCE_KEY] = [url];
@@ -705,9 +710,9 @@ function workerAddListener(prototype: object): AddListener | null {
  * revoked. `sameOrigin` says the worker runs with this document's origin (it
  * was started from a `blob:` URL this document made), which an opaque
  * document needs before it records a URL, since every opaque origin is
- * written `null`. `startedFromBlob` says the page started it from a `blob:`
- * URL, the only kind of worker that would share this document's origin
- * without GeoSpoof; only such a worker's revokes are acted on.
+ * written `null`. `startedFromBlob` says the page's code started it from a
+ * `blob:` URL: only such a worker's revokes are acted on, and only such a
+ * worker is told of a revoke here.
  */
 function listenForAnnouncements<T extends Worker>(
   worker: T,
@@ -749,7 +754,7 @@ function listenForAnnouncements<T extends Worker>(
         if (REALM_ORIGIN === "null" && !sameOrigin) return;
         const blob = (entry as Record<number, unknown>)[1] as Blob;
         blobTypeOf(blob); // throws unless it is a Blob
-        rememberAnnounced(worker, url, blob);
+        rememberAnnounced(worker, url, blob, startedFromBlob);
       } catch {
         /* a malformed entry is dropped */
       }
@@ -1044,13 +1049,14 @@ var __gsTell = (function() {
   };
 })();
 // Forget every record of url, which was revoked: this worker's own, and one
-// of its workers announced, telling that worker unless the revoke came from it.
+// of its workers announced, telling that worker unless the revoke came from it
+// or this worker's code didn't start it from a blob: URL.
 function __gsForgetUrl(url, from) {
   __i_mapDelete(__nestedTrackedBlobs, url);
   var entry = __i_mapGet(__gsAnnouncedBlobs, url);
   if (!entry) return;
   __i_mapDelete(__gsAnnouncedBlobs, url);
-  if (entry[1] !== from) __gsTell(entry[1], [url]);
+  if (entry[1] !== from && entry[2]) __gsTell(entry[1], [url]);
 }
 // A revoke GeoSpoof was told about: revoking it here too keeps it true
 // whatever the message says.
@@ -1084,8 +1090,8 @@ var __gsListenForAnnouncements = (function() {
   if (!add || !stop || !dataOf || !typeOf || !__gsAnnouncedBy || __gsAnnounceKey === null) {
     return function() {};
   }
-  function remember(worker, url, blob) {
-    __i_mapSet(__gsAnnouncedBlobs, url, [blob, worker]);
+  function remember(worker, url, blob, tell) {
+    __i_mapSet(__gsAnnouncedBlobs, url, [blob, worker, tell]);
     var urls = __i_weakMapGet(__gsAnnouncedBy, worker);
     if (!urls) {
       urls = [];
@@ -1103,11 +1109,11 @@ var __gsListenForAnnouncements = (function() {
     __i_push(urls, url);
     __gsAnnounce([url, blob]);
   }
-  // sameOrigin: the worker was started from a blob: URL this worker made, so
-  // it has this worker's origin; a data: one has an opaque origin of its own.
-  // startedFromBlob: the page's code started it from a blob: URL, the only
-  // kind that would share this worker's origin without GeoSpoof; only such a
-  // worker's revokes are acted on.
+  // sameOrigin: it was started from a blob: URL this worker made, which an
+  // opaque worker needs before it records a URL.
+  // startedFromBlob: the page's code started it from a blob: URL; only such a
+  // worker's revokes are acted on, and only such a worker is told of a revoke
+  // here.
   return function(worker, sameOrigin, startedFromBlob) {
     function onMessage(event) {
       var data;
@@ -1129,7 +1135,7 @@ var __gsListenForAnnouncements = (function() {
         }
         if (__gsSelfOrigin === "null" && !sameOrigin) return;
         __i_apply(typeOf, entry[1], []); // throws unless it is a Blob
-        remember(worker, entry[0], entry[1]);
+        remember(worker, entry[0], entry[1], startedFromBlob);
       } catch(e) { /* a malformed entry is dropped */ }
     }
     try { __i_apply(add, worker, ["message", onMessage, true]); } catch(e) { /* not an EventTarget */ }
@@ -1842,8 +1848,9 @@ function installWorkerOverride(realm: WorkerRealm = topWorkerRealm()): void {
   const addListener = workerAddListener(RealWorker.prototype);
   /**
    * A worker started with the payload from the page's `href`: keep its URL
-   * and take its announcements. One started from a composed `blob:` URL has
-   * this document's origin; a `data:` one has an opaque origin of its own.
+   * and take its announcements, as from a worker started from a `blob:` URL
+   * this document made when `url` is `blob:`, and as from one the page's code
+   * started from a `blob:` URL when `href` is.
    */
   const keepPatchedWorker =
     (href: string) =>
