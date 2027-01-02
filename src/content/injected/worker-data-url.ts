@@ -263,6 +263,18 @@ export function decodeDataUrl(url: string): string | null {
 }
 
 /**
+ * `source` with a leading hashbang's `#!` written as `//`: the same comment,
+ * which stays valid behind the payload GeoSpoof puts first, where a hashbang
+ * (valid only at the very start of a script or module) would fail to parse.
+ */
+export function withoutHashbang(source: string): string {
+  return source.length >= 2 &&
+    stringCharCodeAt(source, 0) === 0x23 &&
+    stringCharCodeAt(source, 1) === 0x21
+    ? "//" + stringSlice(source, 2)
+    : source;
+}
+/**
  * ES5 source for worker scope. It captures the built-ins it uses when it is
  * evaluated, and defines:
  *
@@ -286,6 +298,11 @@ export function decodeDataUrl(url: string): string | null {
  *   (the page's classic worker code, a string or a Blob) starts with a Use
  *   Strict Directive ({@link usesStrict}), else "". A composed classic worker
  *   starts with it, so the page's code keeps its mode behind the payload.
+ * - `__gsWithoutHashbang(source)`: `source` (a string or a Blob) with a
+ *   leading hashbang's `#!` written as `//`, the same comment, which stays
+ *   valid behind the payload: a hashbang is valid only at the very start of a
+ *   script or module ({@link withoutHashbang}). `__gsComposeData` does the
+ *   same to a `data:` URL's source.
  *
  * Text is built in chunks joined once, so the cost stays linear in every
  * engine. No name here is one of the `WORKER_WRAPPER` placeholders, because it
@@ -322,6 +339,48 @@ var __gsStrictPrologue = (function () {
       }
     } catch (x) {
       return "";
+    }
+  };
+})();
+var __gsWithoutHashbang = (function () {
+  var apply = Reflect.apply, construct = Reflect.construct, create = Object.create;
+  var charCodeAt = String.prototype.charCodeAt, substring = String.prototype.substring;
+  var iterator = typeof Symbol === "function" ? Symbol.iterator : null;
+  var Reader = typeof FileReaderSync === "function" ? FileReaderSync : null;
+  var readBuffer = Reader ? Reader.prototype.readAsArrayBuffer : null;
+  var BlobCtor = typeof Blob === "function" ? Blob : null;
+  var slice = BlobCtor ? BlobCtor.prototype.slice : null;
+  var Bytes = typeof Uint8Array === "function" ? Uint8Array : null;
+  // Two Blob parts, iterated without Array.prototype, which page code may have replaced.
+  function parts(a, b) {
+    var list = create(null);
+    list[iterator] = function () {
+      var i = 0, it = create(null);
+      it.next = function () {
+        var r = create(null);
+        r.done = i >= 2;
+        r.value = i === 0 ? a : i === 1 ? b : undefined;
+        i++;
+        return r;
+      };
+      return it;
+    };
+    return list;
+  }
+  return function (source) {
+    try {
+      if (typeof source === "string") {
+        return source.length >= 2 && apply(charCodeAt, source, [0]) === 0x23 &&
+          apply(charCodeAt, source, [1]) === 0x21 ? "//" + apply(substring, source, [2]) : source;
+      }
+      if (!source || !iterator || !readBuffer || !slice || !Bytes || !BlobCtor) return source;
+      // A byte order mark, if any, then "#!": the text starts with the hashbang.
+      var b = construct(Bytes, [apply(readBuffer, construct(Reader, []), [apply(slice, source, [0, 5])])]);
+      var i = b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+      if (!(b.length >= i + 2 && b[i] === 0x23 && b[i + 1] === 0x21)) return source;
+      return construct(BlobCtor, [parts("//", apply(slice, source, [i + 2]))]);
+    } catch (x) {
+      return source;
     }
   };
 })();
@@ -446,16 +505,37 @@ var __gsStrictPrologue = (function () {
     for (var j = 0; j < bytes.length; j++) array[j] = code(bytes, j);
     return apply(decoderDecode, construct(Decoder, []), [array]);
   };
+  // How many bytes of a leading hashbang ("#!", after a byte order mark if
+  // any) start these bytes: 0, 2 or 5.
+  function hashbangBytes(b) {
+    var i = b.length >= 3 && code(b, 0) === 0xef && code(b, 1) === 0xbb && code(b, 2) === 0xbf ? 3 : 0;
+    return b.length >= i + 2 && code(b, i) === 0x23 && code(b, i + 1) === 0x21 ? i + 2 : 0;
+  }
+  // The index in a percent-encoded body after its first n bytes.
+  function afterBytes(body, n) {
+    var i = 0;
+    while (n-- > 0 && i < body.length) {
+      i += code(body, i) === 0x25 && hexValue(code(body, i + 1)) >= 0 && hexValue(code(body, i + 2)) >= 0 ? 3 : 1;
+    }
+    return i;
+  }
   __gsComposeData = function (url, payload) {
     var parts = split(url);
     if (parts === null || !encode) return null;
-    var prefix = "data:application/javascript," + apply(encode, undefined, [payload + "\\n"]);
-    if (!parts.base64) return prefix + parts.body;
+    // A hashbang is valid only at the very start: behind the payload, its
+    // "#!" is written as "//", the same comment.
+    if (!parts.base64) {
+      var lead = hashbangBytes(percentDecode(cut(parts.body, 0, 15)));
+      var rest = lead ? cut(parts.body, afterBytes(parts.body, lead)) : parts.body;
+      return "data:application/javascript," + apply(encode, undefined, [payload + "\\n" + (lead ? "//" : "")]) + rest;
+    }
     var bytes = base64Bytes(parts.body);
     if (bytes === null) return null;
-    var out = text(), run = 0;
+    var skip = hashbangBytes(cut(bytes, 0, 5));
+    var prefix = "data:application/javascript," + apply(encode, undefined, [payload + "\\n" + (skip ? "//" : "")]);
+    var out = text(), run = skip;
     add(out, prefix);
-    for (var i = 0; i < bytes.length; i++) {
+    for (var i = skip; i < bytes.length; i++) {
       var c = code(bytes, i);
       if (c < 0x21 || c === 0x23 || c === 0x25 || c >= 0x7f) {
         add(out, cut(bytes, run, i) + ESCAPED[c]);

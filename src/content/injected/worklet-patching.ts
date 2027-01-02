@@ -72,6 +72,7 @@ import {
   copyOptions,
   documentBaseUrl,
   parseScriptUrl,
+  withoutHashbang,
 } from "./worker-data-url";
 import { createLogger } from "@/shared/utils/debug-logger";
 
@@ -232,7 +233,7 @@ function composeWorkletModule(
     if (source === null) return UNLOADABLE;
     const payloadUrl = `data:${MODULE_TYPE};charset=utf-8,${encode(payload)}`;
     return {
-      url: `data:${MODULE_TYPE};charset=utf-8,${encode(`import ${JSONStringify(payloadUrl)};\n${source}`)}`,
+      url: `data:${MODULE_TYPE};charset=utf-8,${encode(`import ${JSONStringify(payloadUrl)};\n${withoutHashbang(source)}`)}`,
       release: () => {},
     };
   }
@@ -270,12 +271,14 @@ export function patchedModuleWorkerUrl(
       if (!isJavaScriptDataUrl(url)) return null;
       const source = decodeData(url);
       if (source === null) return UNLOADABLE_DATA_URL;
-      const composed = `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
+      // A leading hashbang stays a comment behind the payload.
+      const text = payload + withoutHashbang(source);
+      const composed = `data:${MODULE_TYPE};charset=utf-8,${encode(text)}`;
       // Percent-encoded, so its parsed length is its length. Too long for a
       // worker URL: a blob: URL instead.
       if (composed.length <= DATA_URL_LIMIT) return composed;
       return nativeCreateObjectURL(
-        new NativeBlob(sequenceOf<BlobPart>([payload + source]), bareObject({ type: MODULE_TYPE }))
+        new NativeBlob(sequenceOf<BlobPart>([text]), bareObject({ type: MODULE_TYPE }))
       );
     }
   } catch (err) {

@@ -389,7 +389,7 @@ ${COMPOSE_DATA_SOURCE}
     if (src.kind === "blob") {
       return URL.createObjectURL(
         payload
-          ? new Blob([payload + "\\n", src.blob], { type: "application/javascript" })
+          ? new Blob([payload + "\\n", __gsWithoutHashbang(src.blob)], { type: "application/javascript" })
           : src.blob
       );
     }
@@ -403,7 +403,7 @@ ${COMPOSE_DATA_SOURCE}
       var decoded = __gsDecodeData(src.url);
       if (decoded === null) return __gsUnloadableData;
       return URL.createObjectURL(
-        new Blob([payload + "\\n" + decoded], { type: "application/javascript" })
+        new Blob([payload + "\\n" + __gsWithoutHashbang(decoded)], { type: "application/javascript" })
       );
     }
     return src.url;
