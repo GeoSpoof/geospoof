@@ -335,7 +335,7 @@
   },
   "webrtc_tooltipGeoSpoofBrowser": {
     "message": "当你通过代理浏览时，WebRTC 也只会经过该代理，因此网站无法借助它看到你的真实 IP 地址。没有代理时，WebRTC 与任何 Firefox 中一样工作，网站可以看到你的 IP 地址。VPN 应用在这里不算代理；使用 VPN 时，网站看到的是 VPN 的地址。",
-    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch turns on only Firefox's media.peerconnection.ice.proxy_only_if_behind_proxy: a page loaded through a proxy gets WebRTC only through that proxy, so WebRTC can't show it the address the proxy hides. Without a proxy nothing changes, and WebRTC shows websites the IP address as stock Firefox does. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
     "message": "保留位置权限提示",

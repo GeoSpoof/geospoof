@@ -335,7 +335,7 @@
   },
   "webrtc_tooltipGeoSpoofBrowser": {
     "message": "Wenn du über einen Proxy surfst, läuft auch WebRTC nur über diesen Proxy, sodass Websites darüber nicht deine echte IP-Adresse sehen können. Ohne Proxy funktioniert WebRTC wie in jedem Firefox und zeigt Websites deine IP-Adresse. Eine VPN-App zählt hier nicht als Proxy; mit einem VPN sehen Websites die Adresse des VPN.",
-    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch only turns on Firefox's own WebRTC policy (disable_non_proxied_udp). Without a proxy the browser connects through, that hides no IP address, and the local-network address shows in WebRTC statistics where Firefox otherwise shows a random .local name. A VPN app is not a proxy here."
+    "description": "Shown instead of webrtc_tooltip in GeoSpoof Browser, where the switch turns on only Firefox's media.peerconnection.ice.proxy_only_if_behind_proxy: a page loaded through a proxy gets WebRTC only through that proxy, so WebRTC can't show it the address the proxy hides. Without a proxy nothing changes, and WebRTC shows websites the IP address as stock Firefox does. A VPN app is not a proxy here."
   },
   "toggle_preserveGeoPrompt": {
     "message": "Standortabfragen beibehalten",
