@@ -98,6 +98,7 @@ import {
   mapSet,
   nativeBind,
   nativeCreateObjectURL,
+  stringCharCodeAt,
   stringReplace,
   stringStartsWith,
   nativeCall,
@@ -143,8 +144,10 @@ import {
   decodeDataUrl,
   documentBaseUrl,
   parseScriptUrl,
+  withoutHashbang,
   type ParsedScriptUrl,
 } from "./worker-data-url";
+import { usesStrict } from "@/shared/use-strict";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
 import { isJavaScriptMimeType as isJavaScriptMimeTypeIn } from "@/shared/js-mime";
 import { announceFetch } from "./channel";
@@ -535,7 +538,11 @@ function blobFor(url: string): Blob | null {
   const read = readBlobUrl(url);
   // The served type is the blob's own, which a module worker's check needs.
   return read
-    ? new NativeBlob(sequenceOf<BlobPart>([read.text]), bareObject({ type: read.type }))
+    ? // A leading hashbang stays a comment behind the payload it gets.
+      new NativeBlob(
+        sequenceOf<BlobPart>([withoutHashbang(read.text)]),
+        bareObject({ type: read.type })
+      )
     : null;
 }
 
@@ -1362,7 +1369,7 @@ function nestedBlobFor(url) {
       // when this worker made the URL, or else read from it.
       var origBlob = nestedBlobFor(href);
       if (!origBlob) return null;
-      var blob = new __i_globalBlob(__i_sequence([buildNestedPayload(href) + "\\n", origBlob]), __bare({ type: "application/javascript" }));
+      var blob = new __i_globalBlob(__i_sequence([__gsStrictPrologue(origBlob) + buildNestedPayload(href) + "\\n", __gsWithoutHashbang(origBlob)]), __bare({ type: "application/javascript" }));
       return __i_createObjectURL(blob);
     }
     if (__gsSelfIsData) {
@@ -1370,17 +1377,17 @@ function nestedBlobFor(url) {
       // not blob: ones, so the nested worker stays on data:. Its base is the
       // page URL: self.location.href here is the whole composed URL. Only
       // one too long for a data: URL (Chromium only) runs from a blob: URL.
-      var nestedPayload = buildNestedPayload(__gsScriptBase);
+      var longSource = __gsDecodeData(href);
+      var nestedPayload = __gsStrictPrologue(longSource) + buildNestedPayload(__gsScriptBase);
       var composed = __gsComposeData(href, nestedPayload);
       if (composed === null) return __gsUnloadableData;
       if (__gsDataUrlFits(composed)) return composed;
-      var longSource = __gsDecodeData(href);
       if (longSource === null) return __gsUnloadableData;
-      return __i_createObjectURL(new __i_globalBlob(__i_sequence([nestedPayload + "\\n" + longSource]), __bare({ type: "application/javascript" })));
+      return __i_createObjectURL(new __i_globalBlob(__i_sequence([nestedPayload + "\\n" + __gsWithoutHashbang(longSource)]), __bare({ type: "application/javascript" })));
     }
     var decoded = __gsDecodeData(href);
     if (decoded === null) return __gsUnloadableData;
-    var newBlob = new __i_globalBlob(__i_sequence([buildNestedPayload(__gsSelfHref) + "\\n" + decoded]), __bare({ type: "application/javascript" }));
+    var newBlob = new __i_globalBlob(__i_sequence([__gsStrictPrologue(decoded) + buildNestedPayload(__gsSelfHref) + "\\n" + __gsWithoutHashbang(decoded)]), __bare({ type: "application/javascript" }));
     return __i_createObjectURL(newBlob);
   }
 
@@ -1396,7 +1403,7 @@ function nestedBlobFor(url) {
       var moduleType = moduleBlob ? blobTypeOf(moduleBlob) : null;
       if (!moduleBlob || typeof moduleType !== "string" || !isJavaScriptMimeType(moduleType)) return null;
       return __i_createObjectURL(new __i_globalBlob(
-        __i_sequence([buildNestedPayload(href) + "\\n", moduleBlob]), __bare({ type: moduleType })));
+        __i_sequence([buildNestedPayload(href) + "\\n", __gsWithoutHashbang(moduleBlob)]), __bare({ type: moduleType })));
     }
     var moduleComma = __i_stringIndexOf(href, ",");
     if (moduleComma === -1 || !isJavaScriptMimeType(__i_stringSubstring(href, 5, moduleComma))) return null;
@@ -1409,7 +1416,7 @@ function nestedBlobFor(url) {
     var moduleSource = __gsDecodeData(href);
     if (moduleSource === null) return __gsUnloadableData;
     return __i_createObjectURL(new __i_globalBlob(
-      __i_sequence([modulePayload + "\\n" + moduleSource]), __bare({ type: "text/javascript" })));
+      __i_sequence([modulePayload + "\\n" + __gsWithoutHashbang(moduleSource)]), __bare({ type: "text/javascript" })));
   }
 
   var spoofedNestedWorker = function Worker(url, opts) {
@@ -1565,7 +1572,10 @@ function generateInlineWorkerPayload(originalScriptUrl: string): string {
  * by the original inline source text.
  */
 function createPatchedBlobUrl(source: string, payload: string): string {
-  const combined = payload + "\n" + source;
+  // A page's strict code stays strict behind the payload (src/shared/use-strict.ts).
+  const strict = usesStrict(source, stringCharCodeAt, true) ? '"use strict";\n' : "";
+  // A leading hashbang stays a comment behind the payload.
+  const combined = strict + payload + "\n" + withoutHashbang(source);
   const blob = new NativeBlob(
     sequenceOf<BlobPart>([combined]),
     bareObject({ type: "application/javascript" })
