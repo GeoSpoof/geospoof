@@ -808,9 +808,15 @@ function nestedBlobFor(url) {
     if (__gsSelfIsData) {
       // Inside a data: worker the page's CSP may allow data: workers and
       // not blob: ones, so the nested worker stays on data:. Its base is the
-      // page URL: self.location.href here is the whole composed URL.
-      var composed = __gsComposeData(href, buildNestedPayload(__gsScriptBase));
-      return composed !== null && __gsDataUrlFits(composed) ? composed : __gsUnloadableData;
+      // page URL: self.location.href here is the whole composed URL. Only
+      // one too long for a data: URL (Chromium only) runs from a blob: URL.
+      var nestedPayload = buildNestedPayload(__gsScriptBase);
+      var composed = __gsComposeData(href, nestedPayload);
+      if (composed === null) return __gsUnloadableData;
+      if (__gsDataUrlFits(composed)) return composed;
+      var longSource = __gsDecodeData(href);
+      if (longSource === null) return __gsUnloadableData;
+      return __i_createObjectURL(new __i_globalBlob(__i_sequence([nestedPayload + "\\n" + longSource]), __bare({ type: "application/javascript" })));
     }
     var decoded = __gsDecodeData(href);
     if (decoded === null) return __gsUnloadableData;
@@ -822,8 +828,8 @@ function nestedBlobFor(url) {
   // workers: the payload prepended in a URL of the same scheme, and only a
   // module of a JavaScript MIME type composed; any other type is left for the
   // browser to refuse (null, as for a blob: URL we can't reach). A data:
-  // module too long to compose becomes blob:, except inside a data: worker,
-  // where it can't. __gsUnloadableData when it can't be composed.
+  // module too long to compose (Chromium only) becomes blob:.
+  // __gsUnloadableData when it can't be composed.
   function composeModule(href) {
     if (__i_stringIndexOf(href, "blob:") === 0) {
       var moduleBlob = nestedBlobFor(href);
@@ -840,7 +846,6 @@ function nestedBlobFor(url) {
     var composed = __gsComposeData(href, modulePayload);
     if (composed === null) return __gsUnloadableData;
     if (__gsDataUrlFits(composed)) return composed;
-    if (__gsSelfIsData) return __gsUnloadableData;
     var moduleSource = __gsDecodeData(href);
     if (moduleSource === null) return __gsUnloadableData;
     return __i_createObjectURL(new __i_globalBlob(

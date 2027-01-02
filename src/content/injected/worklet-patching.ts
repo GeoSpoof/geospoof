@@ -67,7 +67,7 @@ import {
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
 import {
-  MAX_DATA_URL,
+  DATA_URL_LIMIT,
   UNLOADABLE_DATA_URL,
   copyOptions,
   documentBaseUrl,
@@ -273,7 +273,7 @@ export function patchedModuleWorkerUrl(
       const composed = `data:${MODULE_TYPE};charset=utf-8,${encode(payload + source)}`;
       // Percent-encoded, so its parsed length is its length. Too long for a
       // worker URL: a blob: URL instead.
-      if (composed.length <= MAX_DATA_URL) return composed;
+      if (composed.length <= DATA_URL_LIMIT) return composed;
       return nativeCreateObjectURL(
         new NativeBlob(sequenceOf<BlobPart>([payload + source]), bareObject({ type: MODULE_TYPE }))
       );
