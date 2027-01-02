@@ -411,7 +411,7 @@ function installBlobUrlTracking(realm: Window & typeof globalThis = globalThis a
   };
 
   const spoofedRevokeObjectURL = function revokeObjectURL(url: string): void {
-    mapDelete(trackedBlobs, url);
+    forgetRevoked(url, null);
     callNative<void>(OriginalRevokeObjectURL, undefined, arguments);
   };
 
@@ -578,16 +578,47 @@ function rememberAnnounced(worker: Worker, url: string, blob: Blob): void {
   }
   arrayPush(urls, url);
 }
-/** Forget `url` if `worker` announced it. */
-function forgetAnnounced(worker: Worker, url: string): void {
-  if (mapGet(announcedBlobs, url)?.worker === worker) mapDelete(announcedBlobs, url);
+/** `Worker.prototype.postMessage`, captured before any page script. */
+const workerPostMessage = ((): ((this: Worker, message: unknown) => void) | undefined => {
+  const proto =
+    typeof Worker === "function" ? (Worker.prototype as { postMessage?: unknown }) : null;
+  return proto && typeof proto.postMessage === "function"
+    ? (proto.postMessage as (this: Worker, message: unknown) => void)
+    : undefined;
+})();
+/**
+ * Forget every record of `url`: it was revoked, here or in a worker. Any
+ * same-origin realm can revoke a `blob:` URL, not only the one that made it.
+ * The worker that announced it (unless the revoke came from it) is told, so
+ * it and its own workers forget it too.
+ */
+function forgetRevoked(url: unknown, from: Worker | null): void {
+  mapDelete(trackedBlobs, url as string);
+  const announced = mapGet(announcedBlobs, url as string);
+  if (!announced) return;
+  mapDelete(announcedBlobs, url as string);
+  if (announced.worker === from || ANNOUNCE_KEY === null || !workerPostMessage) return;
+  try {
+    const message = bareObject<Record<string, unknown>>({});
+    message[ANNOUNCE_KEY] = [url];
+    nativeCall(workerPostMessage, announced.worker, message);
+  } catch {
+    /* the worker has gone */
+  }
 }
-/** Forget every URL `worker` announced: it has ended, and its URLs with it. */
+/**
+ * Forget every URL `worker` announced: it has ended, and its URLs with it.
+ * They are revoked here too, so none outlives its maker.
+ */
 function forgetWorkerAnnouncements(worker: Worker): void {
   const urls = weakMapGet(announcedBy, worker);
   if (!urls) return;
   weakMapSet(announcedBy, worker, []);
-  for (let i = 0; i < urls.length; i++) forgetAnnounced(worker, urls[i]);
+  for (let i = 0; i < urls.length; i++) {
+    if (mapGet(announcedBlobs, urls[i])?.worker !== worker) continue;
+    mapDelete(announcedBlobs, urls[i]);
+    nativeRevokeObjectURL(urls[i]);
+  }
 }
 /** `MessageEvent.prototype.data`'s getter, captured before any page script. */
 const messageDataGetter: (() => unknown) | undefined =
@@ -638,7 +669,11 @@ function listenForAnnouncements<T extends Worker>(worker: T, add: AddListener | 
         const url = (entry as Record<number, unknown>)[0];
         if (typeof url !== "string") return;
         if (!objectHasOwnProperty(entry, 1)) {
-          forgetAnnounced(worker, url);
+          // Revoked in that worker (or one of its own): the URL has ended
+          // for every realm, whoever made it. Revoking it here too keeps
+          // that true whatever the message says.
+          nativeRevokeObjectURL(url);
+          forgetRevoked(url, worker);
           return;
         }
         const blob = (entry as Record<number, unknown>)[1] as Blob;
@@ -812,9 +847,14 @@ var __nestedTrackedBlobs = new __i_globalMap();
     return url;
   };
   var spoofedRevoke = function revokeObjectURL(url) {
-    if (__i_mapGet(__nestedTrackedBlobs, url)) __gsAnnounce([url]);
-    __i_mapDelete(__nestedTrackedBlobs, url);
-    return OrigRevoke(url);
+    var result = OrigRevoke(url);
+    // Any realm's URL may be revoked here, the page's or another worker's:
+    // every record of it ends, here, above and in the worker that made it.
+    if (typeof url === "string") {
+      __gsForgetUrl(url, null);
+      __gsAnnounce([url]);
+    }
+    return result;
   };
   if (typeof __register === "function") {
     __register(spoofedCreate, "createObjectURL");
@@ -872,15 +912,36 @@ var __gsReadBlob = (function() {
 // The blob: URLs this worker's own workers announced (see __gsAnnounce), each
 // with its Blob and the worker that announced it, passed on to this worker's
 // parent as they arrive. An entry is forgotten, here and in the parent, when
-// the URL is revoked or that worker closes itself or is terminated.
+// the URL is revoked in any realm GeoSpoof patches, or that worker closes
+// itself or is terminated.
 var __gsAnnouncedBlobs = new __i_globalMap();
 var __gsAnnouncedBy = typeof __i_globalWeakMap === "function" ? new __i_globalWeakMap() : null;
-function __gsForgetAnnounced(worker, url) {
+var __gsRevoke = typeof URL === "function" && typeof URL.revokeObjectURL === "function"
+  ? URL.revokeObjectURL : null;
+var __gsTell = (function() {
+  var post = typeof self.Worker === "function" ? self.Worker.prototype.postMessage : null;
+  if (typeof post !== "function" || __gsAnnounceKey === null) return function() {};
+  return function(worker, entry) {
+    try {
+      var message = __i_create(null);
+      message[__gsAnnounceKey] = entry;
+      __i_apply(post, worker, [message]);
+    } catch(e) { /* the worker has gone */ }
+  };
+})();
+// Forget every record of url, which was revoked: this worker's own, and one
+// of its workers announced, telling that worker unless the revoke came from it.
+function __gsForgetUrl(url, from) {
+  __i_mapDelete(__nestedTrackedBlobs, url);
   var entry = __i_mapGet(__gsAnnouncedBlobs, url);
-  if (entry && entry[1] === worker) {
-    __i_mapDelete(__gsAnnouncedBlobs, url);
-    __gsAnnounce([url]);
-  }
+  if (!entry) return;
+  __i_mapDelete(__gsAnnouncedBlobs, url);
+  if (entry[1] !== from) __gsTell(entry[1], [url]);
+}
+// A revoke GeoSpoof was told about: revoking it here too keeps it true
+// whatever the message says.
+function __gsRevoked(url) {
+  try { if (__gsRevoke) __i_apply(__gsRevoke, null, [url]); } catch(e) { /* already gone */ }
 }
 function __gsForgetWorker(worker) {
   if (!__gsAnnouncedBy) return;
@@ -888,7 +949,13 @@ function __gsForgetWorker(worker) {
   try { urls = __i_weakMapGet(__gsAnnouncedBy, worker); } catch(e) { return; }
   if (!urls) return;
   __i_weakMapSet(__gsAnnouncedBy, worker, []);
-  for (var i = 0; i < urls.length; i++) __gsForgetAnnounced(worker, urls[i]);
+  for (var i = 0; i < urls.length; i++) {
+    var entry = __i_mapGet(__gsAnnouncedBlobs, urls[i]);
+    if (!entry || entry[1] !== worker) continue;
+    __i_mapDelete(__gsAnnouncedBlobs, urls[i]);
+    __gsRevoked(urls[i]);
+    __gsAnnounce([urls[i]]);
+  }
 }
 var __gsListenForAnnouncements = (function() {
   var target = typeof EventTarget === "function" ? EventTarget.prototype : null;
@@ -932,13 +999,44 @@ var __gsListenForAnnouncements = (function() {
         var entry = data[__gsAnnounceKey];
         if (entry === 0) { __gsForgetWorker(worker); return; }
         if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
-        if (!__i_hasOwn(entry, 1)) { __gsForgetAnnounced(worker, entry[0]); return; }
+        if (!__i_hasOwn(entry, 1)) {
+          // Revoked in that worker or one of its own: ended for every realm.
+          __gsRevoked(entry[0]);
+          __gsForgetUrl(entry[0], worker);
+          __gsAnnounce([entry[0]]);
+          return;
+        }
         __i_apply(typeOf, entry[1], []); // throws unless it is a Blob
         remember(worker, entry[0], entry[1]);
       } catch(e) { /* a malformed entry is dropped */ }
     }
     try { __i_apply(add, worker, ["message", onMessage, true]); } catch(e) { /* not an EventTarget */ }
   };
+})();
+// A revoke the parent saw of a URL this worker, or one of its own, announced:
+// forget it here and below. Consumed before any of the page's listeners runs.
+(function() {
+  var target = typeof EventTarget === "function" ? EventTarget.prototype : null;
+  var add = target && target.addEventListener;
+  var stop = typeof Event === "function" ? Event.prototype.stopImmediatePropagation : null;
+  var dataDescriptor = typeof MessageEvent === "function"
+    ? __i_objectGetOwnPropertyDescriptor(MessageEvent.prototype, "data") : undefined;
+  var dataOf = dataDescriptor && dataDescriptor.get;
+  if (!add || !stop || !dataOf || __gsAnnounceKey === null ||
+      typeof self.postMessage !== "function" || typeof self.close !== "function") return;
+  function onMessage(event) {
+    var data;
+    try { data = __i_apply(dataOf, event, []); } catch(e) { return; }
+    if (data === null || typeof data !== "object" || !__i_hasOwn(data, __gsAnnounceKey)) return;
+    __i_apply(stop, event, []);
+    try {
+      var entry = data[__gsAnnounceKey];
+      if (entry === null || typeof entry !== "object" || typeof entry[0] !== "string") return;
+      __gsRevoked(entry[0]);
+      __gsForgetUrl(entry[0], null);
+    } catch(e) { /* a malformed entry is dropped */ }
+  }
+  try { __i_apply(add, self, ["message", onMessage, true]); } catch(e) { /* not an EventTarget */ }
 })();
 // A worker this worker terminates takes the URLs it announced with it.
 (function() {

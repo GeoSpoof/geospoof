@@ -144,3 +144,130 @@ for (const [name, csp] of [
     });
   });
 }
+/**
+ * Any same-origin realm can revoke a blob: URL, not only the one that made
+ * it. Once one has, a worker started from the URL fails to load, with
+ * GeoSpoof as without it: a worker's URL revoked by the page, by a sibling
+ * worker or by its parent worker, one the page made revoked in a worker, and
+ * one revoked by the page while the worker that made it starts a worker from
+ * it.
+ */
+const REVOKE_MAKER = `onmessage = function (e) {
+  if (e.data === "make") { postMessage(URL.createObjectURL(new Blob(["postMessage(${ZONE})"], { type: "text/javascript" }))); return; }
+  // "start <url>": start a worker from a URL this worker made
+  var w = new Worker(e.data.slice(6));
+  w.onmessage = function (ev) { postMessage({ started: ev.data }); };
+  w.onerror = function () { postMessage({ started: "error" }); };
+};`;
+const REVOKER = `onmessage = function (e) { URL.revokeObjectURL(e.data); postMessage("revoked"); };`;
+/** A worker that starts REVOKE_MAKER, revokes the URL it makes, then starts a worker from it. */
+const REVOKING_PARENT = `var m = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(REVOKE_MAKER)}], { type: "text/javascript" })));
+var made = [];
+m.onmessage = function (e) {
+  made.push(e.data);
+  if (made.length < 2) return;
+  URL.revokeObjectURL(made[0]);
+  setTimeout(function () {
+    var out = {};
+    function start(key, url) {
+      var w = new Worker(url);
+      w.onmessage = function (ev) { out[key] = ev.data; if (out.revoked && out.live) postMessage(out); };
+      w.onerror = function () { out[key] = "error"; if (out.revoked && out.live) postMessage(out); };
+    }
+    start("revoked", made[0]);
+    start("live", made[1]);
+  }, 300);
+};
+m.postMessage("make");
+m.postMessage("make");`;
+const revokedPage = (csp: string): string => `<!doctype html><html><head>
+${csp ? `<meta http-equiv="Content-Security-Policy" content="${csp}">` : ""}
+<title>revoked elsewhere</title><script>
+function blobUrl(src) { return URL.createObjectURL(new Blob([src], { type: "text/javascript" })); }
+function start(url, done) {
+  try {
+    var w = new Worker(url);
+    w.onmessage = function (ev) { done(ev.data); };
+    w.onerror = function () { done("error"); };
+  } catch (x) { done("threw " + x.name); }
+}
+window.__r = {};
+window.addEventListener("load", function () {
+  setTimeout(function () {
+    var m = new Worker(blobUrl(${JSON.stringify(REVOKE_MAKER)}));
+    var urls = [];
+    var pageMade = blobUrl("postMessage(${ZONE})");
+    m.onmessage = function (e) {
+      if (e.data && e.data.started) { __r.makerAfterPageRevoke = e.data.started; return; }
+      urls.push(e.data);
+      if (urls.length < 4) return;
+      URL.revokeObjectURL(urls[0]);
+      URL.revokeObjectURL(urls[3]);
+      m.postMessage("start " + urls[3]);
+      var s = new Worker(blobUrl(${JSON.stringify(REVOKER)}));
+      var revokes = 0;
+      s.onmessage = function () {
+        if (++revokes < 2) return;
+        setTimeout(function () {
+          start(urls[0], function (v) { __r.pageRevoked = v; });
+          start(urls[1], function (v) { __r.siblingRevoked = v; });
+          start(urls[2], function (v) { __r.live = v; });
+          start(pageMade, function (v) { __r.pageMadeRevokedInWorker = v; });
+        }, 300);
+      };
+      s.postMessage(urls[1]);
+      s.postMessage(pageMade);
+    };
+    for (var i = 0; i < 4; i++) m.postMessage("make");
+    var p = new Worker(blobUrl(${JSON.stringify(REVOKING_PARENT)}));
+    p.onmessage = function (e) { __r.parentRevoked = e.data; };
+  }, 300);
+});
+</script></head><body></body></html>`;
+for (const [name, csp] of [
+  ["no policy", ""],
+  [
+    "a strict connect-src",
+    "connect-src 'self'; worker-src blob:; script-src 'unsafe-inline' blob:",
+  ],
+] as const) {
+  test(`a blob: URL revoked in any realm starts no worker (${name})`, async ({
+    context,
+    extension,
+    reference,
+    server,
+  }) => {
+    await extension.setUpSpoof();
+    const url = `${server.origin}/revoked-elsewhere-${csp ? "csp" : "none"}`;
+    const read = async (ctx: typeof context): Promise<unknown> => {
+      await ctx.route(url, (route) =>
+        route.fulfill({ contentType: "text/html", body: revokedPage(csp) })
+      );
+      const page = await ctx.newPage();
+      await page.goto(url);
+      await expect
+        .poll(
+          () => page.evaluate(() => Object.keys((window as unknown as { __r: object }).__r).length),
+          { timeout: 10_000 }
+        )
+        .toBe(6);
+      return page.evaluate(() => (window as unknown as { __r: object }).__r);
+    };
+    const revoked = {
+      pageRevoked: "error",
+      siblingRevoked: "error",
+      pageMadeRevokedInWorker: "error",
+      makerAfterPageRevoke: "error",
+    };
+    expect(await read(reference)).toEqual({
+      ...revoked,
+      live: REAL_TZ,
+      parentRevoked: { revoked: "error", live: REAL_TZ },
+    });
+    expect(await read(context)).toEqual({
+      ...revoked,
+      live: TOKYO,
+      parentRevoked: { revoked: "error", live: TOKYO },
+    });
+  });
+}
