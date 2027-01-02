@@ -534,14 +534,15 @@ describe("Property 20: Settings Initialization Responsiveness", () => {
  *
  * For any array of arbitrary entries (strings, non-strings, URLs, mixed case),
  * validateSettings must produce an allowlist/denylist where:
- *   - every entry is the canonical output of parsePattern (idempotent),
+ *   - every entry is the canonical output of parseFilterEntry, the entry
+ *     grammar sanitizeDomainList uses (idempotent),
  *   - no duplicate canonical patterns exist,
  *   - entries appear in first-occurrence order of their canonical form,
  *   - all retained entries derive from a valid input entry.
  */
 test("Property: list sanitization normalizes, dedupes keep-first, and is deterministic", async () => {
   const { validateSettings } = await importBackground();
-  const { parsePattern } = await import("@/shared/utils/scope");
+  const { parseFilterEntry } = await import("@/shared/utils/filter-entries");
 
   // A generator that yields a mix of valid-ish domain strings, URL-ish strings,
   // invalid strings, and non-string junk so the sanitizer is exercised broadly.
@@ -554,6 +555,9 @@ test("Property: list sanitization normalizes, dedupes keep-first, and is determi
       "HTTP://WWW.Site.NET:8080/x#frag"
     ),
     fc.constantFrom("localhost", "bad_domain.com", "*.example.com", "", "no-dot"),
+    // The entry grammar's other forms: exact addresses (kept, or an IPv4 host
+    // canonicalized without "="), an exact wildcard (refused), a site group.
+    fc.constantFrom("=0.a", "=Mail.Example.com", "=1.2.3.4", "=*.example.com", "geosite:google"),
     fc.string(),
     fc.integer(),
     fc.constant(null),
@@ -574,7 +578,7 @@ test("Property: list sanitization normalizes, dedupes keep-first, and is determi
       const seen = new Set<string>();
       for (const entry of rawList) {
         if (typeof entry !== "string") continue;
-        const canonical = parsePattern(entry);
+        const canonical = parseFilterEntry(entry);
         if (canonical === null) continue;
         if (seen.has(canonical)) continue;
         seen.add(canonical);
@@ -584,9 +588,9 @@ test("Property: list sanitization normalizes, dedupes keep-first, and is determi
       // Deterministic, canonical, deduped, first-occurrence order.
       expect(list).toEqual(expected);
 
-      // Each retained entry is idempotent under parsePattern.
+      // Each retained entry is idempotent under parseFilterEntry.
       for (const entry of list) {
-        expect(parsePattern(entry)).toBe(entry);
+        expect(parseFilterEntry(entry)).toBe(entry);
       }
 
       // No duplicates remain.
