@@ -23,11 +23,12 @@
 import {
   MathTrunc,
   NativeIsNaN,
-  dateGetTime,
+  nativeApply,
   nativeCall,
   nativeConstruct,
   stringToLowerCase,
   weakSetAdd,
+  argAt,
 } from "@/shared/intrinsics";
 import {
   spoofingEnabled,
@@ -44,6 +45,7 @@ import {
   stripExtensionFramesFromStack,
 } from "./function-masking";
 import { deriveOffsetFromParts, getIntlBasedOffset } from "./timezone-helpers";
+import { notADate, receiverTimeValue } from "./date-receiver";
 import {
   resolveEffectiveLocales,
   noteInjectedLocale,
@@ -80,19 +82,26 @@ export function installGetTimezoneOffsetOverrideOn(
   fractional: boolean = nativeFractionalOffset
 ): void {
   try {
-    installOverride(proto, "getTimezoneOffset", function (this: Date): number {
-      try {
-        if (spoofingEnabled && timezoneData) {
-          const epoch = dateGetTime(this);
-          if (NativeIsNaN(epoch)) return nativeCall(originalGetTzOffset, this);
+    installOverride(
+      proto,
+      "getTimezoneOffset",
+      function (this: Date): number {
+        // Spoofing off, a receiver that isn't a Date and an Invalid Date go to
+        // the native; nothing after that is caught.
+        {
+          if (spoofingEnabled && timezoneData) {
+            const epoch = receiverTimeValue(this);
+            if (epoch === undefined || NativeIsNaN(epoch)) {
+              return nativeCall(originalGetTzOffset, this);
+            }
 
-          if (!fractional) {
-            // V8 before Chrome 156 and JavaScriptCore truncate sub-minute LMT
-            // offsets toward zero natively. deriveOffsetFromParts uses
-            // formatToParts (whole-second precision), the same wall clock the
-            // component getters read; truncating it gives the native value.
-            const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier);
-            if (offsetMinutes !== undefined) {
+            if (!fractional) {
+              // V8 before Chrome 156 and JavaScriptCore truncate sub-minute LMT
+              // offsets toward zero natively. deriveOffsetFromParts uses
+              // formatToParts (whole-second precision), the same wall clock the
+              // component getters read; truncating it gives the native value.
+              // Defined for every valid Date.
+              const offsetMinutes = deriveOffsetFromParts(this, timezoneData.identifier)!;
               const result = zeroAsPositive(MathTrunc(-offsetMinutes));
               logger.trace(
                 "getTimezoneOffset (truncated): epoch",
@@ -103,37 +112,34 @@ export function installGetTimezoneOffsetOverrideOn(
                 result
               );
               return result;
+            } else {
+              // SpiderMonkey and V8 from Chrome 156 keep the fraction natively.
+              // getIntlBasedOffset reads the shortOffset string directly (e.g.
+              // "GMT-9:59:36") and parses it to the full fractional value, matching
+              // what offsetNanoseconds, timeZoneName and the getters see.
+              const offsetMinutes = getIntlBasedOffset(
+                this,
+                timezoneData.identifier,
+                timezoneData.offset
+              );
+              const result = zeroAsPositive(-offsetMinutes);
+              logger.trace(
+                "getTimezoneOffset (fractional): epoch",
+                epoch,
+                "rawOffset",
+                offsetMinutes,
+                "result",
+                result
+              );
+              return result;
             }
-          } else {
-            // SpiderMonkey and V8 from Chrome 156 keep the fraction natively.
-            // getIntlBasedOffset reads the shortOffset string directly (e.g.
-            // "GMT-9:59:36") and parses it to the full fractional value, matching
-            // what offsetNanoseconds, timeZoneName and the getters see.
-            const offsetMinutes = getIntlBasedOffset(
-              this,
-              timezoneData.identifier,
-              timezoneData.offset
-            );
-            const result = zeroAsPositive(-offsetMinutes);
-            logger.trace(
-              "getTimezoneOffset (fractional): epoch",
-              epoch,
-              "rawOffset",
-              offsetMinutes,
-              "result",
-              result
-            );
-            return result;
           }
-
-          logger.warn("getTimezoneOffset: offset resolution failed, epoch", epoch);
+          return nativeCall(originalGetTzOffset, this);
         }
-        return nativeCall(originalGetTzOffset, this);
-      } catch (error) {
-        logger.error("Error in getTimezoneOffset override:", error);
-        return nativeCall(originalGetTzOffset, this);
-      }
-    });
+      },
+      undefined,
+      notADate
+    );
   } catch (error) {
     logger.error("Failed to override getTimezoneOffset:", error);
   }
@@ -176,25 +182,30 @@ export function installDateTimeFormatOverridesOn(intl: typeof Intl): void {
     const dtfKey = NativeDateTimeFormat.name;
     const DateTimeFormatOverride = {
       [dtfKey]: function (this: Intl.DateTimeFormat | void): Intl.DateTimeFormat {
+        // Read past the end, an index comes from Object.prototype (argAt).
         // eslint-disable-next-line prefer-rest-params
-        const locales: unknown = arguments[0];
+        const locales: unknown = argAt(arguments, 0);
         // eslint-disable-next-line prefer-rest-params
-        const options = arguments[1] as unknown;
+        const options = argAt(arguments, 1);
         // Honor new.target so `class X extends Intl.DateTimeFormat {}` and
         // `Reflect.construct` preserve the subclass prototype (native fidelity).
         // For the ordinary `new Intl.DateTimeFormat()` case new.target is this
-        // override, whose prototype IS NativeDateTimeFormat.prototype; when called
-        // without `new` (Intl.DateTimeFormat() as a function still returns an
-        // instance) we fall back to the native constructor as the target.
-        const newTarget = (new.target ?? NativeDateTimeFormat) as unknown as new (
-          ...a: unknown[]
-        ) => object;
+        // override, whose prototype IS NativeDateTimeFormat.prototype. Called
+        // without `new`, the native is called as a function with the page's
+        // `this`, so its own legacy chaining runs: it returns `this` when `this`
+        // inherits from the prototype, and a new instance otherwise.
+        const newTarget = new.target as unknown as (new (...a: unknown[]) => object) | undefined;
         const construct = (ctorLocales: unknown, opts: unknown): Intl.DateTimeFormat =>
-          nativeConstruct(
-            NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
-            [ctorLocales, opts],
-            newTarget
-          ) as Intl.DateTimeFormat;
+          (newTarget === undefined
+            ? nativeApply(NativeDateTimeFormat as unknown as (...a: unknown[]) => object, this, [
+                ctorLocales,
+                opts,
+              ])
+            : nativeConstruct(
+                NativeDateTimeFormat as unknown as new (...a: unknown[]) => object,
+                [ctorLocales, opts],
+                newTarget
+              )) as Intl.DateTimeFormat;
         // Every error leaves with our frames scrubbed, and nothing is retried:
         // what the native throws for the page's arguments is what the page
         // would have got with no extension.

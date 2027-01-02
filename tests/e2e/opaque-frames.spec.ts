@@ -273,6 +273,47 @@ test.describe("default settings", () => {
     }
     expect(native.data).toBe("err1");
   });
+  test("an opaque frame's own position methods run only when the page calls them", async ({
+    context,
+    server,
+  }) => {
+    // The frame replaces the position methods first, then watches once and
+    // asks once; each callback marks the answer delivered before it reads.
+    const code =
+      "<script>const calls = []; let delivered = false;" +
+      "const P = GeolocationPosition.prototype, C = GeolocationCoordinates.prototype;" +
+      "const pTo = P.toJSON, cTo = C.toJSON, coords = Object.getOwnPropertyDescriptor(P, 'coords');" +
+      "P.toJSON = function () { if (!delivered) calls.push('position toJSON'); return pTo.call(this); };" +
+      "C.toJSON = function () { if (!delivered) calls.push('coords toJSON'); return cTo.call(this); };" +
+      "Object.defineProperty(P, 'coords', { configurable: true, get() { if (!delivered) calls.push('coords'); return coords.get.call(this); } });" +
+      "const lat = [];" +
+      "const done = () => parent.postMessage(JSON.stringify({ calls, lat }), '*');" +
+      "const id = navigator.geolocation.watchPosition(q => { delivered = true; lat.push(q.coords.latitude.toFixed(4)); delivered = false;" +
+      "  navigator.geolocation.clearWatch(id);" +
+      "  navigator.geolocation.getCurrentPosition(p => { delivered = true; lat.push(p.coords.latitude.toFixed(4)); done(); }," +
+      "    e => { lat.push('err' + e.code); done(); }, { timeout: 3000 });" +
+      "}, e => { lat.push('err' + e.code); done(); });</script>";
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation({ latitude: 51.5074, longitude: -0.1278 });
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/blank`);
+    const out = await page.evaluate(
+      (src) =>
+        new Promise<string>((resolve) => {
+          const f = document.createElement("iframe");
+          f.sandbox.add("allow-scripts");
+          f.allow = "geolocation *";
+          f.srcdoc = src;
+          addEventListener("message", (e) => resolve(String(e.data)), { once: true });
+          setTimeout(() => resolve("no answer"), 8000);
+          document.body.append(f);
+        }),
+      code
+    );
+    expect(out).not.toBe("no answer");
+    const spoofed = SPOOF.latitude.toFixed(4);
+    expect(JSON.parse(out)).toEqual({ calls: [], lat: [spoofed, spoofed] });
+  });
 
   test("about:blank and blob: popups keep one zone from their first script", async ({
     context,

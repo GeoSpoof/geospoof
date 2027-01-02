@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import vm from "node:vm";
 import { buildStandaloneWorkerPayload } from "@/shared/worker-payload";
+import dateStringZones from "../../fixtures/date-string-zones.json";
 import {
   LMT_CASES,
   TZP_INSTANTS,
@@ -94,6 +95,60 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
     expect(new D("2020-01-01T12:00:00").getTime()).toBe(Date.UTC(2020, 0, 1, 17, 0, 0));
   });
 
+  it("prints the zone's own name in years Intl names only by offset", () => {
+    const { Date: D } = spoofedDateInRealm("America/New_York");
+    expect(new D(Date.UTC(1800, 0, 15, 12)).toString()).toMatch(/\(Eastern Standard Time\)$/);
+    expect(new D(Date.UTC(1943, 6, 15, 12)).toTimeString()).toMatch(/\(Eastern Daylight Time\)$/);
+    expect(new D(8.64e15).toString()).toMatch(/\(Eastern Daylight Time\)$/);
+  });
+  it("reads a repeated hour as the earlier instant and a skipped one after the gap", () => {
+    const { Date: D } = spoofedDateInRealm("America/New_York");
+    type Ctor = new (...a: number[]) => Date;
+    // 7 Nov 2021, 1:30 happens twice in New York: EDT first.
+    const fold = new (D as unknown as Ctor)(2021, 10, 7, 1, 30);
+    expect(fold.getTime()).toBe(Date.UTC(2021, 10, 7, 5, 30));
+    expect(fold.getTimezoneOffset()).toBe(240);
+    // The same through a setter, from the second 1:15 (EST).
+    const later = new D(Date.UTC(2021, 10, 7, 6, 15));
+    expect(later.setMinutes(45)).toBe(Date.UTC(2021, 10, 7, 5, 45));
+    // East of UTC too: 4 Apr 2021, 2:30 happens twice in Sydney, AEDT first.
+    const sydney = spoofedDateInRealm("Australia/Sydney").Date as unknown as Ctor;
+    expect(new sydney(2021, 3, 4, 2, 30).getTime()).toBe(Date.UTC(2021, 3, 3, 15, 30));
+    // 14 Mar 2021, 2:30 doesn't exist: 3:30 EDT.
+    expect(new (D as unknown as Ctor)(2021, 2, 14, 2, 30).getTime()).toBe(
+      Date.UTC(2021, 2, 14, 7, 30)
+    );
+  });
+  it("reads local strings as the spoofed zone does next to transitions of either zone", () => {
+    const saved = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      expect(new Date(2021, 0, 1).getTimezoneOffset()).toBe(480);
+      const { Date: NY } = spoofedDateInRealm("America/New_York");
+      // The repeated 1:30 is EDT; noon the day before is noon.
+      expect(new NY("2021-11-07T01:30").getTimezoneOffset()).toBe(240);
+      expect(NY.parse("2021-11-07T01:30")).toBe(Date.UTC(2021, 10, 7, 5, 30));
+      expect(new NY("2021-11-06T12:00").getHours()).toBe(12);
+      expect(NY.parse("Nov 06 2021 12:00:00")).toBe(Date.UTC(2021, 10, 6, 16));
+      // A wall clock the real zone skips is the one the string names.
+      const { Date: Tokyo } = spoofedDateInRealm("Asia/Tokyo");
+      expect(new Tokyo("2021-03-14T02:30").getHours()).toBe(2);
+      expect(new Tokyo("2021-03-14T03:30").getHours()).toBe(3);
+      expect(Tokyo.parse("Mar 14 2021 02:30:00")).toBe(Date.UTC(2021, 2, 13, 17, 30));
+      for (const s of [
+        "Mar 14 2021 02:30 (x",
+        "Mar 14 2021 02:30 ((x)",
+        "Mar 14 2021 02:30\u0000 GMT",
+        "2021-3-14 2:30",
+      ]) {
+        expect(new Tokyo(s).getHours(), s).toBe(2);
+      }
+      expect(new Tokyo("Mar 14 2021 03:30 (x").getHours()).toBe(3);
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  });
   it("does not adjust the no-argument (current time) constructor", () => {
     const { Date: D } = spoofedDateInRealm("Asia/Kolkata");
     const before = Date.now();
@@ -107,6 +162,35 @@ describe("worker payload SPOOF_CORE — Date constructor / Date.parse spoofing",
   it("returns a string when called without new", () => {
     const { Date: D } = spoofedDateInRealm("Asia/Kolkata");
     expect(typeof (D as unknown as () => unknown)()).toBe("string");
+  });
+});
+
+describe("worker payload SPOOF_CORE — strings that name their zone", () => {
+  // Node is V8, so the fixture's V8 column is how this realm's Date.parse reads
+  // each string. A string that names its zone means the same instant in every
+  // zone: the spoofed realm's answer is the host's. One read as local time is
+  // the same wall clock in the spoofed zone.
+  const rows = (dateStringZones.rows as [string, string | null][]).filter((r) => r[1] !== null);
+  it("passes every string that names its zone through unchanged", () => {
+    const { Date: D } = spoofedDateInRealm("Asia/Tokyo");
+    const wrong: string[] = [];
+    for (const [s, reading] of rows) {
+      if (reading !== "zone") continue;
+      if (D.parse(s) !== Date.parse(s) || new D(s).getTime() !== new Date(s).getTime())
+        wrong.push(s);
+    }
+    expect(wrong).toEqual([]);
+  });
+  it("moves a string read as local time into the spoofed zone", () => {
+    const { Date: D } = spoofedDateInRealm("Asia/Tokyo");
+    for (const s of [
+      "Nov 7 2021 1:30",
+      "Nov 7 2021 1:30 (EST)",
+      "11/07/2021 01:30",
+      "2021-11-07T01:30",
+    ]) {
+      expect(D.parse(s), s).toBe(Date.UTC(2021, 10, 6, 16, 30));
+    }
   });
 });
 
@@ -215,19 +299,21 @@ describe("worker payload SPOOF_CORE — a real zone that changes under the worke
       };
     })();
   `;
-  // A local-args Date in the spoofed zone equals the host-zone construction
-  // when the spoofed zone IS the host zone (the engine reports it already).
-  const expected = new Date(2026, 0, 15, 12).getTime();
+  // An ambiguous local-time string in the spoofed zone equals the host-zone
+  // construction when the spoofed zone IS the host zone (the engine reports
+  // it already). The string path is the one that parses in the real zone;
+  // the multi-argument path doesn't read the real zone at all.
+  const expected = new Date("2026-01-15T12:00:00").getTime();
 
   it("with engineZoneMayChange, re-checks the cached zone and constructs in the engine's zone", () => {
     const { Date: D } = spoofedDateInRealm(HOST_ZONE, false, prelude, true);
-    expect(new D(2026, 0, 15, 12).getTime()).toBe(expected);
+    expect(new D("2026-01-15T12:00:00").getTime()).toBe(expected);
   });
 
   it("without it, keeps the cached zone, as before", () => {
     const { Date: D } = spoofedDateInRealm(HOST_ZONE, false, prelude, false);
     // The adjustment shifts by the stale zone's offset minus the host's.
-    expect(new D(2026, 0, 15, 12).getTime()).not.toBe(expected);
+    expect(new D("2026-01-15T12:00:00").getTime()).not.toBe(expected);
   });
 
   it("bakes the flag in as a literal", () => {
@@ -809,5 +895,175 @@ describe("worker payload SPOOF_CORE — native-method fidelity ([[Construct]] / 
       expect(entry.hasProto, entry.name).toBe(false);
       expect(entry.constructable, entry.name).toBe(false);
     }
+  });
+});
+
+describe("worker payload SPOOF_CORE — the page's Date arguments, read once", () => {
+  // Asia/Tokyo: no DST, so local components are the same as a Tokyo engine's.
+  // The payload installs its Date on `self`, which isn't this realm's global.
+  const run = <T>(expr: string): T =>
+    spoofedDateInRealm("Asia/Tokyo").evalInRealm<T>(`((Date) => ${expr})(self.Date)`);
+  const TOKYO_NOON = Date.UTC(2024, 0, 15, 3);
+
+  it("a valueOf that throws once is called once, and the constructor throws", () => {
+    expect(
+      run(`(() => { let n = 0; const v = { valueOf() { if (n++ === 0) throw new Error("once"); return 12; } };
+        try { new Date(2024, 0, 15, v); return "built c" + n; } catch (e) { return "threw c" + n; } })()`)
+    ).toBe("threw c1");
+  });
+
+  it("a setter whose argument throws once isn't retried", () => {
+    expect(
+      run(`(() => { let n = 0; const v = { valueOf() { if (n++ === 0) throw new Error("once"); return 12; } };
+        const d = new Date(${TOKYO_NOON}); try { d.setHours(v); } catch (e) {} return d.getTime() + " c" + n; })()`)
+    ).toBe(`${TOKYO_NOON} c1`);
+  });
+
+  it("Date.parse reads a toggling toString once and parses its first answer", () => {
+    expect(
+      run(`(() => { let k = 0; const s = { toString() { return k++ === 0 ? "2024-01-15T12:00:00Z" : "2024-01-15T12:00:00"; } };
+        return Date.parse(s) + " c" + k; })()`)
+    ).toBe(`${Date.UTC(2024, 0, 15, 12)} c1`);
+  });
+
+  it("an object argument is converted once, in the spoofed zone", () => {
+    expect(
+      run(`(() => { let c = 0; const o = { toString() { c++; return "2024-01-15T12:00:00"; } };
+        return new Date(o).getTime() + " c" + c; })()`)
+    ).toBe(`${TOKYO_NOON} c1`);
+    expect(run(`new Date(new String("2024-01-15T12:00:00")).getTime()`)).toBe(TOKYO_NOON);
+  });
+
+  it("null and undefined arguments convert as the native converts them", () => {
+    const parts = (d: string) =>
+      `(() => { const d = ${d}; const v = d.getTime(); return v !== v ? "invalid" : [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()].join(); })()`;
+    expect(run(parts("new Date(2024, 0, null)"))).toBe("2023,11,31,0,0");
+    expect(run(parts("new Date(2024, 0, undefined)"))).toBe("invalid");
+    expect(run(parts("new Date(2024, 0, 15, null)"))).toBe("2024,0,15,0,0");
+    expect(
+      run(
+        parts(
+          "(() => { const d = new Date(2024, 0, 15, 12, 30); d.setHours(12, null); return d; })()"
+        )
+      )
+    ).toBe("2024,0,15,12,0");
+    expect(
+      run(
+        parts(
+          "(() => { const d = new Date(2024, 0, 15, 12, 30); d.setMonth(0, undefined); return d; })()"
+        )
+      )
+    ).toBe("invalid");
+  });
+
+  it("an Invalid Date converts each argument and stays invalid; {} converts none", () => {
+    expect(
+      run(`(() => { let c = 0; const v = { valueOf() { c++; return 1; } };
+        const r = new Date(NaN).setHours(v, v, v, v); return String(r) + " c" + c; })()`)
+    ).toBe("NaN c4");
+    expect(
+      run(`(() => { let c = 0; const v = { valueOf() { c++; return 1; } };
+        try { Date.prototype.setHours.call({}, v); } catch (e) { return e.name + " c" + c; } })()`)
+    ).toBe("TypeError c0");
+  });
+});
+
+describe("worker payload SPOOF_CORE — years", () => {
+  // Node runs in the host's zone; the expectations are Tokyo's, from UTC arithmetic.
+  const run = <T>(expr: string): T =>
+    spoofedDateInRealm("Asia/Tokyo").evalInRealm<T>(`((Date) => ${expr})(self.Date)`);
+  const at = (y: number) =>
+    `(() => { const x = new Date(0); x.setUTCFullYear(${y}, 5, 15); x.setUTCHours(3); return x; })()`;
+
+  it("years before 1 read astronomically", () => {
+    expect(run(`${at(-1)}.getFullYear()`)).toBe(-1);
+    expect(run(`${at(0)}.getFullYear()`)).toBe(0);
+    expect(run(`new Date(-8.64e15).getFullYear()`)).toBe(-271821);
+  });
+
+  it("toString and toDateString print the year as the browser does", () => {
+    expect(run<string>(`${at(-1)}.toDateString()`)).toBe("Tue Jun 15 -0001");
+    expect(run<string>(`${at(99)}.toDateString()`)).toBe("Mon Jun 15 0099");
+    expect(run<string>(`String(${at(999)})`).slice(0, 15)).toBe("Sat Jun 15 0999");
+  });
+
+  it("getYear and setYear follow the spoofed zone", () => {
+    // 31 December 2025, 20:00 UTC is 1 January 2026 in Tokyo.
+    const ms = Date.UTC(2025, 11, 31, 20);
+    expect(run(`new Date(${ms}).getYear()`)).toBe(126);
+    expect(
+      run(`(() => { const d = new Date(${ms}); d.setYear(99); return d.getFullYear(); })()`)
+    ).toBe(1999);
+    expect(run(`(() => { const d = new Date(${ms}); return String(d.setYear(NaN)); })()`)).toBe(
+      "NaN"
+    );
+    // setYear on an Invalid Date starts from +0 as a wall clock: 1 January 00:00 Tokyo.
+    expect(run(`new Date(NaN).setYear(2000)`)).toBe(Date.UTC(1999, 11, 31, 15));
+  });
+
+  it("the round trips hold at the end of the range", () => {
+    expect(
+      run(
+        `(() => { const d = new Date(8.64e15); d.setHours(d.getHours()); return d.getTime(); })()`
+      )
+    ).toBe(8.64e15);
+    expect(run(`new Date(8.64e15).getFullYear()`)).toBe(275760);
+  });
+});
+
+describe("worker payload SPOOF_CORE — the browser's answer only where it has no zone", () => {
+  const realm = () => spoofedDateInRealm("Asia/Tokyo");
+  const run = <T>(expr: string): T => realm().evalInRealm<T>(`((Date) => ${expr})(self.Date)`);
+
+  it("toString, toDateString and toTimeString on {} throw the native's error", () => {
+    const native = (m: string) => {
+      try {
+        (Date.prototype as unknown as Record<string, () => string>)[m].call({});
+      } catch (e) {
+        return (e as Error).message;
+      }
+      return "returned";
+    };
+    for (const m of ["toString", "toDateString", "toTimeString", "getHours", "getTimezoneOffset"]) {
+      expect(
+        run(
+          `(() => { try { Date.prototype.${m}.call({}); } catch (e) { return e.message; } return "returned"; })()`
+        ),
+        m
+      ).toBe(native(m));
+    }
+  });
+
+  it("an Invalid Date's getters and strings are the native's", () => {
+    expect(run(`String(new Date(NaN))`)).toBe("Invalid Date");
+    expect(run(`String(new Date(NaN).getHours())`)).toBe("NaN");
+    expect(run(`String(new Date(NaN).getTimezoneOffset())`)).toBe("NaN");
+  });
+});
+describe("worker payload SPOOF_CORE — the worker's own RegExp and String methods", () => {
+  it("replacing them changes no date the payload parses or builds", () => {
+    const realm = spoofedDateInRealm("Asia/Tokyo");
+    const read = `[Date.parse("2024-01-15T12:00:00Z"), Date.parse("2024-01-15"),
+      Date.parse("2024-01-15T12:00:00"), Date.parse("Mon, 15 Jan 2024 12:00:00 GMT"),
+      new Date(2024, 0, 15).getTime(), new Date(2024, 0, 15, 12).getTimezoneOffset()].join("|")`;
+    const before = realm.evalInRealm<string>(`((Date) => ${read})(self.Date)`);
+    const after = realm.evalInRealm<string>(`((Date) => {
+      RegExp.prototype.exec = () => null;
+      RegExp.prototype.test = () => false;
+      RegExp.prototype[Symbol.split] = RegExp.prototype[Symbol.replace] = () => "page";
+      String.prototype[Symbol.split] = String.prototype[Symbol.replace] = () => "page";
+      return ${read};
+    })(self.Date)`);
+    expect(before).toBe(
+      [
+        Date.UTC(2024, 0, 15, 12),
+        Date.UTC(2024, 0, 15),
+        Date.UTC(2024, 0, 15, 3),
+        Date.UTC(2024, 0, 15, 12),
+        Date.UTC(2024, 0, 14, 15),
+        -540,
+      ].join("|")
+    );
+    expect(after).toBe(before);
   });
 });

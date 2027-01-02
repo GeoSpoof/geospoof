@@ -222,7 +222,10 @@ function installBrowser(): void {
       return f;
     },
     onBeforeRequest: {
-      addListener: (fn: RequestListener) => (workerRequest = fn),
+      // The worker script filter's; the stylesheet filter listens for "xslt".
+      addListener: (fn: RequestListener, filter: { types: string[] }) => {
+        if (filter.types.includes("script")) workerRequest = fn;
+      },
       removeListener: () => undefined,
     },
     onBeforeSendHeaders: {

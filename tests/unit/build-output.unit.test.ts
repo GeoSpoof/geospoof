@@ -381,22 +381,24 @@ describe("match_origin_as_fallback (issue #295)", () => {
   type Entry = Record<string, unknown>;
   const entries = (m: Record<string, unknown>) => m.content_scripts as Entry[];
 
-  test("Firefox and Chromium run both content scripts in opaque frames", () => {
-    for (const m of [firefoxManifest(), chromiumManifest()]) {
+  test("every browser runs both content scripts in opaque frames", () => {
+    for (const m of [firefoxManifest(), chromiumManifest(), safariManifest()]) {
       const cs = entries(m);
       expect(cs.map((e) => e.js)).toEqual([["content/content.js"], ["content/injected.js"]]);
       for (const e of cs) expect(e.match_origin_as_fallback).toBe(true);
     }
   });
 
-  test("Safari is unchanged: no entry carries the key", () => {
-    for (const e of entries(safariManifest())) {
-      expect(e).not.toHaveProperty("match_origin_as_fallback");
-    }
+  test("Safari: both entries carry the key, so both scripts run in srcdoc frames", () => {
+    const [content, injected] = entries(safariManifest());
+    expect(content).toMatchObject({ run_at: "document_start", all_frames: true });
+    expect(content.match_origin_as_fallback).toBe(true);
+    expect(injected).toMatchObject({ world: "MAIN", run_at: "document_start", all_frames: true });
+    expect(injected.match_origin_as_fallback).toBe(true);
   });
 
   test("the key needs every match pattern's path to be *", () => {
-    for (const m of [firefoxManifest(), chromiumManifest()]) {
+    for (const m of [firefoxManifest(), chromiumManifest(), safariManifest()]) {
       for (const e of entries(m)) expect(e.matches).toEqual(["<all_urls>"]);
     }
   });

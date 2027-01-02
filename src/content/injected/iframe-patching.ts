@@ -39,15 +39,20 @@
  */
 
 import {
+  NativeQueueMicrotask,
+  NativeWeakMap,
   NativeWeakRef,
-  arraySlice,
+  NativeWeakSet,
+  weakSetAdd,
+  weakSetDelete,
+  weakSetHas,
   weakRefDeref,
   NativeError,
   NativeString,
-  NativeWeakSet,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
   addedNodesOf,
+  bareObject,
   contentWindowOf,
   eventTargetAddEventListener,
   eventTargetOf,
@@ -57,16 +62,22 @@ import {
   nodeTypeOf,
   queryAll,
   rememberPromiseRealm,
+  rootNodeOf,
+  shadowHostOf,
   stringSplit,
+  stringToLowerCase,
   tagNameOf,
-  weakSetAdd,
-  weakSetHas,
   weakMapGet,
+  weakMapHas,
+  weakMapSet,
+  documentElementOf,
+  SymbolToPrimitive,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, spoofedLocation } from "./state";
 import {
   adoptOverridesInto,
+  installFramePass,
   installOverride,
   installScrubbedAccessor,
   registerOverride,
@@ -79,10 +90,11 @@ import {
   createGeolocationPosition,
   installGeolocationObjectModel,
   buildGeolocationOverrides,
+  installGeolocationMethodsOn,
   type NativeGeoMethod,
   type GeolocationRealm,
 } from "./geolocation";
-import { installLastModifiedOverride } from "./document-overrides";
+import { closureLastModifiedGetter, installLastModifiedOverride } from "./document-overrides";
 import { installXsltOverridesOn } from "./xslt-overrides";
 import { installLocaleOverridesOn } from "./locale-overrides";
 import {
@@ -97,7 +109,7 @@ import {
   installGetTimezoneOffsetOverrideOn,
   installDateTimeFormatOverridesOn,
 } from "./timezone-overrides";
-import { installDateConstructorOn } from "./date-constructor";
+import { installDateConstructorOn, isOtherLayersDate } from "./date-constructor";
 import { installTemporalOverridesOn } from "./temporal";
 import { installWorkerPatchingOn } from "./worker-patching";
 import { createLogger } from "@/shared/utils/debug-logger";
@@ -105,24 +117,69 @@ import { createLogger } from "@/shared/utils/debug-logger";
 import { installWindowOpenOn } from "./window-open";
 import { afterDocumentOpen } from "@/shared/document-open";
 import { installInsertionWrappers } from "./insertion-wrappers";
+import { claimDocument, realmKey } from "./realm-guard";
+import { request } from "./channel";
 
 const logger = createLogger("INJ");
 
-// Track which iframe windows have already been patched to avoid re-patching
-const patchedIframeWindows = new NativeWeakSet<Window>();
-
 /**
- * Patch an iframe window's geolocation API and Function.prototype.toString
- * to use the shared spoofing state and override registry.
+ * Patch a frame's (or an opened window's) realm with this closure's overrides.
  *
- * Safe to call multiple times — subsequent calls for the same window are no-ops.
+ * Once per document (`realm-guard.ts`): a document seen before is left as it
+ * is, unless another GeoSpoof layer patched over this one since (see below).
+ * The patch is single over whatever the realm holds, its own GeoSpoof layer
+ * included, because every override here computes local time from this
+ * closure's own view. A frame whose document is replaced is patched again.
  */
 export function patchIframeWindow(iframeWindow: Window): void {
-  if (weakSetHas(patchedIframeWindows, iframeWindow)) {
-    logger.debug("[patchIframeWindow] already patched, skipping");
-    return;
+  const doc = realmKey(iframeWindow);
+  if (doc === null) return;
+  if (claimDocument(doc)) {
+    // A realm with no GeoSpoof layer of its own runs no content script of its
+    // own either (a frame whose first address is `javascript:`), so this
+    // closure's content script watches its document (`content/shadow-frames.ts`).
+    const ownLayer = isOtherLayersDate(ownDate(iframeWindow));
+    patchRealm(iframeWindow);
+    if (!ownLayer) request(iframeWindow, "w");
+  } else if (repatchesOtherLayers) repatchOverOtherLayer(iframeWindow, doc);
+}
+/**
+ * Another GeoSpoof layer can install over this script's patch of a realm (on
+ * Safari, WebKit runs the extension's scripts again in a document the parser
+ * gives a new root element). So in the top window, a realm whose `Date` is
+ * another layer's (`isOtherLayersDate`) is patched again when this script
+ * reaches it, and its functions are this script's again.
+ * A `Date` the page put there stays the page's. Frames' own layers never
+ * patch over another layer a second time, so two layers don't take turns, and
+ * a document is patched again at most once per root element, which bounds the
+ * wrappers a realm can collect. (A frame's own layer can patch a document
+ * after its parent did: the first time it reaches that document, which
+ * `claimDocument` decides per closure. Its patch is then the realm's one
+ * layer.)
+ */
+const repatchesOtherLayers = window === window.top;
+const repatched = new NativeWeakMap<object, Element | null>();
+function ownDate(win: Window): unknown {
+  try {
+    return ObjectGetOwnPropertyDescriptor(win, "Date")?.value;
+  } catch {
+    return undefined;
   }
-  weakSetAdd(patchedIframeWindows, iframeWindow);
+}
+function repatchOverOtherLayer(win: Window, doc: object): void {
+  if (!isOtherLayersDate(ownDate(win))) return;
+  let root: Element | null = null;
+  try {
+    root = documentElementOf(doc);
+  } catch {
+    root = null;
+  }
+  if (weakMapHas(repatched, doc) && weakMapGet(repatched, doc) === root) return;
+  weakMapSet(repatched, doc, root);
+  patchRealm(win);
+}
+/** Install this closure's overrides in `iframeWindow` (claimed by `patchIframeWindow`). */
+function patchRealm(iframeWindow: Window): void {
   // Saved now, while the frame's intrinsics are untouched: `promiseThen` needs
   // it to keep promises in the frame's realm.
   try {
@@ -145,11 +202,13 @@ export function patchIframeWindow(iframeWindow: Window): void {
   } catch {
     realmFunctionProto = null;
   }
-  if (realmFunctionProto) {
-    adoptOverridesInto(realmFunctionProto, () => installIframeOverrides(iframeWindow));
-  } else {
-    installIframeOverrides(iframeWindow);
-  }
+  installFramePass(() => {
+    if (realmFunctionProto) {
+      adoptOverridesInto(realmFunctionProto, () => installIframeOverrides(iframeWindow));
+    } else {
+      installIframeOverrides(iframeWindow);
+    }
+  });
 }
 
 /** The sections of {@link patchIframeWindow}, run once per iframe window. */
@@ -307,6 +366,9 @@ function installIframeOverrides(iframeWindow: Window): void {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
       GeolocationPosition: (iframeWindow as any).GeolocationPosition as
         { prototype: object } | undefined,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
+      HTMLGeolocationElement: (iframeWindow as any).HTMLGeolocationElement as
+        { prototype: object } | undefined,
     };
     installGeolocationObjectModel(iframeGeoRealm);
 
@@ -347,19 +409,11 @@ function installIframeOverrides(iframeWindow: Window): void {
     // reads the target's descriptor and preserves its flags, so the
     // spec-matching `{writable:true, configurable:true, enumerable:true}`
     // shape is kept without hardcoding here.
-    installOverride(
+    installGeolocationMethodsOn(
       iframeGeolocationCtor.prototype,
-      "getCurrentPosition",
-      iframeOverrides.getCurrentPosition,
-      1
+      iframeOverrides,
+      iframeNativeClearWatch
     );
-    installOverride(
-      iframeGeolocationCtor.prototype,
-      "watchPosition",
-      iframeOverrides.watchPosition,
-      1
-    );
-    installOverride(iframeGeolocationCtor.prototype, "clearWatch", iframeOverrides.clearWatch, 1);
 
     logger.debug("[patchIframeWindow] section 2 (geolocation) complete");
   } catch (err) {
@@ -485,11 +539,16 @@ function installIframeOverrides(iframeWindow: Window): void {
   // Each iframe realm has its own Date global. Without patching,
   // `new iframe.contentWindow.Date("2024-01-01T12:00:00")` (ambiguous
   // local-time string) parses in the REAL system zone rather than the
-  // spoofed zone, leaking both. Same adjustment logic as the top-level
-  // override in date-constructor.ts. Intentionally reuses the top-level
-  // `OriginalDate` (captured at module load before any overrides) as
-  // the numeric epoch source — iframe and parent share the same UTC
-  // clock, so this produces identical epoch values.
+  // spoofed zone, leaking both. Same shared installer as the top level.
+  //
+  // What is read from which realm: local time is computed only from this
+  // closure (its captured Date and Date.parse parse strings, its module state
+  // gives the adjustment). The frame's Date only constructs the result from a
+  // number (so the instance has the frame's prototype) and is the delegate
+  // when spoofing is off; the frame's Date.UTC, Date.parse and
+  // Date.prototype[Symbol.toPrimitive] only convert the page's values. So the
+  // patch is single over whatever the frame holds: its own GeoSpoof layer,
+  // settled or not, or anything the page did to it first.
   //
   // Labeled block so a missing Date realm skips only this section,
   // not the downstream Temporal / cascade / lastModified installs.
@@ -505,10 +564,20 @@ function installIframeOverrides(iframeWindow: Window): void {
     // epoch adjustment, the no-`new` `Date()` spoofed-zone consistency fix,
     // static-method copying, and toString registration all live in one place
     // and cannot drift between realms.
+    // The frame's own Date.UTC and Date.prototype[Symbol.toPrimitive],
+    // captured now, convert the page's arguments, so a conversion error is
+    // the frame's own. Neither knows a zone.
     installDateConstructorOn({
       target: iframeWindow,
       originalDate: IframeOriginalDate,
       functionProto: iframeFunctionProto,
+      dateUTC: IframeOriginalDate.UTC as (...args: unknown[]) => number,
+      dateToPrimitive: (
+        IframeOriginalDate.prototype as unknown as Record<
+          symbol,
+          (this: object, hint: string) => unknown
+        >
+      )[SymbolToPrimitive],
     });
 
     logger.debug("[patchIframeWindow] section 5 (Date) complete");
@@ -564,6 +633,7 @@ function installIframeOverrides(iframeWindow: Window): void {
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const origGetTzOffset = iframeDateProto.getTimezoneOffset;
     const getterOriginals: DateGetterOriginals = {
+      getYear: (iframeDateProto as unknown as { getYear?: DateGetterOriginals["getYear"] }).getYear,
       // eslint-disable-next-line @typescript-eslint/unbound-method
       getHours: iframeDateProto.getHours,
       // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -583,21 +653,34 @@ function installIframeOverrides(iframeWindow: Window): void {
     };
     const setterOriginals: DateSetterOriginals = {
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setHours: iframeDateProto.setHours,
+      setHours: iframeDateProto.setHours as DateSetterOriginals["setHours"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setMinutes: iframeDateProto.setMinutes,
+      setMinutes: iframeDateProto.setMinutes as DateSetterOriginals["setMinutes"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setSeconds: iframeDateProto.setSeconds,
+      setSeconds: iframeDateProto.setSeconds as DateSetterOriginals["setSeconds"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setDate: iframeDateProto.setDate,
+      setDate: iframeDateProto.setDate as DateSetterOriginals["setDate"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setMonth: iframeDateProto.setMonth,
+      setMonth: iframeDateProto.setMonth as DateSetterOriginals["setMonth"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      setFullYear: iframeDateProto.setFullYear,
+      setFullYear: iframeDateProto.setFullYear as DateSetterOriginals["setFullYear"],
       // eslint-disable-next-line @typescript-eslint/unbound-method
       setTime: iframeDateProto.setTime,
       // eslint-disable-next-line @typescript-eslint/unbound-method
-      getMilliseconds: iframeDateProto.getMilliseconds,
+      setUTCHours: iframeDateProto.setUTCHours as DateSetterOriginals["setUTCHours"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCMinutes: iframeDateProto.setUTCMinutes as DateSetterOriginals["setUTCMinutes"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCSeconds: iframeDateProto.setUTCSeconds as DateSetterOriginals["setUTCSeconds"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCDate: iframeDateProto.setUTCDate as DateSetterOriginals["setUTCDate"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCMonth: iframeDateProto.setUTCMonth as DateSetterOriginals["setUTCMonth"],
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      setUTCFullYear: iframeDateProto.setUTCFullYear as DateSetterOriginals["setUTCFullYear"],
+      setYear: (iframeDateProto as unknown as { setYear?: DateSetterOriginals["setYear"] }).setYear,
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      getUTCFullYear: iframeDateProto.getUTCFullYear,
     };
     const formattingOriginals: DateFormattingOriginals = {
       // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -687,9 +770,15 @@ function installIframeOverrides(iframeWindow: Window): void {
     }
 
     if (__SAFARI__) installPluginFramePatching(iframeWindow);
+    if (__FIREFOX__) installFrameLoadPatching(iframeWindow);
 
     // ── 7b. Insertion wrappers on the iframe's own realm ───────────────
-    installInsertionWrappers(iframeWindow as Window & typeof globalThis, scanAndPatchIframes);
+    installInsertionWrappers(
+      iframeWindow as Window & typeof globalThis,
+      scanAndPatchIframes,
+      schedulePendingCheck,
+      patchIframeWindow
+    );
 
     // ── 7c. MutationObserver fallback on the iframe's document ─────────
     // Same fallback as the top level — catches anything the wrappers
@@ -709,10 +798,11 @@ function installIframeOverrides(iframeWindow: Window): void {
       });
       const iframeDoc = iframeWindow.document;
       if (iframeDoc.documentElement) {
-        mutationObserverObserve(iframeObserver, iframeDoc.documentElement, {
-          childList: true,
-          subtree: true,
-        });
+        mutationObserverObserve(
+          iframeObserver,
+          iframeDoc.documentElement,
+          bareObject({ childList: true, subtree: true })
+        );
       } else {
         // documentElement isn't created yet (rare for about:blank; more
         // common when patching happens before DOMContentLoaded). Defer
@@ -722,13 +812,14 @@ function installIframeOverrides(iframeWindow: Window): void {
           "DOMContentLoaded",
           () => {
             if (iframeDoc.documentElement) {
-              mutationObserverObserve(iframeObserver, iframeDoc.documentElement, {
-                childList: true,
-                subtree: true,
-              });
+              mutationObserverObserve(
+                iframeObserver,
+                iframeDoc.documentElement,
+                bareObject({ childList: true, subtree: true })
+              );
             }
           },
-          { once: true }
+          bareObject({ once: true })
         );
       }
     }
@@ -811,7 +902,9 @@ function installIframeOverrides(iframeWindow: Window): void {
     });
 
     if (iframeDocumentProto) {
-      installLastModifiedOverride(iframeDocumentProto);
+      // The override parses the string this closure's own getter returns for
+      // the frame's document; the frame's getter is never read or called.
+      installLastModifiedOverride(iframeDocumentProto, closureLastModifiedGetter());
       logger.debug("[lastModified-patch] installed on iframe Document.prototype", {
         pathTaken,
       });
@@ -923,37 +1016,91 @@ export function scanAndPatchIframes(node: Node): void {
   } catch {
     // Not a Node.
   }
-  patchPendingFrames();
+  schedulePendingCheck();
 }
-
 /**
- * Frames seen before they had a window, such as one in the shadow tree of an
- * element not yet in the document. `querySelectorAll` doesn't reach into shadow
- * trees, so they're kept and looked at again after later insertions. Held
- * weakly, and only the newest, so a page can't grow this without limit.
+ * Frames in shadow trees. `querySelectorAll` doesn't reach into shadow trees,
+ * so an insertion that attaches a host, or an ancestor of one, can't find the
+ * frames inside: one seen before it had a window (the host wasn't in the
+ * document yet), or one that had a window and lost it when the host left the
+ * document, gets a new window from that insertion that no scan sees. So every
+ * frame a scan finds in a shadow tree, with a window or not, is kept and looked
+ * at again a microtask after each insertion, once per microtask however many
+ * insertions run, and its window is patched whenever it is a new one. A frame
+ * outside a shadow tree isn't kept: the scan of the insertion that attaches it
+ * finds it. Held weakly and dropped once collected or found with a new window
+ * outside every shadow tree (an insertion that puts it back in one scans it
+ * there), so the list only holds frames the page itself still holds, without a
+ * cap that would drop the oldest.
  */
-const MAX_PENDING_FRAMES = 64;
-let pendingFrames: Array<WeakRef<Node>> = [];
-
+let pendingFrames: Array<WeakRef<Node>> = bareObject([]);
+/**
+ * Beside each kept frame, the window the check last saw it with, held weakly
+ * so a frame doesn't keep a window it lost alive. A frame whose window is the
+ * one seen last time, or that had none and still has none, costs the check a
+ * few native reads and nothing more.
+ */
+let pendingWindows: Array<WeakRef<Window> | null> = bareObject([]);
+/** The frames on the list, so a frame scanned again isn't added twice. */
+const pendingSet = new NativeWeakSet<Node>();
+let pendingCheckQueued = false;
+/** Look at the kept frames a microtask from now; once per microtask, and nothing when none are kept. */
+export function schedulePendingCheck(): void {
+  if (pendingCheckQueued || pendingFrames.length === 0) return;
+  pendingCheckQueued = true;
+  NativeQueueMicrotask(patchPendingFrames);
+}
 function patchPendingFrames(): void {
-  if (pendingFrames.length === 0) return;
-  const waiting = pendingFrames;
-  pendingFrames = [];
-  for (let i = 0; i < waiting.length; i++) {
-    const frame = weakRefDeref(waiting[i]);
-    if (frame) patchFrameElement(frame);
+  pendingCheckQueued = false;
+  const frames = pendingFrames;
+  const windows = pendingWindows;
+  pendingFrames = bareObject([]);
+  pendingWindows = bareObject([]);
+  for (let i = 0; i < frames.length; i++) {
+    const frame = weakRefDeref(frames[i]);
+    if (!frame) continue;
+    const win = contentWindowOf(frame);
+    const last = windows[i];
+    if (win ? last !== null && weakRefDeref(last) === win : last === null) {
+      keep(frames[i], last);
+      continue;
+    }
+    if (!inShadowTree(frame)) {
+      weakSetDelete(pendingSet, frame);
+      continue;
+    }
+    keep(frames[i], win ? new NativeWeakRef(win) : null);
+    // Patched here even when a scan patched it already: `claimRealm` decides.
+    if (win) patchWindowOf(win);
   }
 }
-
-function patchFrameElement(frame: Node): void {
-  const win = contentWindowOf(frame);
-  if (!win) {
-    if (NativeWeakRef) {
-      pendingFrames[pendingFrames.length] = new NativeWeakRef(frame);
-      if (pendingFrames.length > MAX_PENDING_FRAMES) pendingFrames = arraySlice(pendingFrames, 1);
-    }
-    return;
+// The two lists have no prototype, so a write past their end runs no inherited
+// setter, and stays as cheap as a plain array's.
+function keep(frame: WeakRef<Node>, win: WeakRef<Window> | null): void {
+  pendingFrames[pendingFrames.length] = frame;
+  pendingWindows[pendingWindows.length] = win;
+}
+/** Whether a frame sits in a shadow tree (its root is a shadow root). */
+function inShadowTree(frame: Node): boolean {
+  try {
+    const root = rootNodeOf(frame);
+    // Only a fragment can be a shadow root; a connected frame's root is its document.
+    if (nodeTypeOf(root) !== 11) return false;
+    shadowHostOf(root);
+    return true;
+  } catch {
+    return false;
   }
+}
+function patchFrameElement(frame: Node): void {
+  if (NativeWeakRef && !weakSetHas(pendingSet, frame) && inShadowTree(frame)) {
+    weakSetAdd(pendingSet, frame);
+    keep(new NativeWeakRef(frame), null);
+  }
+  const win = contentWindowOf(frame);
+  if (win) patchWindowOf(win);
+}
+function patchWindowOf(win: Window): void {
   try {
     logger.trace("Iframe patching: scanning iframe");
     patchIframeWindow(win);
@@ -963,10 +1110,11 @@ function patchFrameElement(frame: Node): void {
 }
 
 /**
- * Safari: WebKit runs no content script in an `about:blank` `<object>` or
- * `<embed>`, and gives it a window only when it loads, so it's patched then.
- * Chromium and Firefox run the extension's own scripts in these frames
- * (`frame-guard.ts`), and patching them here too would shift local times twice.
+ * Safari: WebKit gives an `about:blank` `<object>` or `<embed>` a window only
+ * when it loads, so it's patched then. Before 18.4 no content script of its
+ * own runs there; from 18.4 its own scripts install too, and this patch is
+ * single over them. Chromium and Firefox run the extension's own scripts in
+ * these frames from their creation.
  */
 export function installPluginFramePatching(win: Window): void {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
@@ -992,7 +1140,41 @@ export function installPluginFramePatching(win: Window): void {
     }
   };
   const listen = (): void =>
-    eventTargetAddEventListener(win.document, "load", onLoad, { capture: true });
+    eventTargetAddEventListener(win.document, "load", onLoad, bareObject({ capture: true }));
+  listen();
+  // `document.write` after load erases it; add it back (`shared/document-open.ts`).
+  if (win === window) afterDocumentOpen(listen);
+}
+
+/**
+ * Firefox: when a frame (or an `<object>` / `<embed>`) loads, each same-origin
+ * child frame of `win` is patched from here, which covers the document Firefox
+ * shows in a frame whose XSLT transform failed. A document seen before is left
+ * as it is (`realm-guard.ts`). `load` doesn't reach the window, so this listens
+ * on the document, first, from `document_start`.
+ */
+export function installFrameLoadPatching(win: Window): void {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- re-applied with the window as `this`
+  const lengthGet = ObjectGetOwnPropertyDescriptor(win, "length")?.get;
+  if (!lengthGet) return;
+  const onLoad = (event: Event): void => {
+    try {
+      const target = eventTargetOf(event) as Node;
+      if (nodeTypeOf(target) !== 1) return;
+      const tag = stringToLowerCase(tagNameOf(target));
+      if (tag !== "iframe" && tag !== "frame" && tag !== "object" && tag !== "embed") return;
+      if (tag === "iframe") {
+        const own = contentWindowOf(target);
+        if (own) patchWindowOf(own);
+      }
+      const count = nativeCall(lengthGet, win) as number;
+      for (let i = 0; i < count; i++) patchWindowOf(win[i]);
+    } catch {
+      // Not an element's load.
+    }
+  };
+  const listen = (): void =>
+    eventTargetAddEventListener(win.document, "load", onLoad, bareObject({ capture: true }));
   listen();
   // `document.write` after load erases it; add it back (`shared/document-open.ts`).
   if (win === window) afterDocumentOpen(listen);

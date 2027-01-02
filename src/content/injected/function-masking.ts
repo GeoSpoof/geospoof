@@ -11,12 +11,14 @@
 import {
   isNativePromise,
   NativeError,
+  NativeMap,
+  NativeNumber,
+  ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
   ObjectSetPrototypeOf,
   ReflectOwnKeys,
-  arrayFilter,
   arrayJoin,
   arrayPush,
   arraySlice,
@@ -24,22 +26,28 @@ import {
   nativeApply,
   nativeCall,
   nativeConstruct,
+  mapGet,
+  mapSet,
   objectHasOwnProperty,
+  ownStackOf,
   promiseThen,
+  regExpExec,
   stringIncludes,
   stringMatch,
+  stringSlice,
   stringSplit,
   weakMapGet,
   weakMapSet,
 } from "@/shared/intrinsics";
 import type { AnyFunction } from "./types";
 import { overrideRegistry, originalFunctionToString } from "./state";
+import { brandErrorPrototype, isBrandError } from "./date-receiver";
 
 /**
  * This injected script's own URL, captured once at module load from a throwaway
  * stack. In a `world: "MAIN"` content script this is the
  * `chrome-extension://<id>/…` (or `moz-extension://…` / `safari-web-extension://…`)
- * resource URL. Used by `stripExtensionFramesFromStack` to remove our own frames
+ * resource URL; Safari shows every extension script as `webkit-masked-url://hidden/`. Used by `stripExtensionFramesFromStack` to remove our own frames
  * from thrown-error stacks so a page can't read the extension id off an error a
  * fingerprinter provokes. `null` when it can't be determined (scrubbing then
  * no-ops). Restricted to extension schemes so we never strip a page's own frames.
@@ -50,7 +58,7 @@ const SELF_SCRIPT_URL: string | null = (() => {
     if (typeof stack !== "string") return null;
     const match = stringMatch(
       stack,
-      /((?:chrome-extension|moz-extension|safari-web-extension):\/\/[^\s):]+)/
+      /((?:chrome-extension|moz-extension|safari-web-extension|webkit-masked-url):\/\/[^\s):]+)/
     );
     return match ? match[1] : null;
   } catch {
@@ -63,8 +71,8 @@ const SELF_SCRIPT_URL: string | null = (() => {
  * error, in place. After scrubbing, an error the browser threw from inside one
  * of our overrides looks like the native throw a page would see with no
  * extension present (message + the page's own frames). No-op when the self URL
- * is unknown or the stack isn't a writable string. Blink-relevant: Firefox and
- * Safari already anonymize content-script frames, but scrubbing is harmless there.
+ * is unknown or the stack isn't a writable string. Firefox shows our frames
+ * without a URL, so it has nothing to match there.
  */
 export function stripExtensionFramesFromStack(err: unknown): void {
   // Duck-type instead of `instanceof Error`: an error thrown in an iframe realm
@@ -74,15 +82,65 @@ export function stripExtensionFramesFromStack(err: unknown): void {
   // qualifies, which is exactly what we need cross-realm.
   if (!SELF_SCRIPT_URL || err === null || typeof err !== "object") return;
   const e = err as { stack?: unknown };
-  if (typeof e.stack !== "string") return;
-  const cleaned = arrayJoin(
-    arrayFilter(stringSplit(e.stack, "\n"), (line) => !stringIncludes(line, SELF_SCRIPT_URL)),
-    "\n"
-  );
+  // Only an own `stack`: a thrown value without one would be read through
+  // Object.prototype, where the page can put a getter.
+  const stack = ownStackOf(err);
+  if (typeof stack !== "string") return;
+  const self = SELF_SCRIPT_URL;
+  const lines = stringSplit(stack, "\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!stringIncludes(line, self)) {
+      arrayPush(kept, line);
+      continue;
+    }
+    // JavaScriptCore lists the `Reflect.construct` a wrapper constructs the
+    // native through, between the native that threw and the wrapper's frame.
+    // The page constructs the native itself, so it has no such frame.
+    if (kept.length > 1 && kept[kept.length - 1] === "construct@[native code]") kept.length--;
+  }
   try {
-    e.stack = cleaned;
+    e.stack = arrayJoin(kept, "\n");
   } catch {
     // `stack` is non-configurable on some engines — leave it as-is.
+  }
+  movePositionToCaller(err, kept, self);
+}
+
+/**
+ * JavaScriptCore also records where an error was thrown on the error itself:
+ * own `sourceURL`, `line` and `column`, taken from the topmost frame that isn't
+ * native code. When that frame was ours, they become the first remaining
+ * frame's (`fn@url:line:column`), the page's call site, which is what the
+ * engine records when the page calls the native itself. A caller in `eval` or
+ * `new Function` code has a frame with no position, and the engine then gives
+ * the error no own `sourceURL`. Other engines have no own `sourceURL`, so
+ * nothing changes there.
+ */
+function movePositionToCaller(err: object, frames: string[], self: string): void {
+  try {
+    const source = ObjectGetOwnPropertyDescriptor(err, "sourceURL");
+    if (!source || typeof source.value !== "string" || !stringIncludes(source.value, self)) return;
+    for (let i = 0; i < frames.length; i++) {
+      // A native frame ends with it; a page function's name may contain it.
+      if (stringSlice(frames[i], -14) === "@[native code]") continue;
+      const match = regExpExec(/^[^@]*@(.+):(\d+):(\d+)$/, frames[i]);
+      if (!match) {
+        if (source.configurable) delete (err as { sourceURL?: unknown }).sourceURL;
+        return;
+      }
+      const set = (key: string, value: unknown): void => {
+        const desc = ObjectGetOwnPropertyDescriptor(err, key);
+        if (desc && "value" in desc) ObjectDefineProperty(err, key, { ...desc, value });
+      };
+      set("sourceURL", match[1]);
+      set("line", NativeNumber(match[2]));
+      set("column", NativeNumber(match[3]));
+      return;
+    }
+  } catch {
+    // A frozen error keeps the engine's position.
   }
 }
 
@@ -104,10 +162,84 @@ export function getSelfScriptUrl(): string | null {
  */
 let overrideCollector: AnyFunction[] | null = null;
 
+/** Frame patches under way (see {@link installFramePass}). */
+let framePasses = 0;
+
+/** Run `install`, a frame's patch, as one: see installingTopRealm. */
+export function installFramePass(install: () => void): void {
+  framePasses++;
+  try {
+    install();
+  } finally {
+    framePasses--;
+  }
+}
+
+/**
+ * Whether an override is being installed in the top realm's own pass, at
+ * document start, where the natives it replaces are the engine's. A frame
+ * holds whatever the page around it left there, so nothing of the frame's is
+ * called unless the page's call reaches it.
+ */
+function installingTopRealm(): boolean {
+  return framePasses === 0;
+}
+
+/**
+ * The source text of each function this script registers outside a frame
+ * patch, with the names it is masked as. Another copy of this script (a
+ * frame's own, which ran before this one reached the frame) installs functions
+ * with the same source text, registered in its own registry, which this
+ * realm's `toString` can't see; those print masked too.
+ */
+const overrideSources = new NativeMap<string, string[]>();
+
 /** Register a function in the override registry for toString masking. */
 export function registerOverride(fn: AnyFunction, nativeName: string): void {
   weakMapSet(overrideRegistry, fn, nativeName);
+  // A frame patch installs this script's own functions again: same sources.
   if (overrideCollector) arrayPush(overrideCollector, fn);
+  else noteOverrideSource(fn, nativeName);
+}
+
+function noteOverrideSource(fn: AnyFunction, name: string): void {
+  let source: unknown;
+  try {
+    source = nativeCall(originalFunctionToString, fn);
+  } catch {
+    return;
+  }
+  // A registered native prints as itself in any realm.
+  if (typeof source !== "string" || stringIncludes(source, "[native code]")) return;
+  const names = mapGet<string, string[]>(overrideSources, source);
+  if (names === undefined) {
+    const list: string[] = [];
+    arrayPush(list, name);
+    mapSet(overrideSources, source, list);
+    return;
+  }
+  for (let i = 0; i < names.length; i++) if (names[i] === name) return;
+  arrayPush(names, name);
+}
+
+/**
+ * The name to mask `fn` as when another copy of this script installed it:
+ * its source text is one of this script's, and its own `name` is one that
+ * source is masked as (an accessor's `name` carries the `get `/`set ` prefix
+ * its mask may not). `undefined` for every other function.
+ */
+function otherCopysMask(fn: object, source: string): string | undefined {
+  const names = mapGet<string, string[]>(overrideSources, source);
+  if (names === undefined) return undefined;
+  if (names.length === 1) return names[0];
+  const own = ObjectGetOwnPropertyDescriptor(fn, "name");
+  const name: unknown = own && "value" in own ? own.value : undefined;
+  if (typeof name !== "string") return undefined;
+  for (let i = 0; i < names.length; i++) {
+    const mask = names[i];
+    if (name === mask || name === "get " + mask || name === "set " + mask) return mask;
+  }
+  return undefined;
 }
 
 /**
@@ -194,9 +326,24 @@ const nativeAccessorToStringIsPrefixed: boolean = (() => {
  * The name an accessor override should be MASKED as, for `toString()` purposes.
  *
  * Not the same as its `.name`, which keeps the `get `/`set ` prefix on every
- * engine — see {@link nativeAccessorToStringIsPrefixed}.
+ * engine — see {@link nativeAccessorToStringIsPrefixed}. Engines also differ by
+ * kind of accessor: JavaScriptCore prints a JS builtin's getter with the prefix
+ * and a WebIDL attribute's without it. So the form comes from `native`, the
+ * accessor being replaced, when it is a native function; the `Map.prototype.size`
+ * form is the fallback.
  */
-export function accessorMaskName(kind: "get" | "set", prop: string): string {
+export function accessorMaskName(kind: "get" | "set", prop: string, native?: unknown): string {
+  if (typeof native === "function") {
+    try {
+      // The captured original: our own toString patch may already be live.
+      const src: unknown = nativeCall(originalFunctionToString, native);
+      if (typeof src === "string" && stringIncludes(src, "[native code]")) {
+        return stringIncludes(src, `${kind} ${prop}(`) ? `${kind} ${prop}` : prop;
+      }
+    } catch {
+      // Fall back to the engine-wide form below.
+    }
+  }
   return nativeAccessorToStringIsPrefixed ? `${kind} ${prop}` : prop;
 }
 
@@ -296,7 +443,44 @@ export function isConstructible(fn: unknown): boolean {
   }
 }
 
-export function stripConstruct(fn: AnyFunction): AnyFunction {
+/**
+ * A native a wrapper hands a call back to when the native refuses the
+ * receiver. `rejects` answers, with no side effect, whether `native` throws
+ * for that receiver before it reads any argument. `brandError` is the
+ * prototype of the error `native` throws for a receiver it refuses
+ * (brandErrorPrototype): only that error is handed back.
+ */
+export interface ReceiverRetry {
+  native: AnyFunction;
+  rejects: (self: unknown) => boolean;
+  brandError: object | null;
+}
+
+/**
+ * A receiver test for {@link installOverride}'s `rejects`: whether the realm's
+ * native `native`, called on a receiver with `args`, refuses it. Only its brand
+ * error counts, so any other error (a stack overflow, for one) reads as "not
+ * refused". For a call with no effect beyond its answer: a getter, or a method
+ * given arguments it ignores. Undefined outside the top realm's own pass
+ * (installingTopRealm).
+ */
+export function nativeRejects(
+  native: AnyFunction,
+  args: unknown[]
+): ((self: unknown) => boolean) | undefined {
+  if (!installingTopRealm()) return undefined;
+  const brandError = brandErrorPrototype(native);
+  return (self) => {
+    try {
+      nativeApply(native, self, args);
+      return false;
+    } catch (e) {
+      return isBrandError(e, brandError);
+    }
+  };
+}
+
+export function stripConstruct(fn: AnyFunction, retry?: ReceiverRetry): AnyFunction {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: method shorthand destructuring for anti-fingerprint (no prototype/[[Construct]])
   return {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -332,6 +516,24 @@ export function stripConstruct(fn: AnyFunction): AnyFunction {
         // shows a chrome-extension:// frame; Firefox/Safari already anonymize).
         // The scrub early-returns when there's no stack/URL, so the success path
         // and non-leaking engines pay nothing.
+        //
+        // JavaScriptCore: a receiver the native refuses goes back to the native,
+        // called in tail position (the bundle is strict), so the native's error
+        // is thrown from the page's own call. Only the native's brand error, for
+        // a receiver the native refuses, is handed back; anything the decision
+        // itself throws leaves the original error to be scrubbed below.
+        if (__SAFARI__ && retry !== undefined) {
+          let handBack = false;
+          try {
+            handBack = retry.rejects(this) && isBrandError(err, retry.brandError);
+          } catch {
+            // The original error is reported.
+          }
+          // This call's arguments object: its length and entries are own
+          // properties, so handing it over runs no page code.
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-return, prefer-rest-params
+          if (handBack) return nativeApply(retry.native, this, arguments as unknown as unknown[]);
+        }
         stripExtensionFramesFromStack(err);
         throw err;
       }
@@ -361,7 +563,8 @@ export function installOverride(
   target: object,
   prop: string,
   overrideFn: AnyFunction,
-  nativeLength?: number
+  nativeLength?: number,
+  rejects?: (self: unknown) => boolean
 ): void {
   const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
 
@@ -399,7 +602,19 @@ export function installOverride(
   if ("prototype" in overrideFn && !replacesConstructor) {
     const protoDesc = ObjectGetOwnPropertyDescriptor(overrideFn, "prototype");
     if (protoDesc && !protoDesc.configurable) {
-      finalFn = stripConstruct(overrideFn);
+      finalFn = stripConstruct(
+        overrideFn,
+        __SAFARI__ &&
+          rejects !== undefined &&
+          typeof original === "function" &&
+          installingTopRealm()
+          ? {
+              native: original as AnyFunction,
+              rejects,
+              brandError: brandErrorPrototype(original as AnyFunction),
+            }
+          : undefined
+      );
     }
   }
 
@@ -595,21 +810,35 @@ export function installScrubbedAccessor(
   accessors: { get?: AnyFunction; set?: AnyFunction }
 ): void {
   const originalDescriptor = ObjectGetOwnPropertyDescriptor(target, prop);
-  const descriptor: PropertyDescriptor = {
-    configurable: originalDescriptor?.configurable ?? true,
-    enumerable: originalDescriptor?.enumerable ?? true,
-  };
-  if (accessors.get) {
-    const wrappedGet = stripConstruct(accessors.get);
+  // No prototype, here and in what is read from `accessors`: a field an object
+  // lacks is read from Object.prototype, and written through a page setter there.
+  const descriptor = ObjectCreate(null) as PropertyDescriptor;
+  descriptor.configurable = originalDescriptor?.configurable ?? true;
+  descriptor.enumerable = originalDescriptor?.enumerable ?? true;
+  const get = objectHasOwnProperty(accessors, "get") ? accessors.get : undefined;
+  const set = objectHasOwnProperty(accessors, "set") ? accessors.set : undefined;
+  if (get) {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- the realm's native getter, called with a receiver
+    const nativeGet = originalDescriptor?.get as AnyFunction | undefined;
+    const rejects =
+      __SAFARI__ && typeof nativeGet === "function" ? nativeRejects(nativeGet, []) : undefined;
+    const wrappedGet = stripConstruct(
+      get,
+      rejects !== undefined && nativeGet !== undefined
+        ? { native: nativeGet, rejects, brandError: brandErrorPrototype(nativeGet) }
+        : undefined
+    );
     // The MASK name drops the `get ` prefix on engines whose native accessors do
     // (SpiderMonkey); the `.name` keeps it on every engine. See accessorMaskName.
-    registerOverride(wrappedGet, accessorMaskName("get", prop));
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: the native accessor is only passed to toString
+    registerOverride(wrappedGet, accessorMaskName("get", prop, originalDescriptor?.get));
     disguiseAsNative(wrappedGet, `get ${prop}`, 0);
     descriptor.get = wrappedGet as () => unknown;
   }
-  if (accessors.set) {
-    const wrappedSet = stripConstruct(accessors.set);
-    registerOverride(wrappedSet, accessorMaskName("set", prop));
+  if (set) {
+    const wrappedSet = stripConstruct(set);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- intentional: the native accessor is only passed to toString
+    registerOverride(wrappedSet, accessorMaskName("set", prop, originalDescriptor?.set));
     disguiseAsNative(wrappedSet, `set ${prop}`, 1);
     descriptor.set = wrappedSet as (value: unknown) => void;
   }
@@ -635,6 +864,8 @@ export function initFunctionMasking(): void {
   const splitParts = stringSplit(numberSrc, "Number");
   const nativeP1 = splitParts[0] ?? "function ";
   const nativeP2 = splitParts[1] ?? "() { [native code] }";
+  // The error the native toString throws for a receiver that isn't a function.
+  const toStringBrandError = __SAFARI__ ? brandErrorPrototype(originalFunctionToString) : null;
 
   // Method shorthand has no `prototype`, no `[[Construct]]`, and
   // `.arguments`/`.caller` throw TypeError — matching native methods
@@ -666,12 +897,29 @@ export function initFunctionMasking(): void {
       // the delegate-then-scrub pattern every other override path already uses
       // (see reproduceNativeGeoError, the permissions query override, and the
       // stripConstruct wrapper).
+      let source: string;
       try {
-        return nativeCall(originalFunctionToString, this);
+        source = nativeCall(originalFunctionToString, this);
       } catch (err) {
+        // JavaScriptCore: for a receiver the native refuses (its brand error),
+        // the native again, in tail position, so its error is thrown from the
+        // page's own call (see stripConstruct).
+        if (__SAFARI__) {
+          let handBack = false;
+          try {
+            handBack = isBrandError(err, toStringBrandError);
+          } catch {
+            // The original error is reported.
+          }
+          if (handBack) return nativeCall(originalFunctionToString, this);
+        }
         stripExtensionFramesFromStack(err);
         throw err;
       }
+      // One of this script's functions that another copy of it installed (a
+      // frame's own copy): masked as that copy masks it.
+      const mask = otherCopysMask(this as object, source);
+      return mask === undefined ? source : nativeP1 + mask + nativeP2;
     },
   }.toString;
   registerOverride(toStringMethod, "toString");

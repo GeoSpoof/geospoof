@@ -83,6 +83,16 @@ export function isPageAuthoredOpaqueDocument(
  * only when every ancestor has that one origin, so the creator is the top
  * page. A `data:` frame inside a third-party frame, or nested inside another
  * opaque frame (an ancestor reads `"null"`), gets no seed: absent, never wrong.
+ *
+ * Firefox before 148 has no `location.ancestorOrigins`. There a frame of the
+ * top page's own origin (its `self.origin` isn't `"null"` and equals
+ * `top.location.origin`, which reads only when the two can script each other)
+ * gets the seed: a registration matches such a frame by the origin that made
+ * it, which is its own, and the seed registered for the top page's origin
+ * carries the values its settings will have (a subframe's settings follow
+ * its top page). Only `top` is read, which a page can't replace, and never
+ * `parent`, which it can: a frame's ancestors in between don't change which
+ * seed is right.
  */
 export function topScopedSeedApplies(win: Window = window): boolean {
   try {
@@ -90,7 +100,12 @@ export function topScopedSeedApplies(win: Window = window): boolean {
     const loc = win.location;
     if (!isOpaqueProtocol(loc.protocol)) return false;
     const origins = ancestorOrigins(loc);
-    if (origins === null || origins.length === 0) return false;
+    if (origins === null) {
+      const own = win.origin;
+      if (own === "null") return false;
+      return win.top !== null && win.top.location.origin === own;
+    }
+    if (origins.length === 0) return false;
     const first = origins[0];
     if (first === "null") return false;
     for (let i = 0; i < origins.length; i++) {
@@ -118,12 +133,15 @@ export function topScopedSeedApplies(win: Window = window): boolean {
 export function seedScopeApplies(value: string, win: Window = window): boolean {
   try {
     const top = win.top?.location;
-    // A blob: page made by a site follows that site's settings (`pageUrlForScope`).
-    const siteBlob =
-      top?.protocol === "blob:" &&
-      typeof top.origin === "string" &&
-      (stringStartsWith(top.origin, "http:") || stringStartsWith(top.origin, "https:"));
-    if (!siteBlob && isOpaqueProtocol(top?.protocol ?? "")) return false;
+    // A blob: page made by a site follows that site's settings, and so does a
+    // top-level about: window (a pop-up), which has the origin of the page
+    // that made it (`pageUrlForScope`).
+    const site = (origin: unknown): boolean =>
+      typeof origin === "string" &&
+      (stringStartsWith(origin, "http:") || stringStartsWith(origin, "https:"));
+    const siteBlob = top?.protocol === "blob:" && site(top.origin);
+    const siteAbout = top?.protocol === "about:" && site(win.top?.origin);
+    if (!siteBlob && !siteAbout && isOpaqueProtocol(top?.protocol ?? "")) return false;
   } catch {
     // A cross-origin top window: an http(s) page, which the scope handles.
   }

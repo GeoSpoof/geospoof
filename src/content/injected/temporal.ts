@@ -14,7 +14,8 @@
  *     implementation and cannot drift apart.
  */
 
-import { ObjectGetOwnPropertyDescriptor, nativeBind, nativeCall } from "@/shared/intrinsics";
+import { ObjectGetOwnPropertyDescriptor, nativeBind, nativeCall, argAt } from "@/shared/intrinsics";
+import { brandErrorPrototype, isBrandError } from "./date-receiver";
 import { spoofingEnabled, timezoneData } from "./state";
 import { installOverride, installScrubbedAccessor } from "./function-masking";
 import { resolveEffectiveLocales } from "./locale-overrides";
@@ -51,18 +52,22 @@ function installToLocaleStringOverrides(temporalNs: object): void {
     // toJSON makes the same check and reads nothing of the page's, so a
     // receiver it refuses goes to the native with the page's arguments
     // untouched, and none of the page's getters runs.
+    // Only toJSON's own brand-check error does: anything else (the stack,
+    // for one) propagates rather than reaching the native.
     const brand = ObjectGetOwnPropertyDescriptor(proto, "toJSON")?.value as
       ((this: unknown) => string) | undefined;
+    const brandError = typeof brand === "function" ? brandErrorPrototype(brand) : null;
     installOverride(proto, "toLocaleString", function (this: unknown, ...args: unknown[]): string {
       if (typeof brand === "function") {
         try {
           nativeCall(brand, this);
-        } catch {
-          return nativeCall(native, this, args[0], args[1]);
+        } catch (e) {
+          if (!isBrandError(e, brandError)) throw e;
+          return nativeCall(native, this, argAt(args, 0), argAt(args, 1));
         }
       }
-      const locales = args[0] as string | string[] | undefined;
-      const options = args[1];
+      const locales = argAt(args, 0) as string | string[] | undefined;
+      const options = argAt(args, 1);
       // The native throws for null options; merging them would hide that.
       if (options === null) return nativeCall(native, this, locales, options);
       // Locales first, then options: the order the native reads them in.

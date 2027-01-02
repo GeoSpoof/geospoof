@@ -94,6 +94,9 @@ Add `:port` to match a specific port. This is the main reason a plain domain fil
 - `localhost:3000` matches `localhost` on port 3000 only.
 - `example.com:8443` matches that host on port 8443 only.
 - Omit the port (`localhost`) to match **any** port.
+- A port means the port the page is served on, whether or not the address shows it. Browsers hide a scheme's default port (`http://example.com:80/` is shown as `http://example.com/`), so `example.com:80` matches `http://example.com/` and `example.com:443` matches `https://example.com/`. `example.com:80` doesn't match `https://example.com/` (that is port 443), and `example.com:443` doesn't match `http://example.com/` (port 80); both still match their port written out on the other scheme, such as `http://example.com:443/`.
+- With a scheme, only that scheme's default counts: `http://example.com:80` matches `http://example.com/`, and `https://example.com:80` matches only `https://example.com:80/`. `*://example.com:80` matches every scheme on port 80, so also `ws://example.com/` (the defaults are `ftp` 21, `http` and `ws` 80, `https` and `wss` 443).
+- An `http` or `https` address with no port is on 80 or 443, so a per-site location's Filters check treats `example.com` as `https://example.com/`: a denylisted `example.com:443` marks it "Not used", as a denylisted `https://example.com` does.
 
 ## Paths (sub-routes)
 
