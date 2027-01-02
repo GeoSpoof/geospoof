@@ -3,7 +3,7 @@
  * Feature: geolocation-spoof-extension-mvp
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { importBackground } from "../helpers/import-background";
 
 let webrtcPolicyValue = "default";
@@ -35,7 +35,7 @@ beforeEach(() => {
  */
 test("Property 9: WebRTC Protection Toggle Round-Trip", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.constantFrom("default", "disable_non_proxied_udp", "proxy_only"),
       async (initialState) => {
         const { setWebRTCProtection } = await importBackground();

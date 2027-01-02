@@ -3,7 +3,7 @@
  * Feature: geolocation-spoof-extension-mvp
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import type { UpdateSettingsPayload } from "@/shared/types/messages";
 import {
@@ -146,7 +146,7 @@ const REQUIRED_KEYS: (keyof UpdateSettingsPayload)[] = [
  */
 test("Property 4: Broadcast Payload Contains Only Scoped Fields", async () => {
   await fc.assert(
-    fc.asyncProperty(settingsArb, async (settings: Settings) => {
+    fc.property(settingsArb, async (settings: Settings) => {
       vi.clearAllMocks();
 
       // Set up a tab so sendMessage gets called
@@ -219,7 +219,7 @@ test("Property 4: Broadcast Payload Contains Only Scoped Fields", async () => {
  */
 test("Property 19: Settings Persistence Round-Trip", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.record({
         enabled: fc.boolean(),
         webrtcProtection: fc.boolean(),
@@ -291,7 +291,7 @@ describe("Property 20: Settings Initialization Responsiveness", () => {
 
   test("should load and apply settings within 1 second", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           enabled: fc.boolean(),
           location: fc.record({
@@ -359,7 +359,7 @@ describe("Property 20: Settings Initialization Responsiveness", () => {
 
   test("should apply protection status to badge within 1 second", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), async (enabled) => {
+      fc.property(fc.boolean(), async (enabled) => {
         const { initialize, saveSettings, DEFAULT_SETTINGS } = await importBackground();
 
         // Save settings with protection status
@@ -404,7 +404,7 @@ describe("Property 20: Settings Initialization Responsiveness", () => {
 
   test("should broadcast settings to all tabs within 1 second when protection enabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -495,7 +495,7 @@ describe("Property 20: Settings Initialization Responsiveness", () => {
 
   test("should not broadcast settings when protection is disabled", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -565,7 +565,7 @@ test("Property: list sanitization normalizes, dedupes keep-first, and is determi
     fc.record({ foo: fc.string() })
   );
 
-  fc.assert(
+  await fc.assert(
     fc.property(fc.array(entryArb, { maxLength: 30 }), (rawList: unknown[]) => {
       const validated = validateSettings({
         allowlist: rawList as unknown as string[],

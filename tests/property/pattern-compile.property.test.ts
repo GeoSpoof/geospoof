@@ -10,7 +10,7 @@
  * (Req 4.2–4.7).
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parsePattern, patternToInit, compilePattern } from "@/shared/utils/scope";
 
 // ───────────────────────────── Arbitraries ─────────────────────────────
@@ -55,8 +55,8 @@ function mustCompile(pattern: string) {
 // ─────────────── Property 9: no input-derived group syntax ───────────────
 
 describe("patternToInit — Property 9: no user character becomes a group", () => {
-  test("every emitted component uses only literals + GeoSpoof's own tokens", () => {
-    fc.assert(
+  test("every emitted component uses only literals + GeoSpoof's own tokens", async () => {
+    await fc.assert(
       fc.property(validPatternArb, (pattern) => {
         const init = patternToInit(pattern);
         expect(init).not.toBeNull();
@@ -70,8 +70,8 @@ describe("patternToInit — Property 9: no user character becomes a group", () =
     );
   });
 
-  test("every valid pattern compiles without throwing", () => {
-    fc.assert(
+  test("every valid pattern compiles without throwing", async () => {
+    await fc.assert(
       fc.property(validPatternArb, (pattern) => {
         expect(compilePattern(pattern)).not.toBeNull();
       })
@@ -189,8 +189,8 @@ const idnPatternArb = fc.constantFrom(
 );
 
 describe("patternToInit — IDN host conversion (Property IDN-4)", () => {
-  test("the compiled hostname is pure ASCII (A-label), never Unicode", () => {
-    fc.assert(
+  test("the compiled hostname is pure ASCII (A-label), never Unicode", async () => {
+    await fc.assert(
       fc.property(idnPatternArb, (raw) => {
         const canonical = parsePattern(raw);
         expect(canonical).not.toBeNull();

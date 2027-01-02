@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   NO_SITE_GROUPS,
   createSiteGroupLookup,
@@ -77,10 +77,10 @@ describe("createSiteGroupLookup", () => {
     expect(NO_SITE_GROUPS.size("geosite:google")).toBeUndefined();
   });
 
-  it("agrees with hostInGroupStrings on random hosts and lists (property)", () => {
+  it("agrees with hostInGroupStrings on random hosts and lists (property)", async () => {
     const label = fc.constantFrom("a", "b", "c", "cn", "com", "x-y", "1");
     const host = fc.array(label, { minLength: 1, maxLength: 4 }).map((l) => l.join("."));
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(host, { maxLength: 8 }),
         fc.array(host, { maxLength: 8 }),

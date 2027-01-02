@@ -5,7 +5,7 @@
  * Tests correctness properties for epoch adjustment, Date numeric coercion,
  * Date.parse consistency, and local getter round-trip using fast-check.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { setupContentScript } from "../../helpers/content.test.helper";
 
 /** Representative IANA timezones covering DST, non-DST, half-hour, and southern hemisphere. */
@@ -98,8 +98,8 @@ const arbDateComponents = fc.record({
 // Feature: tzp-offset-consistency, Property 1: Arithmetic offset consistency
 // Validates: Requirements 1.1, 1.4, 2.3, 2.4
 describe("Property 1: Arithmetic offset consistency", () => {
-  test("ambiguousDate.getTime() - utcDate.getTime() equals negated spoofed UTC offset in ms", () => {
-    fc.assert(
+  test("ambiguousDate.getTime() - utcDate.getTime() equals negated spoofed UTC offset in ms", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, arbAmbiguousDateString, (tzId, dateStr) => {
         const cs = setupContentScript({
           enabled: true,
@@ -139,8 +139,8 @@ describe("Property 1: Arithmetic offset consistency", () => {
 // Feature: tzp-offset-consistency, Property 2: Date numeric coercion invariant
 // Validates: Requirements 1.2, 1.3
 describe("Property 2: Date numeric coercion invariant", () => {
-  test("valueOf(), Symbol.toPrimitive('number'), and getTime() all return the same value", () => {
-    fc.assert(
+  test("valueOf(), Symbol.toPrimitive('number'), and getTime() all return the same value", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, arbAmbiguousDateString, (tzId, dateStr) => {
         const cs = setupContentScript({
           enabled: true,
@@ -166,8 +166,8 @@ describe("Property 2: Date numeric coercion invariant", () => {
 // Feature: tzp-offset-consistency, Property 3: Date.parse and Date constructor epoch consistency
 // Validates: Requirements 1.5, 7.5
 describe("Property 3: Date.parse and Date constructor epoch consistency", () => {
-  test("Date.parse(str) equals new Date(str).getTime() for ambiguous strings", () => {
-    fc.assert(
+  test("Date.parse(str) equals new Date(str).getTime() for ambiguous strings", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, arbAmbiguousDateString, (tzId, dateStr) => {
         const cs = setupContentScript({
           enabled: true,
@@ -190,8 +190,8 @@ describe("Property 3: Date.parse and Date constructor epoch consistency", () => 
 // Feature: tzp-offset-consistency, Property 4: Local getter round-trip
 // Validates: Requirements 2.1, 5.3
 describe("Property 4: Local getter round-trip", () => {
-  test("new Date(y,m,d,h,min,s) read back via getters returns original values", () => {
-    fc.assert(
+  test("new Date(y,m,d,h,min,s) read back via getters returns original values", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, arbDateComponents, (tzId, comps) => {
         const cs = setupContentScript({
           enabled: true,
@@ -254,8 +254,8 @@ describe("Property 5: Intl.DateTimeFormat explicit-spoofed-tz equivalence", () =
     max: new Date(2030, 11, 31).getTime(),
   });
 
-  test("formatter with no timeZone and one with spoofed timeZone produce identical format() and resolvedOptions().timeZone", () => {
-    fc.assert(
+  test("formatter with no timeZone and one with spoofed timeZone produce identical format() and resolvedOptions().timeZone", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, arbStyleOptions, arbDateEpoch, (tzId, styleOpts, epoch) => {
         const cs = setupContentScript({
           enabled: true,
@@ -300,8 +300,8 @@ describe("Property 5: Intl.DateTimeFormat explicit-spoofed-tz equivalence", () =
 // Feature: tzp-offset-consistency, Property 6: Multi-argument Date epoch correctness
 // Validates: Requirements 5.1, 5.2
 describe("Property 6: Multi-argument Date epoch correctness", () => {
-  test("new Date(y,m,d,h,min,s).getTime() equals UTC epoch for those wall-clock components in the spoofed timezone", () => {
-    fc.assert(
+  test("new Date(y,m,d,h,min,s).getTime() equals UTC epoch for those wall-clock components in the spoofed timezone", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, arbDateComponents, (tzId, comps) => {
         const cs = setupContentScript({
           enabled: true,
@@ -394,14 +394,14 @@ describe("Property 7: Non-ISO ambiguous string detection", () => {
   /** Arbitrary for timezone suffixes that make a string explicit. */
   const arbTzSuffix = fc.constantFrom(" UTC", " GMT", "Z", "+00:00", "-05:00", "+05:30");
 
-  test("non-ISO date strings without tz indicator are detected as ambiguous", () => {
+  test("non-ISO date strings without tz indicator are detected as ambiguous", async () => {
     const cs = setupContentScript({
       enabled: true,
       location: { latitude: 0, longitude: 0, accuracy: 10 },
       timezone: { identifier: "Europe/Berlin", offset: 60, dstOffset: 120 },
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(arbStringComponents, arbFormat, (comps, format) => {
         const str = buildDateString(comps, format);
         expect(cs.isAmbiguousDateString(str)).toBe(true);
@@ -410,14 +410,14 @@ describe("Property 7: Non-ISO ambiguous string detection", () => {
     );
   });
 
-  test("non-ISO date strings with tz indicator appended are NOT ambiguous", () => {
+  test("non-ISO date strings with tz indicator appended are NOT ambiguous", async () => {
     const cs = setupContentScript({
       enabled: true,
       location: { latitude: 0, longitude: 0, accuracy: 10 },
       timezone: { identifier: "Europe/Berlin", offset: 60, dstOffset: 120 },
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(arbStringComponents, arbFormat, arbTzSuffix, (comps, format, suffix) => {
         const str = buildDateString(comps, format) + suffix;
         expect(cs.isAmbiguousDateString(str)).toBe(false);
@@ -430,8 +430,8 @@ describe("Property 7: Non-ISO ambiguous string detection", () => {
 // Feature: tzp-offset-consistency, Property 8: Cross-source date agreement
 // Validates: Requirements 4.1, 4.2, 4.3, 4.4, 4.5, 4.6
 describe("Property 8: Cross-source date agreement", () => {
-  test("toLocaleString, toTimeString, getters, and Temporal.Now.plainDateTimeISO agree within 1 second", () => {
-    fc.assert(
+  test("toLocaleString, toTimeString, getters, and Temporal.Now.plainDateTimeISO agree within 1 second", async () => {
+    await fc.assert(
       fc.property(arbTimezoneId, (tzId) => {
         const cs = setupContentScript({
           enabled: true,

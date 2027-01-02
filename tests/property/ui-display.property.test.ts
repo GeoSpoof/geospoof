@@ -3,7 +3,7 @@
  * Tests the status display formatting functions in popup.js
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Location, Timezone } from "@/shared/types/settings";
 
 describe("UI Display Property Tests", () => {
@@ -36,8 +36,8 @@ describe("UI Display Property Tests", () => {
   // Feature: timezone-spoofing-and-status-display, Property 10: Location Display Completeness
   // **Validates: Requirements 5.1, 5.2, 5.3, 5.5**
   describe("Property 10: Location Display Completeness", () => {
-    test("displays all location properties with correct formatting", () => {
-      fc.assert(
+    test("displays all location properties with correct formatting", async () => {
+      await fc.assert(
         fc.property(
           fc.record({
             latitude: fc.double({ min: -90, max: 90, noNaN: true }),
@@ -80,8 +80,8 @@ describe("UI Display Property Tests", () => {
   // Feature: timezone-spoofing-and-status-display, Property 11: Timezone Display Format
   // **Validates: Requirements 6.1, 6.2**
   describe("Property 11: Timezone Display Format", () => {
-    test("displays timezone identifier and offset in UTC±HH:MM format", () => {
-      fc.assert(
+    test("displays timezone identifier and offset in UTC±HH:MM format", async () => {
+      await fc.assert(
         fc.property(
           fc.record({
             identifier: fc.constantFrom(
@@ -134,8 +134,8 @@ describe("UI Display Property Tests", () => {
   // Feature: timezone-spoofing-and-status-display, Property 12: Fallback Timezone Indication
   // **Validates: Requirements 6.5**
   describe("Property 12: Fallback Timezone Indication", () => {
-    test('includes "(estimated)" indicator when fallback is true', () => {
-      fc.assert(
+    test('includes "(estimated)" indicator when fallback is true', async () => {
+      await fc.assert(
         fc.property(
           fc.record({
             identifier: fc.constantFrom("America/New_York", "Europe/London", "Asia/Tokyo"),
@@ -158,8 +158,8 @@ describe("UI Display Property Tests", () => {
       );
     });
 
-    test('does not include "(estimated)" when fallback is false', () => {
-      fc.assert(
+    test('does not include "(estimated)" when fallback is false', async () => {
+      await fc.assert(
         fc.property(
           fc.record({
             identifier: fc.constantFrom("America/New_York", "Europe/London", "Asia/Tokyo"),
@@ -178,8 +178,8 @@ describe("UI Display Property Tests", () => {
       );
     });
 
-    test('does not include "(estimated)" when fallback is undefined', () => {
-      fc.assert(
+    test('does not include "(estimated)" when fallback is undefined', async () => {
+      await fc.assert(
         fc.property(
           fc.record({
             identifier: fc.constantFrom("America/New_York", "Europe/London", "Asia/Tokyo"),

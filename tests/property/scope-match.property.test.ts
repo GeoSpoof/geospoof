@@ -10,7 +10,7 @@
  * literal matcher with no wildcard/regex interpretation.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { matchesDomainList } from "@/shared/utils/scope";
 
 // ───────────────────────────── Arbitraries ─────────────────────────────
@@ -87,8 +87,8 @@ describe("matchesDomainList — purity (Requirement 5.1)", () => {
    * boolean. Expressed by calling twice and asserting equality (the function
    * reads/modifies no external state).
    */
-  it("returns the same result for the same inputs (referential transparency)", () => {
-    fc.assert(
+  it("returns the same result for the same inputs (referential transparency)", async () => {
+    await fc.assert(
       fc.property(
         fc.string(),
         fc.array(fc.oneof(validDomainArb, fc.string()), { maxLength: 6 }),
@@ -107,8 +107,8 @@ describe("matchesDomainList — purity (Requirement 5.1)", () => {
    *
    * The matcher does not mutate the list it is given.
    */
-  it("does not mutate the supplied list", () => {
-    fc.assert(
+  it("does not mutate the supplied list", async () => {
+    await fc.assert(
       fc.property(fc.string(), fc.array(validDomainArb, { maxLength: 6 }), (hostname, list) => {
         const snapshot = [...list];
         matchesDomainList(hostname, list);
@@ -127,8 +127,8 @@ describe("matchesDomainList — exact case-insensitive match (Requirement 5.2)",
    *
    * A hostname that equals a listed entry matches.
    */
-  it("matches a hostname equal to a listed entry", () => {
-    fc.assert(
+  it("matches a hostname equal to a listed entry", async () => {
+    await fc.assert(
       fc.property(validDomainArb, (domain) => {
         expect(matchesDomainList(domain, [domain])).toBe(true);
       }),
@@ -142,8 +142,8 @@ describe("matchesDomainList — exact case-insensitive match (Requirement 5.2)",
    * Mixed-case variants of the hostname and/or the entry still match, because
    * comparison is case-insensitive ASCII.
    */
-  it("matches regardless of case of the hostname or the entry", () => {
-    fc.assert(
+  it("matches regardless of case of the hostname or the entry", async () => {
+    await fc.assert(
       fc.property(validDomainArb, recasedArb(validDomainArb), (domain, _ignore) => {
         const host = domain.toUpperCase();
         const entry = domain.toLowerCase();
@@ -169,8 +169,8 @@ describe("matchesDomainList — subdomain inclusion (Requirement 5.3)", () => {
    * For any subdomain label `s` and valid domain `d`,
    * `matchesDomainList(s + "." + d, [d])` is `true`.
    */
-  it("matches any subdomain of a listed entry", () => {
-    fc.assert(
+  it("matches any subdomain of a listed entry", async () => {
+    await fc.assert(
       fc.property(validLabelArb, validDomainArb, (sub, domain) => {
         const hostname = sub + "." + domain;
         expect(matchesDomainList(hostname, [domain])).toBe(true);
@@ -184,8 +184,8 @@ describe("matchesDomainList — subdomain inclusion (Requirement 5.3)", () => {
    *
    * Multi-level subdomains also match the listed parent.
    */
-  it("matches deep (multi-level) subdomains of a listed entry", () => {
-    fc.assert(
+  it("matches deep (multi-level) subdomains of a listed entry", async () => {
+    await fc.assert(
       fc.property(validLabelArb, validLabelArb, validDomainArb, (a, b, domain) => {
         const hostname = a + "." + b + "." + domain;
         expect(matchesDomainList(hostname, [domain])).toBe(true);
@@ -224,8 +224,8 @@ describe("matchesDomainList — no false suffix match (Requirement 5.6)", () => 
    * Prefixing the listed entry with an extra label character (no dot) never
    * matches.
    */
-  it("does not match when an extra label character precedes the entry without a dot", () => {
-    fc.assert(
+  it("does not match when an extra label character precedes the entry without a dot", async () => {
+    await fc.assert(
       fc.property(validLabelArb, validDomainArb, (prefix, domain) => {
         // `prefix + domain` ends with `domain` but the boundary is not a dot.
         const hostname = prefix + domain;
@@ -247,8 +247,8 @@ describe("matchesDomainList — no match when neither equal nor dot-suffix (Requ
    * distinct label so the hostname is strictly longer and the entry is NOT a
    * suffix of it.
    */
-  it("returns false when no entry is equal to or a dot-preceded suffix of the hostname", () => {
-    fc.assert(
+  it("returns false when no entry is equal to or a dot-preceded suffix of the hostname", async () => {
+    await fc.assert(
       fc.property(validDomainArb, validLabelArb, (domain, extra) => {
         // `domain` shares no suffix relationship with `extra + "." + domain2`.
         // Construct a hostname whose suffix is a different domain.
@@ -276,8 +276,8 @@ describe("matchesDomainList — empty list and empty hostname (Requirements 5.5,
    *
    * An empty list never matches any hostname.
    */
-  it("returns false for any hostname against an empty list", () => {
-    fc.assert(
+  it("returns false for any hostname against an empty list", async () => {
+    await fc.assert(
       fc.property(fc.oneof(validDomainArb, fc.string()), (hostname) => {
         expect(matchesDomainList(hostname, [])).toBe(false);
       }),
@@ -290,8 +290,8 @@ describe("matchesDomainList — empty list and empty hostname (Requirements 5.5,
    *
    * An empty hostname never matches, regardless of list contents.
    */
-  it("returns false for an empty hostname against any list", () => {
-    fc.assert(
+  it("returns false for an empty hostname against any list", async () => {
+    await fc.assert(
       fc.property(fc.array(validDomainArb, { maxLength: 6 }), (list) => {
         expect(matchesDomainList("", list)).toBe(false);
       }),
@@ -310,8 +310,8 @@ describe("matchesDomainList — literal-only matching (Requirement 5.7)", () => 
    * A hostname that would match it only under wildcard/regex semantics (but is
    * not literally equal nor a dot-preceded suffix) must NOT match.
    */
-  it("does not interpret a wildcard entry as matching arbitrary subdomains", () => {
-    fc.assert(
+  it("does not interpret a wildcard entry as matching arbitrary subdomains", async () => {
+    await fc.assert(
       fc.property(validLabelArb, validDomainArb, (sub, domain) => {
         const hostname = sub + "." + domain;
         // `*.domain` is a common wildcard syntax; literally it is not equal to
@@ -328,8 +328,8 @@ describe("matchesDomainList — literal-only matching (Requirement 5.7)", () => 
    * Regex metacharacters in an entry are never given regex meaning: a hostname
    * that would only match under regex semantics does not match.
    */
-  it("does not interpret regex metacharacters in an entry", () => {
-    fc.assert(
+  it("does not interpret regex metacharacters in an entry", async () => {
+    await fc.assert(
       fc.property(validDomainArb, metacharArb, (domain, meta) => {
         // e.g. "exampl.+.com" would match "example.com" as a regex but must
         // not match literally. Insert the metachar inside the domain text.
