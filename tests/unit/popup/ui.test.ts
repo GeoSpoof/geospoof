@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { renderLocationDetails } from "@/popup/ui";
 import { resolveAccuracy } from "@/shared/accuracy/resolver";
 import { detectDeviceClass, BANDS } from "@/shared/accuracy/device-class";
@@ -84,8 +84,8 @@ describe("renderLocationDetails accuracy display", () => {
     expect(meters).toBeLessThanOrEqual(60);
   });
 
-  it("displays exactly what the shared Resolver returns for the popup's device class", () => {
-    fc.assert(
+  it("displays exactly what the shared Resolver returns for the popup's device class", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom<AccuracySetting>(
           { mode: "auto" },

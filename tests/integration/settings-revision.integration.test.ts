@@ -143,7 +143,7 @@ let envelopes: UpdateSettingsMessage[];
 let replies: Array<Record<string, unknown>>;
 
 /** Firefox webRequest listeners the background registered. */
-let workerRequest: RequestListener | undefined;
+let workerResponse: RequestListener | undefined;
 let workerHeaders: RequestListener | undefined;
 let acceptLanguageListener: RequestListener | undefined;
 let filters: FakeFilter[];
@@ -222,9 +222,14 @@ function installBrowser(): void {
       return f;
     },
     onBeforeRequest: {
-      // The worker script filter's; the stylesheet filter listens for "xslt".
+      // The stylesheet filter's ("xslt").
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    },
+    onHeadersReceived: {
+      // The worker script filter's.
       addListener: (fn: RequestListener, filter: { types: string[] }) => {
-        if (filter.types.includes("script")) workerRequest = fn;
+        if (filter.types.includes("script")) workerResponse = fn;
       },
       removeListener: () => undefined,
     },
@@ -251,7 +256,7 @@ async function boot(settings: Settings) {
   envelopes = [];
   replies = [];
   filters = [];
-  workerRequest = workerHeaders = acceptLanguageListener = undefined;
+  workerResponse = workerHeaders = acceptLanguageListener = undefined;
   installBrowser();
 
   const bg = await import("@/background");
@@ -305,10 +310,14 @@ function workerOutput(): string {
     requestHeaders: [{ name: "Sec-Fetch-Dest", value: "sharedworker" }],
   };
   const before = filters.length;
-  workerRequest!(details);
+  workerHeaders!(details);
+  workerResponse!({
+    ...details,
+    statusCode: 200,
+    responseHeaders: [{ name: "Content-Type", value: "text/javascript" }],
+  });
   const filter = filters[before];
   expect(filter, "a filter is attached").toBeDefined();
-  workerHeaders!(details);
   filter.ondata!({ data: new TextEncoder().encode(BODY).buffer });
   filter.onstop!();
   return filter.written.join("");

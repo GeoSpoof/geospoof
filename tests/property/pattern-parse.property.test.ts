@@ -13,7 +13,7 @@
  * no-`www.`-stripping rule (Req 3.1–3.4, 3.7, 3.8).
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parsePattern } from "@/shared/utils/scope";
 
 // ───────────────────────────── Arbitraries ─────────────────────────────
@@ -57,8 +57,8 @@ const metacharArb = fc.constantFrom("(", ")", "{", "}", "+", "^", "$", "|", "\\"
 // ─────────────────────── Property 7: idempotence (Req 3.6) ───────────────────────
 
 describe("parsePattern — Property 7: idempotence", () => {
-  test("re-parsing a canonical result yields the identical string", () => {
-    fc.assert(
+  test("re-parsing a canonical result yields the identical string", async () => {
+    await fc.assert(
       fc.property(arbitraryInputArb, (input) => {
         const once = parsePattern(input);
         if (once === null) return; // invalid inputs are covered by Property 8
@@ -68,8 +68,8 @@ describe("parsePattern — Property 7: idempotence", () => {
     );
   });
 
-  test("an already-canonical pattern parses to itself", () => {
-    fc.assert(
+  test("an already-canonical pattern parses to itself", async () => {
+    await fc.assert(
       fc.property(canonicalPatternArb, (pattern) => {
         expect(parsePattern(pattern)).toBe(pattern);
       })
@@ -80,8 +80,8 @@ describe("parsePattern — Property 7: idempotence", () => {
 // ─────────────────── Property 8: invalid input is rejected ───────────────────
 
 describe("parsePattern — Property 8: invalid input is rejected", () => {
-  test("a host containing a group metacharacter is rejected", () => {
-    fc.assert(
+  test("a host containing a group metacharacter is rejected", async () => {
+    await fc.assert(
       fc.property(metacharArb, (meta) => {
         expect(parsePattern(`exa${meta}mple.com`)).toBeNull();
       })
@@ -94,8 +94,8 @@ describe("parsePattern — Property 8: invalid input is rejected", () => {
     expect(parsePattern("example.*")).toBeNull();
   });
 
-  test("out-of-range or non-numeric ports are rejected", () => {
-    fc.assert(
+  test("out-of-range or non-numeric ports are rejected", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 65536, max: 999999 }), (port) => {
         expect(parsePattern(`example.com:${port}`)).toBeNull();
       })
@@ -193,8 +193,8 @@ const idnHostArb: fc.Arbitrary<string> = fc
   .map(([label, tld]) => `${label}.${tld}`);
 
 describe("parsePattern — IDN acceptance and Unicode storage (Property IDN-1)", () => {
-  test("a well-formed IDN host is accepted and stored in Unicode (never xn--)", () => {
-    fc.assert(
+  test("a well-formed IDN host is accepted and stored in Unicode (never xn--)", async () => {
+    await fc.assert(
       fc.property(idnHostArb, (host) => {
         const out = parsePattern(host);
         expect(out).not.toBeNull();
@@ -206,16 +206,16 @@ describe("parsePattern — IDN acceptance and Unicode storage (Property IDN-1)",
     );
   });
 
-  test("the `*.`-prefixed IDN form is accepted and keeps the leading `*.`", () => {
-    fc.assert(
+  test("the `*.`-prefixed IDN form is accepted and keeps the leading `*.`", async () => {
+    await fc.assert(
       fc.property(idnHostArb, (host) => {
         expect(parsePattern(`*.${host}`)).toBe(`*.${host}`);
       })
     );
   });
 
-  test("an IDN host with scheme/port/path is accepted", () => {
-    fc.assert(
+  test("an IDN host with scheme/port/path is accepted", async () => {
+    await fc.assert(
       fc.property(idnHostArb, (host) => {
         expect(parsePattern(`https://${host}:8443/App/*`)).toBe(`https://${host}:8443/App/*`);
       })
@@ -231,8 +231,8 @@ describe("parsePattern — idempotence over Unicode (Property IDN-2)", () => {
     idnHostArb.map((h) => `  ${h}:8443  `)
   );
 
-  test("re-parsing an accepted IDN pattern yields the identical string", () => {
-    fc.assert(
+  test("re-parsing an accepted IDN pattern yields the identical string", async () => {
+    await fc.assert(
       fc.property(idnInputArb, (input) => {
         const once = parsePattern(input);
         if (once === null) return;

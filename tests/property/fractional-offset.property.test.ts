@@ -13,7 +13,7 @@
  *               so a page can't compare the two and find a difference.
  */
 import { describe, test, expect, beforeAll } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import vm from "node:vm";
 import { buildStandaloneWorkerPayload } from "@/shared/worker-payload";
 import {
@@ -74,8 +74,8 @@ function workerDate(zone: string, fractional: boolean): DateConstructor {
 }
 
 describe("getTimezoneOffset precision before standard time", () => {
-  test("Property 1: the main realm matches the engine and agrees with the getters and toString", () => {
-    fc.assert(
+  test("Property 1: the main realm matches the engine and agrees with the getters and toString", async () => {
+    await fc.assert(
       fc.property(zoneArb, instantArb, fc.boolean(), (zone, t, fractional) => {
         const eastSec = eastSecondsAt(zone, t);
         const r = mainRealmReading(zone, t, fractional);
@@ -88,8 +88,8 @@ describe("getTimezoneOffset precision before standard time", () => {
     );
   });
 
-  test("Property 2: the worker payload reads exactly what the main realm reads", () => {
-    fc.assert(
+  test("Property 2: the worker payload reads exactly what the main realm reads", async () => {
+    await fc.assert(
       fc.property(zoneArb, instantArb, fc.boolean(), (zone, t, fractional) => {
         const main = mainRealmReading(zone, t, fractional);
         const worker = read(new (workerDate(zone, fractional))(t));

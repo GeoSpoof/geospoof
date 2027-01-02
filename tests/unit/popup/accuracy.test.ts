@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   MIN_ACCURACY_M,
   MAX_ACCURACY_M,
@@ -37,8 +37,8 @@ describe("clampAccuracyMeters", () => {
     expect(clampAccuracyMeters(-Infinity)).toBe(MIN_ACCURACY_M);
   });
 
-  it("always returns an integer in [1, 10000] for any number", () => {
-    fc.assert(
+  it("always returns an integer in [1, 10000] for any number", async () => {
+    await fc.assert(
       fc.property(fc.double({ noNaN: false }), (n) => {
         const out = clampAccuracyMeters(n);
         expect(Number.isInteger(out)).toBe(true);

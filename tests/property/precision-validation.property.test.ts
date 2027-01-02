@@ -9,7 +9,7 @@
  * so exercising it directly covers persistence round-trips.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { LocationPrecision } from "@/shared/types/settings";
 import { MIN_PRECISION_RADIUS_M, MAX_PRECISION_RADIUS_M } from "@/shared/types/settings";
 import { importBackground } from "../helpers/import-background";
@@ -18,7 +18,7 @@ describe("Property 7: validation repairs every malformed locationPrecision", () 
   test("any junk in the locationPrecision slot yields a valid shape", async () => {
     const { validateSettings } = await importBackground();
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.anything(), (junk) => {
         const lp = validateSettings({
           locationPrecision: junk as LocationPrecision,
@@ -68,7 +68,7 @@ describe("Property 7: validation repairs every malformed locationPrecision", () 
 
   test("precisionSeed is always a finite non-zero number (kept or generated)", async () => {
     const { validateSettings } = await importBackground();
-    fc.assert(
+    await fc.assert(
       fc.property(fc.anything(), (junk) => {
         const seed = validateSettings({ precisionSeed: junk as number }).precisionSeed;
         expect(typeof seed).toBe("number");
@@ -91,7 +91,7 @@ describe("Property 8: locationPrecision + precisionSeed round-trip", () => {
         .map((radiusMeters) => ({ mode: "approximate" as const, radiusMeters }))
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(validPrecisionArb, fc.integer({ min: 1, max: 2 ** 31 }), (precision, seed) => {
         const validated = validateSettings({ locationPrecision: precision, precisionSeed: seed });
         expect(validated.locationPrecision).toEqual(precision);

@@ -6,7 +6,7 @@
  * overrides using fast-check with randomly generated Date instances and
  * IANA timezone identifiers.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { setupContentScript } from "../../helpers/content.test.helper";
 
 /** Representative IANA timezones covering DST, non-DST, half-hour, and southern hemisphere. */
@@ -74,8 +74,8 @@ function referenceLongName(date: Date, timezoneId: string): string {
 // Feature: date-api-coverage, Property 1: toString format correctness
 // Validates: Requirements 2.1, 2.3, 2.4, 5.1
 describe("Property 1: toString format correctness", () => {
-  test("toString matches Firefox-native regex and contains correct long timezone name", () => {
-    fc.assert(
+  test("toString matches Firefox-native regex and contains correct long timezone name", async () => {
+    await fc.assert(
       fc.property(arbTimezone, arbDate, (tz, date) => {
         const cs = setupContentScript({
           enabled: true,
@@ -103,8 +103,8 @@ describe("Property 1: toString format correctness", () => {
 // Feature: date-api-coverage, Property 2: toTimeString format correctness
 // Validates: Requirements 3.1, 5.2
 describe("Property 2: toTimeString format correctness", () => {
-  test("toTimeString matches Firefox-native regex", () => {
-    fc.assert(
+  test("toTimeString matches Firefox-native regex", async () => {
+    await fc.assert(
       fc.property(arbTimezone, arbDate, (tz, date) => {
         const cs = setupContentScript({
           enabled: true,
@@ -123,8 +123,8 @@ describe("Property 2: toTimeString format correctness", () => {
 // Feature: date-api-coverage, Property 3: toDateString format correctness
 // Validates: Requirements 1.1, 1.2, 5.3
 describe("Property 3: toDateString format correctness", () => {
-  test("toDateString matches regex and date components correspond to spoofed timezone", () => {
-    fc.assert(
+  test("toDateString matches regex and date components correspond to spoofed timezone", async () => {
+    await fc.assert(
       fc.property(arbTimezone, arbDate, (tz, date) => {
         const cs = setupContentScript({
           enabled: true,
@@ -157,8 +157,8 @@ describe("Property 3: toDateString format correctness", () => {
 // Feature: date-api-coverage, Property 4: toString decomposition consistency
 // Validates: Requirements 4.3, 4.4
 describe("Property 4: toString decomposition consistency", () => {
-  test("toString equals toDateString + space + toTimeString", () => {
-    fc.assert(
+  test("toString equals toDateString + space + toTimeString", async () => {
+    await fc.assert(
       fc.property(arbTimezone, arbDate, (tz, date) => {
         const cs = setupContentScript({
           enabled: true,
@@ -179,8 +179,8 @@ describe("Property 4: toString decomposition consistency", () => {
 // Feature: date-api-coverage, Property 5: Offset consistency across methods
 // Validates: Requirements 4.2, 2.2, 3.2
 describe("Property 5: Offset consistency across methods", () => {
-  test("GMT offset in toString equals negation of getTimezoneOffset", () => {
-    fc.assert(
+  test("GMT offset in toString equals negation of getTimezoneOffset", async () => {
+    await fc.assert(
       fc.property(fc.constantFrom(...TEST_ZONES), arbDate, (tzId, date) => {
         // Use the real Intl-resolved offset so getTimezoneOffset agrees with toString
         const realOffset = resolveRealOffset(date, tzId);
@@ -211,8 +211,8 @@ describe("Property 5: Offset consistency across methods", () => {
 // Feature: date-api-coverage, Property 6: Disabled passthrough
 // Validates: Requirements 1.3, 2.5, 3.4, 5.4
 describe("Property 6: Disabled passthrough", () => {
-  test("all three methods return native output when spoofing is disabled", () => {
-    fc.assert(
+  test("all three methods return native output when spoofing is disabled", async () => {
+    await fc.assert(
       fc.property(arbDate, (date) => {
         const cs = setupContentScript({
           enabled: false,

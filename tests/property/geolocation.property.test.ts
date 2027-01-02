@@ -10,7 +10,7 @@
  * Performance properties (Property 3, Property 25) moved to unit tests (task 7/8).
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { setupContentScript } from "../helpers/content.test.helper";
 import type { SpoofedGeolocationPosition } from "../../src/shared/types/location";
 
@@ -36,7 +36,7 @@ describe("Geolocation API Override Properties", () => {
    */
   test("Property 1: Geolocation API Override Returns Spoofed Coordinates", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -98,7 +98,7 @@ describe("Geolocation API Override Properties", () => {
    */
   test("Property 2: Geolocation Position Object Conformance", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),
@@ -161,7 +161,7 @@ describe("Geolocation API Override Properties", () => {
    */
   test("Property 4: Protection Disable Restores Original Behavior", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           latitude: fc.double({ min: -90, max: 90, noNaN: true }),
           longitude: fc.double({ min: -180, max: 180, noNaN: true }),

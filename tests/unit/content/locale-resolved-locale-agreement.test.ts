@@ -227,7 +227,7 @@ describe("with locale spoofing off", () => {
       const intl = await buildRealm();
       for (const key of availableProbes(intl)) {
         // Falls through to the engine's own default locale.
-        expect(PROBES[key](intl), key).toBe(PROBES[key](Intl as unknown as IntlLike));
+        expect(PROBES[key](intl), key).toBe(PROBES[key](Intl));
       }
     } finally {
       setLocaleData({ tag: TAG, languages: [TAG, "ja"] });
