@@ -71,10 +71,15 @@ describe("channel names", () => {
     const b = await load();
     expect(a.settings).not.toBe(b.settings);
     expect(new Set([a.settings, a.announce, a.seed]).size).toBe(3);
+    // The build's name (`__x_evt` here, `_gsu` in releases) starts with an
+    // underscore, which a random name can't hold, so no name is the build's or
+    // contains it, whatever letters the random words give.
     for (const name of [a.settings, a.announce, a.seed]) {
       expect(name).toMatch(/^g[a-z0-9]{8,}$/);
-      expect(name).not.toContain("evt");
-      expect(name).not.toContain("gsu");
+      for (const build of [MARK.trim(), "_gsu"]) {
+        expect(build.startsWith("_")).toBe(true);
+        expect(name).not.toContain(build);
+      }
     }
   });
 
