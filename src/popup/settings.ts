@@ -23,6 +23,7 @@ import { restoreAccuracyControl } from "./accuracy";
 import { restorePrecisionCadenceControl, restorePrecisionControl } from "./precision";
 import { restoreLocaleControl } from "./locale";
 import { applySettingsProNote, setRowLocked, syncAllValueRows } from "./settings-rows";
+import { changedSince, userChangeMark } from "./user-changes";
 
 /**
  * Apply a theme class to the document body.
@@ -48,7 +49,14 @@ export async function requestSettings(): Promise<Settings> {
  */
 export async function loadSettings(preloaded?: Settings): Promise<void> {
   try {
+    const mark = userChangeMark();
     const settings = preloaded ?? (await requestSettings());
+    // A control the user changed after the request keeps what they chose: this
+    // snapshot can predate that change's write (see ./user-changes).
+    const checkedOr = (el: HTMLInputElement | null, stored: boolean): boolean =>
+      el !== null && changedSince(el, mark) ? el.checked : stored;
+    const valueOr = (el: HTMLSelectElement | null, stored: string): string =>
+      el !== null && changedSince(el, mark) ? el.value : stored;
     // On Safari the containing app owns onboarding (and on iOS the home-screen
     // Setup card), so suppress the popup's duplicate overlay. Firefox/Chromium
     // have no app, so the popup onboarding is the only first-run guidance.
@@ -63,13 +71,16 @@ export async function loadSettings(preloaded?: Settings): Promise<void> {
     ) as HTMLInputElement | null;
 
     if (protectionToggle) {
-      protectionToggle.checked = settings.enabled;
+      protectionToggle.checked = checkedOr(protectionToggle, settings.enabled);
     }
     if (webrtcToggle) {
-      webrtcToggle.checked = settings.webrtcProtection;
+      webrtcToggle.checked = checkedOr(webrtcToggle, settings.webrtcProtection);
     }
     if (preserveGeoPromptToggle) {
-      preserveGeoPromptToggle.checked = settings.preserveGeolocationPrompt;
+      preserveGeoPromptToggle.checked = checkedOr(
+        preserveGeoPromptToggle,
+        settings.preserveGeolocationPrompt
+      );
     }
 
     // WebRTC Protection is now implemented at the content-script layer
@@ -136,34 +147,43 @@ export async function loadSettings(preloaded?: Settings): Promise<void> {
     const debugLoggingToggle = document.getElementById(
       "debugLoggingToggle"
     ) as HTMLInputElement | null;
+    const debugLogging = checkedOr(debugLoggingToggle, !!settings.debugLogging);
     if (debugLoggingToggle) {
-      debugLoggingToggle.checked = !!settings.debugLogging;
+      debugLoggingToggle.checked = debugLogging;
     }
 
     // Restore verbosity selector state
     const verbositySelector = document.getElementById("verbositySelector");
     const verbosityLevel = document.getElementById("verbosityLevel") as HTMLSelectElement | null;
     if (verbositySelector) {
-      verbositySelector.style.display = settings.debugLogging ? "block" : "none";
+      verbositySelector.style.display = debugLogging ? "block" : "none";
     }
     if (verbosityLevel && settings.verbosityLevel) {
-      verbosityLevel.value = settings.verbosityLevel;
+      verbosityLevel.value = valueOr(verbosityLevel, settings.verbosityLevel);
     }
 
     // Restore theme selector state
     const themeSelect = document.getElementById("themeSelect") as HTMLSelectElement | null;
+    const theme = valueOr(themeSelect, settings.theme ?? "system") as Settings["theme"];
     if (themeSelect) {
-      themeSelect.value = settings.theme ?? "system";
+      themeSelect.value = theme;
     }
-    applyTheme(settings.theme ?? "system");
-    reflectShowAddress(settings.showAddress);
+    applyTheme(theme);
+    const showAddressToggle = document.getElementById(
+      "showAddressToggle"
+    ) as HTMLInputElement | null;
+    reflectShowAddress(
+      showAddressToggle && changedSince(showAddressToggle, mark)
+        ? showAddressToggle.checked
+        : settings.showAddress
+    );
 
     // Restore language selector state. "" selects the "System" option (follow
     // the browser UI language); a locale code selects that language. The
     // option elements are populated at startup from SUPPORTED_UI_LOCALES.
     const languageSelect = document.getElementById("languageSelect") as HTMLSelectElement | null;
     if (languageSelect) {
-      languageSelect.value = settings.uiLanguage ?? "";
+      languageSelect.value = valueOr(languageSelect, settings.uiLanguage ?? "");
     }
 
     // Restore accuracy control state from the stored accuracySetting. Pass the
@@ -195,11 +215,21 @@ export async function loadSettings(preloaded?: Settings): Promise<void> {
 
     // Firefox-only: reveal the "Instant timezone protection" toggle and sync it
     // to the stored setting.
-    void reflectEarlyProtectionState(settings.earlyProtection);
+    void reflectEarlyProtectionState(
+      checkedOr(
+        document.getElementById("earlyTzToggle") as HTMLInputElement | null,
+        settings.earlyProtection
+      )
+    );
 
     // Chrome-only: reveal the "Browser-level spoofing" toggle and sync it to the
     // persisted debuggerModeEnabled setting.
-    reflectDebuggerModeState(settings.debuggerModeEnabled);
+    reflectDebuggerModeState(
+      checkedOr(
+        document.getElementById("debuggerModeToggle") as HTMLInputElement | null,
+        settings.debuggerModeEnabled
+      )
+    );
 
     // Mirror every restored select into its value row (Theme, Language and
     // Verbosity have no module of their own to do it).
