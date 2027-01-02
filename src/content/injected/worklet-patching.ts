@@ -48,7 +48,7 @@ import {
   timezoneData,
 } from "./state";
 import { buildWorkerSpoofCore } from "@/shared/worker-payload";
-import { JS_MIME_ESSENCES } from "@/shared/js-mime";
+import { isJavaScriptMimeType as isJavaScriptMimeTypeIn } from "@/shared/js-mime";
 import {
   JSONStringify,
   NativeBlob,
@@ -122,32 +122,14 @@ function schemeOf(url: string): "blob" | "data" | null {
 
 const MODULE_TYPE = "text/javascript";
 
-// The JavaScript MIME type essences (src/shared/js-mime.ts).
-export { JS_MIME_ESSENCES };
-
-/** Tab, LF, FF, CR, space: what the MIME and data: URL parsers strip. */
-function isStrippable(code: number): boolean {
-  return code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
-}
-
 /**
- * Whether a MIME type string (a Blob's `type`, or a `data:` URL's type
- * before the comma) names a JavaScript MIME type. Its essence is the part
- * before any `;`, without surrounding whitespace, compared case-insensitively.
+ * Whether a MIME type string (a Blob's `type`, or a `data:` URL's type before
+ * the comma) names a JavaScript MIME type, as the browser decides it when it
+ * loads the script (src/shared/js-mime.ts).
  */
 export function isJavaScriptMimeType(type: string): boolean {
-  const semi = stringIndexOf(type, ";");
-  let end = semi === -1 ? type.length : semi;
-  let start = 0;
-  while (start < end && isStrippable(stringCharCodeAt(type, start))) start++;
-  while (end > start && isStrippable(stringCharCodeAt(type, end - 1))) end--;
-  const essence = stringToLowerCase(stringSlice(type, start, end));
-  for (let i = 0; i < JS_MIME_ESSENCES.length; i++) {
-    if (JS_MIME_ESSENCES[i] === essence) return true;
-  }
-  return false;
+  return isJavaScriptMimeTypeIn(type, stringCharCodeAt);
 }
-
 /** The Blob's type when it names JavaScript, else null (leave the module alone). */
 function javaScriptBlobType(blob: Blob): string | null {
   try {

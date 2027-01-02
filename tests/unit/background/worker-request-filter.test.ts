@@ -729,6 +729,37 @@ describe("a SharedWorker whose top-level page Firefox doesn't report", () => {
           expect(r, value).toEqual({ out: BODY, filtered: false });
         }
       });
+      test("the type is read as Firefox reads it: the last valid type of every Content-Type value", () => {
+        const cases: [string, { name: string; value: string }[], boolean][] = [
+          ["comma-last-js", [{ name: "Content-Type", value: "text/html, text/javascript" }], true],
+          [
+            "comma-first-js",
+            [{ name: "Content-Type", value: "text/javascript, text/html" }],
+            false,
+          ],
+          [
+            "two-headers-last-js",
+            [
+              { name: "Content-Type", value: "text/html" },
+              { name: "content-type", value: "text/javascript" },
+            ],
+            true,
+          ],
+          [
+            "two-headers-first-js",
+            [
+              { name: "Content-Type", value: "text/javascript" },
+              { name: "content-type", value: "text/html" },
+            ],
+            false,
+          ],
+          ["invalid-last", [{ name: "Content-Type", value: "text/javascript, nonsense" }], true],
+        ];
+        for (const [n, responseHeaders, filtered] of cases) {
+          const r = run(worker(`mime-${n}`), [{ statusCode: 200, responseHeaders }]);
+          expect(r.filtered, n).toBe(filtered);
+        }
+      });
       test("an error status gets no filter", () => {
         expect(run(worker("404"), [{ statusCode: 404, responseHeaders: JS }]).filtered).toBe(false);
       });

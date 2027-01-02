@@ -129,7 +129,7 @@ import { resolveSiteSettings } from "@/shared/utils/site-locations";
 import { createLogger } from "@/shared/utils/debug-logger";
 import { isOlderRevision, readRevision } from "@/shared/settings-revision";
 import { currentSiteGroups } from "./site-groups-store";
-import { JS_MIME_ESSENCES } from "@/shared/js-mime";
+import { isJavaScriptMimeType } from "@/shared/js-mime";
 
 const logger = createLogger("BG");
 
@@ -814,16 +814,13 @@ function onBeforeWorkerSendHeaders(details: WebRequestDetailsWithHeaders): void 
     untied: isTopLevelReported(details) ? undefined : { thirdParty: details.thirdParty },
   });
 }
-/** The essence of the last `Content-Type` among `headers`, lowercased, or "". */
-function contentTypeEssence(headers: HttpHeader[] | undefined): string {
-  let value = "";
+/** Every `Content-Type` value among `headers`, joined with ", " as Fetch combines them. */
+function contentTypeValue(headers: HttpHeader[] | undefined): string {
+  const values: string[] = [];
   for (const h of headers ?? []) {
-    if (h.name.toLowerCase() === "content-type") value = h.value ?? "";
+    if (h.name.toLowerCase() === "content-type") values.push(h.value ?? "");
   }
-  const semi = value.indexOf(";");
-  return (semi === -1 ? value : value.slice(0, semi))
-    .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "")
-    .toLowerCase();
+  return values.join(", ");
 }
 /**
  * onHeadersReceived: attach the filter to a recorded worker request whose
@@ -840,7 +837,9 @@ function onWorkerHeadersReceived(details: WebResponseDetails): void {
   if (status === 304 || (status >= 300 && status < 400)) return;
   pending.delete(details.requestId);
   if (status < 200 || status >= 300) return;
-  if (!JS_MIME_ESSENCES.includes(contentTypeEssence(details.responseHeaders))) return;
+  if (!isJavaScriptMimeType(contentTypeValue(details.responseHeaders), (v, i) => v.charCodeAt(i))) {
+    return;
+  }
   let filter: StreamFilter;
   try {
     const wr = browser.webRequest as unknown as WebRequestWithFilter;
