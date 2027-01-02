@@ -17,6 +17,7 @@ import { resolvePageLocale } from "@/shared/locale/resolver";
 import { resolveCurrentPageLocation } from "./precision-cadence";
 import { isRestrictedUrl } from "./restricted-url";
 import { currentSiteGroups } from "./site-groups-store";
+import { withZoneThisEngineHas } from "./engine-zone";
 
 /** Per-request context for {@link buildPagePayload}. */
 export interface PagePayloadOptions {
@@ -74,12 +75,14 @@ export async function buildPagePayload(
   // input itself, so an entry's coordinates can't reach a page Filters keep
   // GeoSpoof off. Only location, timezone, and locale follow the site; every
   // other field stays global.
-  const r = resolveSiteSettings(
+  const resolved = resolveSiteSettings(
     options.withoutSiteLocation === true ? { ...settings, siteLocations: [] } : settings,
     topLevelUrl,
     isRestrictedUrl,
     currentSiteGroups()
   );
+  // A zone this browser doesn't have never reaches a page (engine-zone.ts).
+  const r = { ...resolved, settings: withZoneThisEngineHas(resolved.settings) };
 
   // When Engine-level (chrome.debugger) spoofing is active on Chromium, CDP sets
   // the TIMEZONE in the engine for the tab, from the same resolver over the same

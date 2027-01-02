@@ -56,10 +56,13 @@ import {
   nativeBind,
   nativeCreateObjectURL,
   promiseThen,
+  sequenceOf,
   stringCharCodeAt,
   stringIndexOf,
   stringSlice,
   stringToLowerCase,
+  argAt,
+  bareObject,
 } from "@/shared/intrinsics";
 import { callNative, installOverride, stripExtensionFramesFromStack } from "./function-masking";
 import { whenSettings } from "./settings-listener";
@@ -206,9 +209,14 @@ function composeWorkletModule(
     if (!original) return null;
     const type = javaScriptBlobType(original);
     if (type === null) return null;
-    const payloadUrl = nativeCreateObjectURL(new NativeBlob([payload], { type: MODULE_TYPE }));
+    const payloadUrl = nativeCreateObjectURL(
+      new NativeBlob(sequenceOf<BlobPart>([payload]), bareObject({ type: MODULE_TYPE }))
+    );
     const composedUrl = nativeCreateObjectURL(
-      new NativeBlob([`import ${JSONStringify(payloadUrl)};\n`, original], { type })
+      new NativeBlob(
+        sequenceOf<BlobPart>([`import ${JSONStringify(payloadUrl)};\n`, original]),
+        bareObject({ type })
+      )
     );
     return {
       url: composedUrl,
@@ -254,7 +262,9 @@ export function patchedModuleWorkerUrl(
       if (!original) return null;
       const type = javaScriptBlobType(original);
       if (type === null) return null;
-      return nativeCreateObjectURL(new NativeBlob([payload, original], { type }));
+      return nativeCreateObjectURL(
+        new NativeBlob(sequenceOf<BlobPart>([payload, original]), bareObject({ type }))
+      );
     }
     if (scheme === "data") {
       if (!isJavaScriptDataUrl(url)) return null;
@@ -264,7 +274,9 @@ export function patchedModuleWorkerUrl(
       // Percent-encoded, so its parsed length is its length. Too long for a
       // worker URL: a blob: URL instead.
       if (composed.length <= MAX_DATA_URL) return composed;
-      return nativeCreateObjectURL(new NativeBlob([payload + source], { type: MODULE_TYPE }));
+      return nativeCreateObjectURL(
+        new NativeBlob(sequenceOf<BlobPart>([payload + source]), bareObject({ type: MODULE_TYPE }))
+      );
     }
   } catch (err) {
     logger.debug("[worklet-patching] module worker compose failed:", err);
@@ -347,7 +359,7 @@ export function installWorkletPatchingOn(
         // it again could name a different module. The options are read next,
         // once ({@link copyOptions}). A missing or primitive argument goes
         // through as it is, and throws as it would.
-        const moduleURL = args[0];
+        const moduleURL = argAt(args, 0);
         const isObject =
           (typeof moduleURL === "object" && moduleURL !== null) || typeof moduleURL === "function";
         if (typeof moduleURL !== "string" && !isObject) return callAddModule(this, args);

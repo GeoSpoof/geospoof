@@ -479,8 +479,12 @@ describe("Error Recovery Integration Tests", () => {
       // Act: Broadcast settings (should not throw)
       await expect(background.broadcastSettingsToTabs(settings)).resolves.not.toThrow();
 
-      // Assert: All tabs were attempted
-      expect(browser.tabs.sendMessage).toHaveBeenCalledTimes(4);
+      // Assert: All tabs were attempted, and the about:blank tab was first
+      // asked for the origin that made it
+      const calls = browser.tabs.sendMessage.mock.calls as unknown[][];
+      const typeOf = (c: unknown[]) => (c[1] as { type: string }).type;
+      expect(calls.filter((c) => typeOf(c) === "UPDATE_SETTINGS")).toHaveLength(4);
+      expect(calls.filter((c) => typeOf(c) === "PING").map((c) => c[0])).toEqual([2]);
     });
 
     test("should continue operation when some tabs fail", async () => {

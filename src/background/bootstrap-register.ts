@@ -75,6 +75,7 @@
  */
 
 import type { Settings, SiteLocation } from "@/shared/types/settings";
+import { zoneThisEngineHas } from "./engine-zone";
 import {
   hostInGroupStrings,
   unionGroupStrings,
@@ -812,9 +813,10 @@ async function siteGroupsReadyFor(
 //
 // Issue #295. The plan, registered through
 // `scripting.registerContentScripts` as files from `shared/seed/catalog.ts`,
-// so it needs no optional permission and reaches opaque frames
-// (`matchOriginAsFallback`, not on Safari, whose manifest scripts don't run
-// there). A file carries one value and no location; the
+// so it needs no optional permission and reaches opaque and `about:` frames
+// by the origin that made them (`matchOriginAsFallback`; Safari reads it from
+// 18.4, and earlier versions ignore it, as WebKit ignores keys it doesn't
+// know). A file carries one value and no location; the
 // injected script applies it in `content/injected/seed.ts`.
 
 /** Id prefix of every seed registration. The extension version follows it. */
@@ -850,7 +852,9 @@ export function planSeedRegistrations(
 ): SeedRegistration[] {
   const out: SeedRegistration[] = [];
   for (const item of plan) {
-    const zone = item.settings.timezone?.identifier;
+    // A zone this browser doesn't have is seeded as the zone pages receive.
+    const timezone = item.settings.timezone;
+    const zone = timezone ? zoneThisEngineHas(timezone).identifier : undefined;
     if (!zone) continue;
     const zoneFile = seedZonePath(zone);
     if (zoneFile === null) continue;
@@ -873,8 +877,7 @@ export function planSeedRegistrations(
       excludeMatches: item.excludeMatches,
       js,
       allFrames: true,
-      // Safari's manifest scripts don't run in opaque frames, so no listener is there.
-      matchOriginAsFallback: !__SAFARI__ && item.matches.every((m) => m.endsWith("/*")),
+      matchOriginAsFallback: item.matches.every((m) => m.endsWith("/*")),
     });
   }
   return out;

@@ -27,6 +27,8 @@
  * or empty `sender.url` falls back to `tab.url`.
  */
 
+import { pageUrlForScope } from "@/shared/utils/scope";
+
 /** The parts of `runtime.MessageSender` this reads. `documentLifecycle` is Chromium 106+ only. */
 export interface PageSender {
   url?: string;
@@ -50,11 +52,20 @@ function sameOrigin(a: string, b: string): boolean {
  *
  * @param claimsTopFrame The content script's own `window.top === window`.
  *   Honored only for a prerendering document.
+ * @param topOrigin The top window's origin, sent when the top window is an
+ *   `about:` document: such a window is judged by the page that made it
+ *   (`pageUrlForScope`). Honored only when the top-level URL is `about:`.
  */
 export function topLevelUrlForSender(
   sender: PageSender,
-  claimsTopFrame: boolean
+  claimsTopFrame: boolean,
+  topOrigin?: string
 ): string | undefined {
+  const url = topLevelUrlBeforeAbout(sender, claimsTopFrame);
+  return url !== undefined && url.startsWith("about:") ? pageUrlForScope(url, topOrigin) : url;
+}
+
+function topLevelUrlBeforeAbout(sender: PageSender, claimsTopFrame: boolean): string | undefined {
   const tabUrl = sender.tab?.url;
   const ownUrl = typeof sender.url === "string" && sender.url.length > 0 ? sender.url : undefined;
   if (ownUrl === undefined) return tabUrl;

@@ -3,6 +3,7 @@
  * Provides utilities to test content script in isolated environment
  */
 import { vi } from "vitest";
+import { dateStringGrammar, makeDateStringIsLocal } from "../../src/shared/date-string-zone";
 import type { Location, Timezone } from "../../src/shared/types/settings";
 import type {
   SpoofedGeolocationPosition,
@@ -338,19 +339,13 @@ function setupContentScript(settings: ContentScriptSettings): ContentScriptTestI
   const OriginalDateParse = Date.parse;
 
   /**
-   * Determine if a date string lacks an explicit timezone indicator.
-   * Returns true if the string is "ambiguous" (no tz info).
+   * Whether the engine reads a date string as local time (the shipped
+   * classifier, with this engine's grammar).
    */
+  const dateStringIsLocal = makeDateStringIsLocal();
+  const dateGrammar = dateStringGrammar((s) => OriginalDateParse(s));
   function isAmbiguousDateString(str: string): boolean {
-    // ISO 8601 date-only: YYYY-MM-DD with no time component → UTC per ECMAScript spec
-    if (/^\d{4}-\d{2}-\d{2}$/.test(str.trim())) {
-      return false;
-    }
-    const hasExplicitTz =
-      /Z$/i.test(str.trim()) ||
-      /\b(?:UTC|GMT)\b/i.test(str) ||
-      /[+-]\d{2}(?::?\d{2})?$/.test(str.trim());
-    return !hasExplicitTz;
+    return dateStringIsLocal(dateGrammar, str, (s, i) => s.charCodeAt(i));
   }
 
   /**
