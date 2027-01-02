@@ -77,6 +77,9 @@ const NOT_INSERTING = new Set(
     "Element.checkVisibility Element.closest Element.computedStyleMap Element.getAnimations " +
     "Element.getAttribute Element.getAttributeNS Element.getAttributeNames Element.getAttributeNode " +
     "Element.getAttributeNodeNS Element.getBoundingClientRect Element.getClientRects " +
+    "Element.getBoxQuads Element.convertQuadFromNode Element.convertRectFromNode " +
+    "Element.convertPointFromNode Document.getBoxQuads Document.convertQuadFromNode " +
+    "Document.convertRectFromNode Document.convertPointFromNode " +
     "Element.getElementsByClassName Element.getElementsByTagName Element.getElementsByTagNameNS " +
     "Element.getHTML Element.hasAttribute Element.hasAttributeNS Element.hasAttributes " +
     "Element.hasPointerCapture Element.insertAdjacentText Element.matches Element.querySelector " +
