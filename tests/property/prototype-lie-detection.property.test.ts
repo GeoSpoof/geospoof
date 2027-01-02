@@ -5,7 +5,7 @@
 
 "use strict";
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 describe("Prototype Lie Detection Fix Properties", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -83,8 +83,8 @@ describe("Prototype Lie Detection Fix Properties", () => {
    *
    * Validates: Requirements 1.2, 1.3, 5.1, 5.2, 5.3, 5.4, 6.1, 6.2
    */
-  test("Feature: prototype-lie-detection-fix, Property 1: Arguments and Caller Throw TypeError — arrow functions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 1: Arguments and Caller Throw TypeError — arrow functions", async () => {
+    await fc.assert(
       fc.property(identifierArb, (name) => {
         const fn = createArrowOverride(name);
 
@@ -119,8 +119,8 @@ describe("Prototype Lie Detection Fix Properties", () => {
     );
   });
 
-  test("Feature: prototype-lie-detection-fix, Property 1: Arguments and Caller Throw TypeError — function expressions", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 1: Arguments and Caller Throw TypeError — function expressions", async () => {
+    await fc.assert(
       fc.property(identifierArb, (name) => {
         const fn = createFunctionExprOverride(name);
 
@@ -154,8 +154,8 @@ describe("Prototype Lie Detection Fix Properties", () => {
     );
   });
 
-  test("Feature: prototype-lie-detection-fix, Property 1: Arguments and Caller Throw TypeError — toString override itself", () => {
-    fc.assert(
+  test("Feature: prototype-lie-detection-fix, Property 1: Arguments and Caller Throw TypeError — toString override itself", async () => {
+    await fc.assert(
       fc.property(fc.constant(null), () => {
         // The toString override is the most critical case: if it fails
         // test q, EVERY function on the page gets flagged.

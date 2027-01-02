@@ -5,7 +5,7 @@
  * Validates: Requirements 3.4, 4.4, 9.5
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 /** Mirrors the SettingsEventDetail interface from src/content/index.ts */
 interface SettingsEventDetail {
@@ -102,8 +102,8 @@ describe("Settings Dispatch Round-Trip via CustomEvent", () => {
    * Feature: chromium-browser-compat, Property 4: Settings dispatch round-trip via CustomEvent
    * Validates: Requirements 3.4, 4.4, 9.5
    */
-  test("Property 4: round-trip WITHOUT cloneInto (Chromium path)", () => {
-    fc.assert(
+  test("Property 4: round-trip WITHOUT cloneInto (Chromium path)", async () => {
+    await fc.assert(
       fc.property(arbSettingsDetail, (settings) => {
         let received: SettingsEventDetail | null = null;
 
@@ -136,11 +136,11 @@ describe("Settings Dispatch Round-Trip via CustomEvent", () => {
     );
   });
 
-  test("Property 4: round-trip WITH cloneInto mock (Firefox path)", () => {
+  test("Property 4: round-trip WITH cloneInto mock (Firefox path)", async () => {
     // Simulate Firefox's cloneInto: deep-clone via structuredClone
     const mockCloneInto = <T>(obj: T, _targetScope: typeof globalThis): T => structuredClone(obj);
 
-    fc.assert(
+    await fc.assert(
       fc.property(arbSettingsDetail, (settings) => {
         let received: SettingsEventDetail | null = null;
 
@@ -167,8 +167,8 @@ describe("Settings Dispatch Round-Trip via CustomEvent", () => {
     );
   });
 
-  test("Property 4: cloneInto detection selects correct path", () => {
-    fc.assert(
+  test("Property 4: cloneInto detection selects correct path", async () => {
+    await fc.assert(
       fc.property(arbSettingsDetail, (settings) => {
         let received: SettingsEventDetail | null = null;
 

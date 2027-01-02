@@ -8,7 +8,7 @@
  *       exactly as stored, which `parseFilterEntry` keeps unchanged.
  */
 import { describe, test, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import { NO_SITE_GROUPS } from "@/shared/site-groups/matcher";
@@ -52,8 +52,8 @@ function ownEntries(host: string, site: string): string[] {
 }
 
 describe("this site", () => {
-  test("strips one www., matches the tab, and owns every typed spelling", () => {
-    fc.assert(
+  test("strips one www., matches the tab, and owns every typed spelling", async () => {
+    await fc.assert(
       fc.property(hostArb, fc.boolean(), (host, withPort) => {
         const tabUrl = `https://${host}${withPort ? ":3000" : ""}/`;
         const site = suggestSiteLocationPattern(tabUrl);
@@ -70,8 +70,8 @@ describe("this site", () => {
     );
   });
 
-  test("a card Remove of an own entry is undone exactly", () => {
-    fc.assert(
+  test("a card Remove of an own entry is undone exactly", async () => {
+    await fc.assert(
       fc.property(
         hostArb,
         fc.constantFrom("allowlist" as const, "denylist" as const),

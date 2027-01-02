@@ -10,7 +10,7 @@
  * browser.alarms; badge updates happen in the onAlarm handler.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings } from "@/shared/types/settings";
 
 function makeSettings(overrides?: Partial<Settings>): Settings {
@@ -132,7 +132,7 @@ describe("Property 1: Bug Condition", () => {
 
   test("badge converges to green when content script becomes ready after initial failure", async () => {
     await fc.assert(
-      fc.asyncProperty(tidArb, urlArb, async (tabId, url) => {
+      fc.property(tidArb, urlArb, async (tabId, url) => {
         vi.clearAllMocks();
         const s = makeSettings();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings: s });
@@ -168,7 +168,7 @@ describe("Property 1: Bug Condition", () => {
 
   test("badge recovers to green when content script sends GET_SETTINGS", async () => {
     await fc.assert(
-      fc.asyncProperty(tidArb, urlArb, async (tabId, url) => {
+      fc.property(tidArb, urlArb, async (tabId, url) => {
         vi.clearAllMocks();
         const s = makeSettings();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings: s });
@@ -201,7 +201,7 @@ describe("Property 1: Bug Condition", () => {
 
   test("popup injection check uses live PING, not stale badge text", async () => {
     await fc.assert(
-      fc.asyncProperty(tidArb, urlArb, async (tabId, url) => {
+      fc.property(tidArb, urlArb, async (tabId, url) => {
         vi.clearAllMocks();
         vi.resetModules();
         const mockDoc = {
@@ -241,7 +241,7 @@ describe("Property 2: Preservation", () => {
     const handlers = await captureHandlers(disabled);
 
     await fc.assert(
-      fc.asyncProperty(tidArb, urlArb, async (tabId, url) => {
+      fc.property(tidArb, urlArb, async (tabId, url) => {
         (browser.action.setBadgeText as ReturnType<typeof vi.fn>).mockClear();
         (browser.action.setBadgeBackgroundColor as ReturnType<typeof vi.fn>).mockClear();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings: disabled });
@@ -274,7 +274,7 @@ describe("Property 2: Preservation", () => {
     const handlers = await captureHandlers(enabled);
 
     await fc.assert(
-      fc.asyncProperty(tidArb, restrictedUrlArb, fc.boolean(), async (tabId, url, prot) => {
+      fc.property(tidArb, restrictedUrlArb, fc.boolean(), async (tabId, url, prot) => {
         (browser.action.setBadgeText as ReturnType<typeof vi.fn>).mockClear();
         (browser.action.setBadgeBackgroundColor as ReturnType<typeof vi.fn>).mockClear();
         const s = makeSettings({ enabled: prot });
@@ -312,7 +312,7 @@ describe("Property 2: Preservation", () => {
     const handlers = await captureHandlers(enabled);
 
     await fc.assert(
-      fc.asyncProperty(tidArb, urlArb, async (tabId, url) => {
+      fc.property(tidArb, urlArb, async (tabId, url) => {
         (browser.action.setBadgeText as ReturnType<typeof vi.fn>).mockClear();
         (browser.action.setBadgeBackgroundColor as ReturnType<typeof vi.fn>).mockClear();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings: enabled });
@@ -350,7 +350,7 @@ describe("Property 2: Preservation", () => {
     const handlers = await captureHandlers(enabled);
 
     await fc.assert(
-      fc.asyncProperty(tidArb, urlArb, async (tabId, url) => {
+      fc.property(tidArb, urlArb, async (tabId, url) => {
         (browser.action.setBadgeText as ReturnType<typeof vi.fn>).mockClear();
         (browser.action.setBadgeBackgroundColor as ReturnType<typeof vi.fn>).mockClear();
         browser.storage.local.get = vi.fn().mockResolvedValue({ settings: enabled });

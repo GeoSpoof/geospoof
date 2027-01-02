@@ -10,7 +10,7 @@
  * deeply equal to the original.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { sessionGet, sessionSet } from "@/background/session-cache";
 
 /** Arbitrary for LocationName values (reverse geocode cache entries) */
@@ -54,7 +54,7 @@ const cacheKeyArb = fc.stringMatching(/^[a-zA-Z0-9:._-]{1,50}$/);
 
 test("Property 1: Session cache round-trip — LocationName", async () => {
   await fc.assert(
-    fc.asyncProperty(cacheKeyArb, locationNameArb, async (key, value) => {
+    fc.property(cacheKeyArb, locationNameArb, async (key, value) => {
       await sessionSet(key, value);
       const retrieved = await sessionGet(key);
       expect(retrieved).toEqual(value);
@@ -65,7 +65,7 @@ test("Property 1: Session cache round-trip — LocationName", async () => {
 
 test("Property 1: Session cache round-trip — Timezone", async () => {
   await fc.assert(
-    fc.asyncProperty(cacheKeyArb, timezoneArb, async (key, value) => {
+    fc.property(cacheKeyArb, timezoneArb, async (key, value) => {
       await sessionSet(key, value);
       const retrieved = await sessionGet(key);
       expect(retrieved).toEqual(value);
@@ -76,7 +76,7 @@ test("Property 1: Session cache round-trip — Timezone", async () => {
 
 test("Property 1: Session cache round-trip — IpGeolocationResult", async () => {
   await fc.assert(
-    fc.asyncProperty(cacheKeyArb, ipGeoResultArb, async (key, value) => {
+    fc.property(cacheKeyArb, ipGeoResultArb, async (key, value) => {
       await sessionSet(key, value);
       const retrieved = await sessionGet(key);
       expect(retrieved).toEqual(value);
@@ -87,7 +87,7 @@ test("Property 1: Session cache round-trip — IpGeolocationResult", async () =>
 
 test("Property 1: Session cache round-trip — number (rate limiter timestamp)", async () => {
   await fc.assert(
-    fc.asyncProperty(cacheKeyArb, timestampArb, async (key, value) => {
+    fc.property(cacheKeyArb, timestampArb, async (key, value) => {
       await sessionSet(key, value);
       const retrieved = await sessionGet<number>(key);
       expect(retrieved).toBe(value);

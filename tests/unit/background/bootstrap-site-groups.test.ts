@@ -5,7 +5,7 @@
  * holds: the bootstrap may be absent but must never be wrong.
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings, SiteLocation } from "@/shared/types/settings";
 import { DEFAULT_SETTINGS } from "@/shared/types/settings";
 import {
@@ -546,7 +546,7 @@ describe("planBootstrapScripts with site groups: property", () => {
 
   test("every script that seeds a URL agrees with the page payload", async () => {
     await fc.assert(
-      fc.asyncProperty(settingsArb, async (settings) => {
+      fc.property(settingsArb, async (settings) => {
         const plan = planBootstrapScripts(settings, GROUPS);
         for (const url of URL_POOL) {
           const hits = seeding(plan, url);

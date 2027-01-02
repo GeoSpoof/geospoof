@@ -28,6 +28,7 @@
 
 import { setCaptionActive } from "./settings-captions";
 import { revealSettingsGroup } from "./settings-rows";
+import { trackSettingsWrite } from "./settings";
 
 const WEB_NAVIGATION_PERMISSION: { permissions: string[] } = { permissions: ["webNavigation"] };
 
@@ -131,9 +132,9 @@ export function wireDebuggerModeToggle(): void {
       // wouldn't stick. The background handles this one-way message
       // independently of the popup's lifetime, so the mode is enabled and the
       // toggle reflects it on reopen whether or not the popup closed.
-      void browser.runtime
-        .sendMessage({ type: "SET_DEBUGGER_MODE", payload: { enabled: true } })
-        .catch((error: unknown) => console.error("Failed to enable debugger mode:", error));
+      void trackSettingsWrite(
+        browser.runtime.sendMessage({ type: "SET_DEBUGGER_MODE", payload: { enabled: true } })
+      ).catch((error: unknown) => console.error("Failed to enable debugger mode:", error));
 
       // Request webNavigation as a best-effort enhancement (an earlier attach,
       // and re-applies at commit / abort). Called synchronously so Chrome counts
@@ -144,9 +145,9 @@ export function wireDebuggerModeToggle(): void {
       if (api) void api.request(WEB_NAVIGATION_PERMISSION).catch(() => undefined);
     } else {
       showBannerHelp(false);
-      void browser.runtime
-        .sendMessage({ type: "SET_DEBUGGER_MODE", payload: { enabled: false } })
-        .catch((error: unknown) => console.error("Failed to disable debugger mode:", error));
+      void trackSettingsWrite(
+        browser.runtime.sendMessage({ type: "SET_DEBUGGER_MODE", payload: { enabled: false } })
+      ).catch((error: unknown) => console.error("Failed to disable debugger mode:", error));
       // Release the optional permission we requested when enabling. remove()
       // shows no prompt (doesn't close the popup) and needs no user gesture.
       if (api) void api.remove(WEB_NAVIGATION_PERMISSION).catch(() => undefined);

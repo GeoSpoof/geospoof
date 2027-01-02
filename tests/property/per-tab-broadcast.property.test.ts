@@ -20,7 +20,7 @@
  * expected red state until 5.2 is implemented.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Settings, ScopeMode } from "@/shared/types/settings";
 import type { Message } from "@/shared/types/messages";
 import { computeEffectiveEnabled } from "@/shared/utils/scope";
@@ -190,7 +190,7 @@ async function expectedEnabledFor(settings: Settings, url: string | undefined): 
 describe("Per-Tab Settings Broadcast", () => {
   test("each tab's enabled equals computeEffectiveEnabled for its top-level URL; non-scope fields match persisted settings", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(urlSpecArb, { minLength: 1, maxLength: 12 }),
         fc.boolean(),
         scopeModeArb,
@@ -275,7 +275,7 @@ describe("Per-Tab Settings Broadcast", () => {
 
   test("an undeterminable top-level URL yields enabled: false for that tab", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 1, max: 8 }),
         fc.boolean(),
         scopeModeArb,

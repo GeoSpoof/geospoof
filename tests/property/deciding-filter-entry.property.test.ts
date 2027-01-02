@@ -6,7 +6,7 @@
  *   (b) that entry alone in the list decides the page the same way.
  */
 import { describe, test, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { ScopeMode } from "@/shared/types/settings";
 import { createSiteGroupLookup, frameEntries } from "@/shared/site-groups/matcher";
 import { computeEffectiveEnabled } from "@/shared/utils/scope";
@@ -79,8 +79,8 @@ function enabled(scopeMode: ScopeMode, allowlist: string[], denylist: string[], 
 }
 
 describe("findDecidingFilterEntry", () => {
-  test("is non-null exactly when the active list decided, and decides alone", () => {
-    fc.assert(
+  test("is non-null exactly when the active list decided, and decides alone", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom<ScopeMode>("all", "allowlist", "denylist"),
         listArb,

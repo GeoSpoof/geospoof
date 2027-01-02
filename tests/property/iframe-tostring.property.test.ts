@@ -12,7 +12,7 @@
 
 "use strict";
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 describe("Prototype Lie Detection Fix — Iframe ToString Properties", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,8 +60,8 @@ describe("Prototype Lie Detection Fix — Iframe ToString Properties", () => {
       };
     });
 
-    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — registered overrides return native string", () => {
-      fc.assert(
+    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — registered overrides return native string", async () => {
+      await fc.assert(
         fc.property(identifierArb, (name) => {
           // Create an override function and register it
           const fn: AnyFunction = (..._args: unknown[]) => undefined;
@@ -78,8 +78,8 @@ describe("Prototype Lie Detection Fix — Iframe ToString Properties", () => {
       );
     });
 
-    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — function expression overrides return native string", () => {
-      fc.assert(
+    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — function expression overrides return native string", async () => {
+      await fc.assert(
         fc.property(identifierArb, (name) => {
           // Function expressions (used for this-dependent overrides) should
           // also return the native string when registered
@@ -98,8 +98,8 @@ describe("Prototype Lie Detection Fix — Iframe ToString Properties", () => {
       );
     });
 
-    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — unregistered functions fall through to original toString", () => {
-      fc.assert(
+    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — unregistered functions fall through to original toString", async () => {
+      await fc.assert(
         fc.property(identifierArb, (name) => {
           // Create a function that is NOT in the registry
           const fn: AnyFunction = function (..._args: unknown[]) {
@@ -164,7 +164,7 @@ describe("Prototype Lie Detection Fix — Iframe ToString Properties", () => {
       }
     }
 
-    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — real iframe patching (skipped if jsdom lacks contentWindow)", () => {
+    test("Feature: prototype-lie-detection-fix, Property 4: Iframe ToString Cross-Check Consistency — real iframe patching (skipped if jsdom lacks contentWindow)", async () => {
       const iframe = document.createElement("iframe");
       document.body.appendChild(iframe);
 
@@ -178,7 +178,7 @@ describe("Prototype Lie Detection Fix — Iframe ToString Properties", () => {
         return;
       }
 
-      fc.assert(
+      await fc.assert(
         fc.property(identifierArb, (name) => {
           const fn: AnyFunction = (..._args: unknown[]) => undefined;
           overrideRegistry.set(fn, name);
